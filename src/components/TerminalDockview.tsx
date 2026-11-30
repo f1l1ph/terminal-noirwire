@@ -125,13 +125,15 @@ function ChartPanel() {
 function TapePanel() {
   const data = useTerminalPanelData();
   return (
-    <PublicTape
-      fills={data.tape}
-      priceDecimals={data.market ? priceDecimalsOf(data.market) : 2}
-      sizeDecimals={data.market ? sizeDecimalsOf(data.market) : 4}
-      ownSequences={data.ownSequences}
-      bordered={false}
-    />
+    <div className="flex h-full min-h-0 w-full flex-col">
+      <PublicTape
+        fills={data.tape}
+        priceDecimals={data.market ? priceDecimalsOf(data.market) : 2}
+        sizeDecimals={data.market ? sizeDecimalsOf(data.market) : 4}
+        ownSequences={data.ownSequences}
+        bordered={false}
+      />
+    </div>
   );
 }
 
@@ -161,7 +163,7 @@ function TicketPanel() {
       {moreBelow && (
         <div
           aria-hidden="true"
-          className="from-surface pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t to-transparent"
+          className="from-surface pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-linear-to-t to-transparent"
         />
       )}
     </div>
