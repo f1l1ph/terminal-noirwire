@@ -2,7 +2,7 @@ import { formatClockTime, formatDecimal } from "@/lib/format";
 import type { PublicFill } from "@/lib/market-data/types";
 import { sectionLabel } from "@/components/ui/styles";
 
-const ROW_COLUMNS = "grid-cols-[1fr_44px_minmax(0,1fr)_minmax(0,1fr)_auto]";
+const ROW_COLUMNS = "grid-cols-[1fr_44px_minmax(0,1fr)_minmax(0,1fr)_40px] gap-2";
 
 /**
  * Which fills are this trader's own, as the fill sequence numbers already
@@ -55,7 +55,7 @@ export function PublicTape({
             return (
               <li
                 key={`${fill.sequence}-${index}`}
-                className={`tnum grid items-center gap-2 px-3 py-1 text-[12px] ${ROW_COLUMNS} ${
+                className={`tnum grid items-center px-3 py-1 text-[12px] ${ROW_COLUMNS} ${
                   mine ? "bg-elevated" : ""
                 }`}
               >
