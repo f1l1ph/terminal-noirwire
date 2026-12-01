@@ -23,12 +23,12 @@ export function PriceHeadline({
   market,
   mark,
   now,
-  size = "large",
+  size = "strip",
 }: {
   market: MarketInfo | undefined;
   mark: Mark;
   now: number;
-  size?: "large" | "compact";
+  size?: "strip" | "compact";
 }) {
   const reference = useReferenceHistory("1D");
   const priceDecimals = market ? priceDecimalsOf(market) : 2;
@@ -44,21 +44,21 @@ export function PriceHeadline({
     referenceChange !== null && startPrice !== null && hasPrice ? price - startPrice : null;
   const changeColor = change !== null && change < 0 ? "text-danger" : "text-safe";
   const arrow = change !== null && change < 0 ? "▼" : "▲";
-  const large = size === "large";
+  const strip = size === "strip";
 
   return (
-    <div className="flex min-w-0 flex-col">
+    <div className={`flex min-w-0 ${strip ? "flex-wrap items-baseline gap-x-3" : "flex-col"}`}>
       <span
         className={`tnum text-ink-strong leading-none font-semibold ${
-          large ? "text-[32px]" : "text-[20px]"
+          strip ? "text-[22px]" : "text-[20px]"
         }`}
       >
         {hasPrice ? `$${formatDecimal(price, priceDecimals)}` : "Waiting for price"}
       </span>
-      <span className={`tnum flex flex-wrap items-baseline gap-x-2 ${large ? "mt-1.5" : "mt-1"}`}>
+      <span className={`tnum flex flex-wrap items-baseline gap-x-2 ${strip ? "" : "mt-1"}`}>
         {change !== null && (
           <span
-            className={`${changeColor} ${large ? "text-[14px]" : "text-[12px]"} font-medium`}
+            className={`${changeColor} ${strip ? "text-[13px]" : "text-[12px]"} font-medium`}
             title={
               referenceChange !== null
                 ? "Change over the past 24 hours, from the SOL/USD reference price"
@@ -66,7 +66,7 @@ export function PriceHeadline({
             }
           >
             {arrow}{" "}
-            {changeAmount !== null && large
+            {changeAmount !== null && strip
               ? `$${formatDecimal(Math.abs(changeAmount), priceDecimals)} (${Math.abs(change).toFixed(2)}%)`
               : `${Math.abs(change).toFixed(2)}%`}
           </span>
@@ -166,7 +166,7 @@ export function MarketContextBar({
     >
       <button
         type="button"
-        className="text-faint tnum absolute top-3 right-5 text-[11px] underline"
+        className="text-faint tnum shrink-0 text-[11px] underline"
         onClick={() => setShowDetails((value) => !value)}
         aria-expanded={showDetails}
       >
@@ -183,9 +183,10 @@ export function MarketContextBar({
 }
 
 /**
- * The card's layout: price on the left, stats on the right, and between them
- * the wizard's spot where there is room for it (it never wraps the row, and
- * its text truncates before it can touch either neighbour).
+ * The card's layout: one row, the market and price on the left, stats on the
+ * right, and between them the wizard's spot where there is room for it (its
+ * text truncates before it can touch either neighbour). When the stats do not
+ * fit beside them they move to a second row rather than push past the edge.
  */
 export function MarketBarFrame({
   price,
@@ -199,11 +200,9 @@ export function MarketBarFrame({
   children?: ReactNode;
 }) {
   return (
-    <div
-      className={`${panel} relative flex flex-wrap items-center gap-x-8 gap-y-3 px-5 py-3 min-[1360px]:flex-nowrap`}
-    >
-      <div className="flex min-w-0 flex-col gap-2 min-[1360px]:shrink-0">
-        <span className="text-dim text-[12px] font-medium">SOL Perpetual</span>
+    <div className={`${panel} relative flex flex-wrap items-center gap-x-8 gap-y-2 px-4 py-2.5`}>
+      <div className="flex min-w-0 items-baseline gap-x-4 min-[1360px]:shrink-0">
+        <span className="text-dim shrink-0 text-[13px] font-medium">SOL Perpetual</span>
         {price}
       </div>
       {wizard && (
@@ -211,10 +210,10 @@ export function MarketBarFrame({
           <WizardSpot data={wizard} variant="desktop" />
         </div>
       )}
-      <div className="tnum mt-6 ml-auto flex flex-wrap items-start justify-end gap-x-8 gap-y-2 text-right min-[1360px]:shrink-0 min-[1360px]:flex-nowrap">
+      <div className="tnum ml-auto flex flex-wrap items-center justify-end gap-x-6 gap-y-2 text-right min-[1360px]:shrink-0 min-[1360px]:flex-nowrap">
         {stats}
+        {children}
       </div>
-      {children}
     </div>
   );
 }
