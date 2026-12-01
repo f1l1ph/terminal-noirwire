@@ -19,7 +19,6 @@ import {
   MAX_MOVE_PRIORITY_LAMPORTS,
   ROUND_TRIP_LAMPORTS,
 } from "@/lib/transfer/computeBudget";
-import { deposit } from "@/lib/transfer/deposit";
 import { depositKeyAccount } from "@/lib/transfer/depositKey";
 import { isStaged } from "@/lib/transfer/journal";
 import {
@@ -34,7 +33,8 @@ import { outcomeLine } from "@/lib/transfer/outcomeCopy";
 import { returnToWallet } from "@/lib/transfer/returnToWallet";
 import { associatedTokenAddress } from "@/lib/transfer/tokenAccounts";
 import { finishCompleted } from "@/lib/transfer/withdraw";
-import { USDC, makeWorld, type World } from "./transferWorld";
+import { deposit as sponsoredDeposit } from "@/lib/transfer/deposit";
+import { USDC, keyDeposit as deposit, makeWorld, type World } from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const AMOUNT = "2.5";
@@ -237,7 +237,7 @@ describe("the wallet's payment to the deposit key", () => {
     const outcome = await deposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "refused", reason: "simulation-failed" });
     expect(outcome).not.toHaveProperty("inKey");
-    expect(outcomeLine("deposit", outcome, 6, 1).text).toContain("Nothing moved.");
+    expect(outcomeLine("deposit", outcome, 6).text).toContain("Nothing moved.");
     expect(world.solana.rawSent).toEqual([]);
     expect(world.rows.size).toBe(0);
     expect(world.signed).toHaveLength(0);
@@ -310,7 +310,7 @@ describe("resuming a deposit through the deposit key", () => {
     const world = makeWorld();
     const first = await fundedDeposit(world, "unsent");
     expect(first).toMatchObject({ status: "refused", reason: "simulation-failed", inKey: true });
-    const text = outcomeLine("deposit", first, 6, 1).text;
+    const text = outcomeLine("deposit", first, 6).text;
     expect(text).not.toMatch(/Nothing (moved|was sent)/);
     expect(text).toContain("safe in the deposit key");
     expect(text).toContain("stopped before it was sent");
@@ -335,7 +335,7 @@ describe("resuming a deposit through the deposit key", () => {
     world.solana.simulateAnswers.push({ InstructionError: [0, 1] });
     const outcome = await resumeOf(world);
     expect(outcome).toMatchObject({ status: "refused", reason: "key-needs-sol", inKey: true });
-    const text = outcomeLine("deposit", outcome, 6, 1).text;
+    const text = outcomeLine("deposit", outcome, 6).text;
     expect(text).toMatch(/needs about .* SOL more/);
     expect(text).toContain("Return to wallet");
     expect(world.events).toEqual([]);
@@ -376,7 +376,7 @@ describe("resuming a deposit through the deposit key", () => {
     expect(first).toMatchObject({ status: "refused", reason: "send-failed" });
     expect(world.rows.size).toBe(1);
     expect(first).toMatchObject({ inKey: true });
-    const text = outcomeLine("deposit", first, 6, 1).text;
+    const text = outcomeLine("deposit", first, 6).text;
     expect(text).not.toMatch(/Nothing moved/);
     expect(text).toContain("Your USDC left your wallet and is safe in the deposit key.");
     expect(text).toContain("did not go through");
@@ -615,7 +615,7 @@ describe("sweeping the deposit key's spare SOL back to the owner", () => {
     await sweepKeySol(world.env);
     world.solana.clearPlans();
     const sent = new Set(world.solana.sent).size;
-    const outcome = await deposit(world.env, { amount: AMOUNT, intent: { kind: "new" } });
+    const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT, intent: { kind: "new" } });
     expect(outcome).toMatchObject({ status: "waiting" });
     expect((outcome as { message: string }).message).toMatch(/returning its spare SOL/);
     expect((outcome as { message: string }).message).not.toMatch(/earlier exit/);
@@ -629,7 +629,7 @@ describe("sweeping the deposit key's spare SOL back to the owner", () => {
     await sweepKeySol(world.env);
     const sweep = world.record()!.id;
     const sent = new Set(world.solana.sent).size;
-    const outcome = await deposit(world.env, { amount: AMOUNT, intent: { kind: "new" } });
+    const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT, intent: { kind: "new" } });
     expect(outcome).toMatchObject({ status: "waiting" });
     expect((outcome as { message: string }).message).toMatch(/returning its spare SOL/);
     expect(new Set(world.solana.sent).size).toBe(sent);
@@ -638,11 +638,11 @@ describe("sweeping the deposit key's spare SOL back to the owner", () => {
       err: null,
       confirmationStatus: "finalized",
     });
-    world.stagedLanding(ATOMS);
-    world.rollup.script({ fate: "land", effect: world.depositEffect(ATOMS) });
-    expect(await deposit(world.env, { amount: AMOUNT, intent: { kind: "new" } })).toMatchObject({
-      status: "done",
-    });
+    world.solana.script({ fate: "land", effect: world.sponsoredDepositEffect(ATOMS) });
+    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
+    expect(
+      await sponsoredDeposit(world.env, { amount: AMOUNT, intent: { kind: "new" } }),
+    ).toMatchObject({ status: "done" });
     expect(world.rows.size).toBe(0);
   });
 
@@ -861,7 +861,7 @@ describe("returning the deposit key's USDC to the wallet", () => {
     world.events.length = 0;
     const outcome = await returnFor(world, "id1.return");
     expect(outcome).toMatchObject({ status: "refused", reason: "key-short" });
-    const text = outcomeLine("withdraw", outcome, 6, 1).text;
+    const text = outcomeLine("withdraw", outcome, 6).text;
     expect(text).toContain("holds 2.000000 USDC");
     expect(text).toContain("less than the 2.500000 to send back");
     expect(text).not.toMatch(/holds no USDC/);

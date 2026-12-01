@@ -52,6 +52,7 @@ const parts = (signer: OwnerSigner, facts: ExchangeFacts = exchange()) => ({
   confirmSeat: async () => true,
   readExchange: async () => facts,
   journal,
+  ownerAuth: "transaction" as "message" | "transaction" | "unknown",
 });
 
 /** The collateral deposit the flows build, for the owner and amount. */
@@ -83,6 +84,17 @@ describe("the mainnet transfer env", () => {
     expect(env.decimals).toBe(6);
     expect(env.owner.equals(guarded.publicKey)).toBe(true);
     expect(mainnetTransferPins().mint.equals(mint)).toBe(true);
+  });
+
+  it("carries the owner auth it was given, and makes no env at all for an unknown one", async () => {
+    const { guarded } = setup();
+    expect((await createMainnetTransferEnv(parts(guarded))).ownerAuth).toBe("transaction");
+    expect(
+      (await createMainnetTransferEnv({ ...parts(guarded), ownerAuth: "message" })).ownerAuth,
+    ).toBe("message");
+    await expect(
+      createMainnetTransferEnv({ ...parts(guarded), ownerAuth: "unknown" }),
+    ).rejects.toThrow(/could not be read/);
   });
 
   it("refuses an exchange whose collateral token is not the pinned mint", async () => {

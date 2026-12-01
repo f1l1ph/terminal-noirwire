@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { actionsOf, attentionOf, awaitsFinality } from "@/lib/transfer/attention";
-import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
+import { recoverDepositKey } from "@/lib/transfer/deposit";
 import { outcomeLine } from "@/lib/transfer/outcomeCopy";
 import { finishCompleted } from "@/lib/transfer/withdraw";
-import { makeWorld, type World } from "./transferWorld";
+import { keyDeposit as deposit, makeWorld, type World } from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const AMOUNT = "2.5";
@@ -37,7 +37,7 @@ describe("a deposit the program refused while its move into the rollup is only c
 
   it("offers the key's balance recovery from that state, named after the button that is there", async () => {
     const { world, outcome } = await refusedWhileConfirmed();
-    expect(outcomeLine("deposit", outcome, 6, 1).text).toContain('"Try the deposit again"');
+    expect(outcomeLine("deposit", outcome, 6).text).toContain('"Try the deposit again"');
     const record = world.record()!;
     const attention = attentionOf(record, null, [record]);
     expect(attention).toMatchObject({ stranded: true, keyed: true, resumable: true });
@@ -100,7 +100,7 @@ describe("a deposit refused while the exchange is being upgraded", () => {
     world.rollup.script({ fate: "fail", code: 6175 });
     const outcome = await deposit(world.env, { amount: AMOUNT, intent: { kind: "new" } });
     expect(outcome).toMatchObject({ status: "refused", reason: "upgrade-under-way" });
-    expect(outcomeLine("deposit", outcome, 6, 1).text).toContain("being upgraded");
+    expect(outcomeLine("deposit", outcome, 6).text).toContain("being upgraded");
     const record = world.record()!;
     expect(record.stranded).toBeUndefined();
     expect(record.seat).toBeUndefined();
@@ -122,7 +122,7 @@ describe("a deposit the program refused once its move into the rollup is final",
     world.rollup.script({ fate: "fail" });
     const outcome = await deposit(world.env, { amount: AMOUNT, intent: { kind: "new" } });
     expect(outcome).toMatchObject({ status: "stranded", recordKept: false });
-    expect(outcomeLine("deposit", outcome, 6, 1).text).toContain('"Put it in my account"');
+    expect(outcomeLine("deposit", outcome, 6).text).toContain('"Put it in my account"');
     expect(world.rows.size).toBe(0);
     world.rollup.script({ fate: "land", effect: world.depositEffect(ATOMS) });
     expect(await recoverDepositKey(world.env)).toMatchObject({ status: "done" });

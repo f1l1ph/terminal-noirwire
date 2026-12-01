@@ -31,6 +31,35 @@ export const MAINNET_PINS: Readonly<NetworkPins> = Object.freeze({
   marketIds: Object.freeze([0]),
 });
 
+/**
+ * The fee-sponsoring payments service a mainnet build builds gasless transfers
+ * with, fixed in code like the pins above. The service builds a transaction
+ * that its sponsor pays for and has already signed; the wallet signs it only
+ * after it matches, byte for byte, what this build would have built itself.
+ */
+export interface RelayPins {
+  apiUrl: string;
+  /** The cluster the service builds for: the private rollup this build trades on. */
+  cluster: string;
+  /** The account that pays the network fees and signs first. */
+  sponsor: string;
+  /** The token account the relay fee is paid to. */
+  feeAccount: string;
+  /** The relay fee, in atoms of the USDC mint. */
+  feeAtoms: bigint;
+  /** The least a gasless transfer moves, in atoms. */
+  minAtoms: bigint;
+}
+
+export const MAINNET_RELAY: Readonly<RelayPins> = Object.freeze({
+  apiUrl: "https://payments.magicblock.app",
+  cluster: "mainnet-private",
+  sponsor: "CrankS2fXgMGvQJ3VBrZmRfGrfogDY6pq5YcgkPEpSNf",
+  feeAccount: "Dvny9JH6iDMrttxgzrHixa9o4T7GuHx3AhSduSwr16xu",
+  feeAtoms: 200_000n,
+  minAtoms: 500_000n,
+});
+
 interface DeploymentFacts {
   network: string;
   programId: string;

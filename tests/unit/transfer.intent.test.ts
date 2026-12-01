@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { deposit } from "@/lib/transfer/deposit";
 import { withdraw } from "@/lib/transfer/withdraw";
-import { USDC, makeWorld, type World } from "./transferWorld";
+import { deposit as sponsoredDeposit } from "@/lib/transfer/deposit";
+import { RELAY_FEE, USDC, keyDeposit as deposit, makeWorld, type World } from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const AMOUNT = "2.500000";
@@ -9,7 +9,7 @@ const AMOUNT = "2.500000";
 function readyToWithdraw(): World {
   const world = makeWorld();
   world.delegate(0n);
-  world.fund({ onSolana: 0n });
+  world.fund({ onSolana: RELAY_FEE });
   world.rollup.script({ fate: "land", effect: world.seatEffect(ATOMS) });
   world.solana.script({ fate: "land", effect: world.shuttleEffect(ATOMS) });
   return world;
@@ -142,11 +142,11 @@ describe("a resume whose record is cleaned up on the way", () => {
   it("still lets a transfer with no resume intent start after the cleanup", async () => {
     const { world, signature } = await confirmedDeposit();
     world.rollup.statuses.set(signature, { err: null, confirmationStatus: "finalized" });
-    world.stagedLanding(ATOMS);
-    world.rollup.script({ fate: "land", effect: world.depositEffect(ATOMS) });
-    const outcome = await deposit(world.env, { amount: AMOUNT });
+    world.solana.script({ fate: "land", effect: world.sponsoredDepositEffect(ATOMS) });
+    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
+    const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "done" });
-    expect(world.solana.sent).toHaveLength(4);
+    expect(world.solana.sent).toHaveLength(3);
   });
 });
 

@@ -11,7 +11,7 @@ function connectSources(): string[] {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("connect-src", () => {
-  it("on mainnet is the sim origins plus exactly the pinned rollup origins", () => {
+  it("on mainnet is the sim origins plus exactly the pinned rollup and fee service origins", () => {
     vi.stubEnv("NEXT_PUBLIC_NETWORK", "mainnet");
     vi.stubEnv("NEXT_PUBLIC_SIM_URL", "https://book.noirwire.com");
     vi.stubEnv("NEXT_PUBLIC_SIM_WS_URL", "wss://book.noirwire.com/v1/stream");
@@ -23,7 +23,15 @@ describe("connect-src", () => {
       "wss://book.noirwire.com/v1/stream",
       "https://mainnet-tee.magicblock.app",
       "wss://mainnet-tee.magicblock.app",
+      "https://payments.magicblock.app",
     ]);
+  });
+
+  it("opens the fee service on mainnet only", () => {
+    vi.stubEnv("NEXT_PUBLIC_NETWORK", "");
+    vi.stubEnv("NEXT_PUBLIC_SIM_URL", "http://localhost:4100");
+    vi.stubEnv("NEXT_PUBLIC_SIM_WS_URL", "ws://localhost:4100/v1/stream");
+    expect(connectSources()).not.toContain("https://payments.magicblock.app");
   });
 
   it("on mainnet adds exactly the Solana RPC origin, never its path or key", () => {
@@ -39,6 +47,7 @@ describe("connect-src", () => {
       "wss://book.noirwire.com/v1/stream",
       "https://mainnet-tee.magicblock.app",
       "wss://mainnet-tee.magicblock.app",
+      "https://payments.magicblock.app",
       "https://rpc.example.com",
     ]);
   });
@@ -48,7 +57,7 @@ describe("connect-src", () => {
     vi.stubEnv("NEXT_PUBLIC_SIM_URL", "https://book.noirwire.com");
     vi.stubEnv("NEXT_PUBLIC_SIM_WS_URL", "wss://book.noirwire.com/v1/stream");
     vi.stubEnv("NEXT_PUBLIC_SOLANA_RPC_URL", "not a url");
-    expect(connectSources()).toHaveLength(5);
+    expect(connectSources()).toHaveLength(6);
   });
 
   it("adds exactly the analytics origin when configured, never its path", () => {

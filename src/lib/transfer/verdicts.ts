@@ -12,11 +12,18 @@ export interface SolanaReader {
   }>;
   getBlockHeight(commitment: "confirmed" | "finalized"): Promise<number>;
   getSlot(commitment: "finalized"): Promise<number>;
+  /** Whether the node still accepts a blockhash: asked for a send whose blockhash was recorded, which is then never taken as unable to land while this says it is valid. */
+  isBlockhashValid?(
+    blockhash: string,
+    config?: { commitment?: "confirmed" },
+  ): Promise<{ value: boolean }>;
 }
 
 /** One Solana transaction written down before it was broadcast. */
 export interface SolanaSend {
   signature: string;
+  /** The blockhash it was built with, when it was recorded: while the node says it is valid the send is never taken as unable to land. */
+  blockhash?: string;
   /** After this block height the transaction can no longer land. */
   lastValidBlockHeight: number;
   /** Set once any read saw it as processed: it is then never dropped on a later missing status. */

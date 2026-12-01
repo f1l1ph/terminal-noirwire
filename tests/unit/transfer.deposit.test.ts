@@ -6,14 +6,21 @@ import {
 import { Connection, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { WALLET_ASSERTION_PROGRAM } from "@/lib/rollup/signedCheck";
 import { signatureOf } from "@/lib/transfer/send";
-import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
+import { deposit as sponsoredDeposit, recoverDepositKey } from "@/lib/transfer/deposit";
 import { dismissRollupSend } from "@/lib/transfer/dismiss";
 import { programAddresses } from "@/lib/rollup/sdk";
-import { ROUND_TRIP_LAMPORTS, keyDepositInstruction } from "@/lib/transfer/operation";
+import { keyDepositInstruction } from "@/lib/transfer/operation";
 import type { SolanaRpc } from "@/lib/transfer/solanaRpc";
 import { tryLockOwner } from "@/lib/transfer/lock";
 import { withdraw } from "@/lib/transfer/withdraw";
-import { USDC, legacyDeposit, makeWorld, type World } from "./transferWorld";
+import {
+  RELAY_FEE,
+  USDC,
+  keyDeposit as deposit,
+  legacyDeposit,
+  makeWorld,
+  type World,
+} from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const AMOUNT = "2.5";
@@ -44,6 +51,12 @@ function widenedByWallet(world: World, count: number, bytes = (_base: number) =>
     widened.partialSign(world.keypair);
     return widened;
   };
+}
+
+/** A gasless deposit whose two steps both land: the move into the owner's rollup balance and the owner's deposit into the seat. */
+function sponsoredLanding(world: World) {
+  world.solana.script({ fate: "land", effect: world.sponsoredDepositEffect(ATOMS) });
+  world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
 }
 
 /** A deposit whose three steps all land: the wallet's payment to the key, the key's move and the key's deposit into the seat. */
@@ -81,16 +94,24 @@ describe("deposit preconditions", () => {
 
   it("asks nothing about the seat and adds no minimum when the exchange sets none", async () => {
     const world = makeWorld();
-    landing(world);
-    const outcome = await deposit(world.env, { amount: "0.000001" });
+    sponsoredLanding(world);
+    const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "done" });
     expect(world.events).not.toContain("confirm-seat");
+  });
+
+  it("refuses less than the 0.5 USDC the fee service moves, before any signature", async () => {
+    const world = makeWorld();
+    const outcome = await sponsoredDeposit(world.env, { amount: "0.499999" });
+    expect(outcome).toMatchObject({ status: "refused", reason: "below-minimum" });
+    expect(world.events).toEqual([]);
+    expect(world.payments.deposits).toBe(0);
   });
 
   it("refuses a first deposit below the minimum, confirming the seat first and before any signature", async () => {
     const world = makeWorld();
     world.exchange.minSeatDeposit = 10n * USDC;
-    const outcome = await deposit(world.env, { amount: AMOUNT });
+    const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({
       status: "refused",
       reason: "below-seat-minimum",
@@ -103,8 +124,8 @@ describe("deposit preconditions", () => {
   it("takes a deposit of exactly the minimum without asking about the seat", async () => {
     const world = makeWorld();
     world.exchange.minSeatDeposit = ATOMS;
-    landing(world);
-    const outcome = await deposit(world.env, { amount: AMOUNT });
+    sponsoredLanding(world);
+    const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "done", atoms: ATOMS });
     expect(world.events).not.toContain("confirm-seat");
   });
@@ -113,8 +134,8 @@ describe("deposit preconditions", () => {
     const world = makeWorld();
     world.exchange.minSeatDeposit = 10n * USDC;
     world.exchange.seated = true;
-    landing(world);
-    const outcome = await deposit(world.env, { amount: AMOUNT });
+    sponsoredLanding(world);
+    const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "done", atoms: ATOMS });
     expect(world.events[0]).toBe("confirm-seat");
   });
@@ -123,37 +144,46 @@ describe("deposit preconditions", () => {
     const world = makeWorld();
     world.exchange.minSeatDeposit = 10n * USDC;
     world.exchange.seated = false;
-    const outcome = await deposit(world.env, { amount: AMOUNT });
+    const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "refused", reason: "below-seat-minimum" });
     expect(world.events).not.toContain("sign");
     expect(world.events).not.toContain("journal:record");
   });
 
-  it("refuses when the wallet holds less SOL than the steps cost, before any signature", async () => {
+  it("needs no SOL at all", async () => {
     const world = makeWorld();
-    world.solana.lamports = ROUND_TRIP_LAMPORTS - 1;
-    const outcome = await deposit(world.env, { amount: AMOUNT });
-    expect(outcome).toMatchObject({ status: "refused", reason: "insufficient-sol" });
-    expect(world.events).toEqual([]);
+    world.solana.lamports = 0;
+    sponsoredLanding(world);
+    expect(await sponsoredDeposit(world.env, { amount: AMOUNT })).toMatchObject({ status: "done" });
   });
 
-  it("refuses when the wallet holds fewer tokens than asked, before any signature", async () => {
+  it("refuses when the wallet holds less than the amount and the 0.2 USDC fee, before any signature", async () => {
     const world = makeWorld();
-    world.fund({ onSolana: ATOMS - 1n });
-    const outcome = await deposit(world.env, { amount: AMOUNT });
+    world.fund({ onSolana: ATOMS + RELAY_FEE - 1n });
+    const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "refused", reason: "insufficient-usdc" });
     expect(world.events).toEqual([]);
+    expect(world.payments.deposits).toBe(0);
+    expect(world.rows.size).toBe(0);
+  });
+
+  it("takes a deposit that leaves the wallet exactly the fee short of nothing", async () => {
+    const world = makeWorld();
+    world.fund({ onSolana: ATOMS + RELAY_FEE });
+    sponsoredLanding(world);
+    expect(await sponsoredDeposit(world.env, { amount: AMOUNT })).toMatchObject({ status: "done" });
+    expect(world.solana.token(world.wallet)).toBe(0n);
   });
 
   it("refuses when the account is not open or the exchange is paused", async () => {
     const closed = makeWorld();
     closed.exchange.open = false;
-    expect(await deposit(closed.env, { amount: AMOUNT })).toMatchObject({
+    expect(await sponsoredDeposit(closed.env, { amount: AMOUNT })).toMatchObject({
       reason: "account-not-open",
     });
     const paused = makeWorld();
     paused.exchange.paused = true;
-    expect(await deposit(paused.env, { amount: AMOUNT })).toMatchObject({
+    expect(await sponsoredDeposit(paused.env, { amount: AMOUNT })).toMatchObject({
       reason: "exchange-paused",
     });
     expect([...closed.events, ...paused.events]).toEqual([]);
@@ -161,7 +191,7 @@ describe("deposit preconditions", () => {
 
   it("refuses an amount the token cannot hold without rounding it", async () => {
     const world = makeWorld();
-    const outcome = await deposit(world.env, { amount: "0.0000001" });
+    const outcome = await sponsoredDeposit(world.env, { amount: "0.0000001" });
     expect(outcome).toMatchObject({ status: "refused", reason: "invalid-amount" });
     expect(world.events).toEqual([]);
   });
@@ -292,7 +322,7 @@ describe("deposit steps", () => {
     world.solana.sendRawTransaction = async () => {
       throw new Error("fetch failed for https://rollup.example/rpc?token=secret\nstack");
     };
-    const outcome = await deposit(world.env, { amount: AMOUNT });
+    const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "waiting" });
     const message = (outcome as { message: string }).message;
     expect(message).toMatch(/The network answered the send with: fetch failed for/);
@@ -756,13 +786,15 @@ describe("deposit steps", () => {
 
   it("is blocked while another tab holds the owner's lock", async () => {
     const world = makeWorld();
-    landing(world);
+    sponsoredLanding(world);
     const other = await tryLockOwner(world.owner, world.locks);
     expect(other).not.toBeNull();
-    expect(await deposit(world.env, { amount: AMOUNT })).toEqual({ status: "busy" });
+    expect(await sponsoredDeposit(world.env, { amount: AMOUNT })).toEqual({ status: "busy" });
     expect(world.events).toEqual([]);
     other?.release();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(await deposit(world.env, { amount: AMOUNT })).toMatchObject({ status: "done" });
+    expect(await sponsoredDeposit(world.env, { amount: AMOUNT })).toMatchObject({
+      status: "done",
+    });
   });
 });

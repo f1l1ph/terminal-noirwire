@@ -49,6 +49,7 @@ describe("the rollup address the deposit key signs in at", () => {
         perpMarketIds: [],
       }),
       journal: {} as never,
+      ownerAuth: "transaction",
     });
     await env.depositRollup();
     await env.depositRollup();

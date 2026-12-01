@@ -42,7 +42,9 @@ export const MAX_EXIT_PRIORITY_LAMPORTS = priorityLamportsFor(computeUnitsFor(EX
 /** What the exit's steps on Solana cost their fee payer, in lamports: the transaction fee and the rent of the accounts the token program makes, and the priority fee of the token account's setup and of the exit. */
 export const SOLANA_EXIT_LAMPORTS =
   10_000_000 + MAX_SETUP_PRIORITY_LAMPORTS + MAX_EXIT_PRIORITY_LAMPORTS;
-/** The most a deposit costs the owner: the move into the rollup also pays the balance account's rent and the mint's escrow account, so three times the exit's, the rent of the deposit key's token account on its first deposit, and the priority fees of the wallet's funding and of the key's move (the deposit into the seat is a rollup send and has none). The owner pays it all, the key's share as SOL sent to the key. */
+/** What making and delegating the owner's own balance account in the rollup costs its payer, in lamports: the rent of the accounts the token program makes and the priority fee of the setup. The only Solana cost left to a wallet, and only when the account does not exist yet. */
+export const OWNER_SETUP_LAMPORTS = 10_000_000 + MAX_SETUP_PRIORITY_LAMPORTS;
+/** The most a deposit through the deposit key costs the owner (the route earlier deposits took, whose records can still be carried on; new deposits are gasless): the move into the rollup also pays the balance account's rent and the mint's escrow account, so three times the exit's, the rent of the deposit key's token account on its first deposit, and the priority fees of the wallet's funding and of the key's move (the deposit into the seat is a rollup send and has none). The owner pays it all, the key's share as SOL sent to the key. */
 export const ROUND_TRIP_LAMPORTS =
   35_000_000 + MAX_FUND_PRIORITY_LAMPORTS + MAX_MOVE_PRIORITY_LAMPORTS;
 

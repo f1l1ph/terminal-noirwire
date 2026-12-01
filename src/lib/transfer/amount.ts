@@ -9,6 +9,13 @@ export type AmountCheck =
 
 const PLAIN_DECIMAL = /^(\d+)(?:\.(\d+))?$/;
 
+/** Whole tokens of `atoms` as plain text without trailing zeros, such as "0.2" or "5". */
+export const tokenText = (atoms: bigint, decimals: number): string => {
+  const scale = 10n ** BigInt(decimals);
+  const fraction = (atoms % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return `${atoms / scale}${fraction ? `.${fraction}` : ""}`;
+};
+
 /**
  * What the owner typed, as integer atoms. Refused unless it is plainly a
  * number above zero with no more decimal places than the token has, and no

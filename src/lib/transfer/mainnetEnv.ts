@@ -19,6 +19,9 @@ import type { TransferPins } from "./guard";
 import { createJournal, indexedDbStorage, type Journal } from "./journal";
 import { tryLockOwner } from "./lock";
 import { createTransferEnv, type ExchangePort, type TransferEnv } from "./operation";
+import { createPaymentsApi, mainnetRelayTerms, type PaymentsApi } from "./payments";
+
+export { mainnetRelayTerms };
 import type { Clock, SolanaRpc } from "./solanaRpc";
 
 /** The program, the token and the rollup validator a mainnet build moves money through, from the pins and nothing else. */
@@ -77,8 +80,12 @@ export interface MainnetTransferParts {
   confirmSeat(): Promise<boolean>;
   /** Given only where the deployment takes the owner's consent as a signed message: the seat's withdrawal is then signed by an order key and the wallet signs no rollup transaction. */
   withdrawByKey?: (atoms: bigint) => Promise<KeyWithdrawal>;
+  /** How the deployment takes the owner's consent, read successfully. Anything else (`"unknown"`, from a read that failed) makes no env at all. */
+  ownerAuth: "message" | "transaction" | "unknown";
   /** Reads the Exchange account; by default from `rollup`. Tests pass their own. */
   readExchange?: () => Promise<ExchangeFacts>;
+  /** The fee-sponsoring service; by default the pinned mainnet one. Tests pass their own. */
+  payments?: PaymentsApi;
   journal?: Journal;
   clock?: Clock;
   newId?: () => string;
@@ -133,6 +140,12 @@ export async function createMainnetTransferEnv(parts: MainnetTransferParts): Pro
   if (!isMainnetOwnerSigner(parts.signer)) {
     throw new Error("Transfers sign only through the network-checked wallet signer.");
   }
+  if (parts.ownerAuth !== "message" && parts.ownerAuth !== "transaction") {
+    throw new Error(
+      "The deployment's settings could not be read, so no transfer is started. Try again in a moment.",
+    );
+  }
+  const ownerAuth = parts.ownerAuth;
   const pins = mainnetTransferPins();
   const readFresh = parts.readExchange ?? (() => readExchange(parts.rollup));
   const exchange = await readFresh();
@@ -158,6 +171,8 @@ export async function createMainnetTransferEnv(parts: MainnetTransferParts): Pro
       parts.depositRollup ?? signedInAsKey(parts.depositKey, rollupBaseUrl(parts.rollupEndpoint)),
     exchange: port,
     withdrawByKey: parts.withdrawByKey,
+    ownerAuth,
+    payments: parts.payments ?? createPaymentsApi(),
     journal: parts.journal ?? createJournal(indexedDbStorage()),
     lock: (owner) => tryLockOwner(owner),
     signChecked: (transaction, chain) => signChecked(parts.signer, transaction, chain),

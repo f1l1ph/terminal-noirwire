@@ -125,7 +125,7 @@ describe("a new transfer while a record is open", () => {
   });
 
   it("says a busy flow sent nothing, whoever holds the lock", () => {
-    const line = outcomeLine("deposit", { status: "busy" }, 6, 30_000_000);
+    const line = outcomeLine("deposit", { status: "busy" }, 6);
     expect(line.text).toBe(
       "This browser is still finishing another transfer for this wallet. Try again in a moment. Nothing was sent.",
     );

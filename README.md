@@ -138,7 +138,6 @@ prices, sizes, order side, positions, invite codes or error text.
 | `account_open_result`   | `result`: `opened`, `alreadyOpen`, `refused`, `notSent`, `notAvailable` | an open-account attempt came back                                        |
 | `deposit_submitted`     |                                                                         | a deposit started                                                        |
 | `deposit_result`        | `result`: a transfer status, `storage_refused` or `error`               | a deposit ended                                                          |
-| `deposit_needs_sol`     |                                                                         | the deposit form showed the add-SOL warning, once per page load          |
 | `deposit_below_minimum` |                                                                         | the typed amount was under the first-deposit minimum, once per page load |
 | `order_submitted`       | `type`: the order type                                                  | a reviewed order was sent                                                |
 | `order_result`          | `result`: the order status or `error`                                   | the order came back                                                      |

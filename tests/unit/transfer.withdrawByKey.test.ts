@@ -8,7 +8,7 @@ import { ORDER_KEY_WITHDRAWAL_UNPROVEN } from "@/lib/transfer/operation";
 import { outcomeLine } from "@/lib/transfer/outcomeCopy";
 import { signatureOf } from "@/lib/transfer/send";
 import { withdraw } from "@/lib/transfer/withdraw";
-import { USDC, makeWorld, signedAttempt, type World } from "./transferWorld";
+import { RELAY_FEE, USDC, makeWorld, signedAttempt, type World } from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const FREE = 5n * USDC;
@@ -56,7 +56,7 @@ describe("a withdrawal signed by an order key", () => {
     const { world } = keyWorld([{ kind: "withdrawn" }]);
     const outcome = await ask(world);
     expect(outcome).toMatchObject({ status: "done", atoms: ATOMS });
-    expect(world.solana.token(world.wallet)).toBe(100n * USDC + ATOMS);
+    expect(world.solana.token(world.wallet)).toBe(100n * USDC + ATOMS - RELAY_FEE);
     expect(world.rollup.sent).toEqual([]);
     expect(world.exchange.withdrawBuilds).toBe(0);
     expect(world.events).toEqual([
@@ -123,7 +123,7 @@ describe("a withdrawal signed by an order key", () => {
     refusedAtFinality(world, 1);
     const outcome = await ask(world);
     expect(outcome).toMatchObject({ status: "refused", reason: "upgrade-under-way" });
-    expect(outcomeLine("withdraw", outcome, 6, 0).text).toContain("being upgraded");
+    expect(outcomeLine("withdraw", outcome, 6).text).toContain("being upgraded");
     expect(world.record()?.seat).toBeUndefined();
     expect(world.solana.sent).toEqual([]);
   });
@@ -133,7 +133,7 @@ describe("a withdrawal signed by an order key", () => {
     refusedAtFinality(world, 1);
     const outcome = await ask(world);
     expect(outcome).toMatchObject({ status: "refused", reason: "nothing-in-account" });
-    expect(outcomeLine("withdraw", outcome, 6, 0).text).toMatch(/holds no funds.*Deposit to start/);
+    expect(outcomeLine("withdraw", outcome, 6).text).toMatch(/holds no funds.*Deposit to start/);
     expect(world.record()?.seat).toBeUndefined();
     expect(world.solana.sent).toEqual([]);
   });

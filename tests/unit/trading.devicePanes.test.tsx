@@ -72,6 +72,7 @@ function funds(tradingAway: boolean): string {
       confirmSeat={async () => true}
       unseated={false}
       withdrawByKey={null}
+      ownerAuth="transaction"
       ownerAuthKnown
       accountOpen
       accountKnown

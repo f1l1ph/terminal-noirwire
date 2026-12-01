@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { attentionOf } from "@/lib/transfer/attention";
-import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
+import { recoverDepositKey } from "@/lib/transfer/deposit";
 import { depositKeyLeftover } from "@/lib/transfer/leftover";
 import { outcomeLine } from "@/lib/transfer/outcomeCopy";
-import { legacyDeposit, makeWorld } from "./transferWorld";
+import { keyDeposit as deposit, legacyDeposit, makeWorld } from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const AMOUNT = "2.5";
 
 const lineOf = (outcome: Awaited<ReturnType<typeof deposit>>) =>
-  outcomeLine("deposit", outcome, 6, 35_000_000).text;
+  outcomeLine("deposit", outcome, 6).text;
 
 describe("a stranded key-based deposit has a way out that blocks nothing", () => {
   it("names the button that exists, and leaves no record to block other transfers", async () => {

@@ -6,7 +6,6 @@ import { openRefusalReason } from "@/lib/failureReason";
 import { formatShortAddress } from "@/lib/format";
 import {
   depositHelp,
-  depositNeedsSol,
   describeOpenOutcome,
   gateAsksForInvite,
   KEYS_NOT_PERSISTED_NOTE,
@@ -29,7 +28,6 @@ import type {
   OrderKeyState,
   OwnerAuth,
 } from "@/lib/trading/types";
-import { useWalletLamports } from "@/components/hooks/useWalletLamports";
 import { btnGhost, btnPrimary, input } from "@/components/ui/styles";
 import { openWalletMenu } from "@/components/WalletWidget";
 import { StopReasonAsk } from "@/components/StopReasonAsk";
@@ -126,11 +124,6 @@ export function AccountSetup({
   }, [waiting]);
   const { steps, ready } = setupSteps({ connected: address !== null, status, keys, funded });
   const current = steps.find((step) => step.state === "current")?.id ?? null;
-  const walletLamports = useWalletLamports(address, current === "deposit" && depositsOpen);
-  const showsNeedsSol = current === "deposit" && depositsOpen && depositNeedsSol(walletLamports);
-  useEffect(() => {
-    if (showsNeedsSol) trackOnce("deposit_needs_sol", "deposit_needs_sol");
-  }, [showsNeedsSol]);
   const doneIds = steps
     .filter((step) => step.state === "done")
     .map((step) => step.id)
@@ -347,7 +340,7 @@ export function AccountSetup({
       case "deposit":
         return (
           <>
-            <p>{depositHelp(depositsOpen, walletLamports)}</p>
+            <p>{depositHelp(depositsOpen)}</p>
             <StopReasonAsk active={depositsOpen} />
           </>
         );

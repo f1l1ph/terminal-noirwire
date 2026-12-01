@@ -7,12 +7,14 @@ import { failureReasonOf } from "@/lib/failureReason";
 import { env } from "@/lib/env";
 import { formatMoney } from "@/lib/format";
 import { isAvailableUnknown, transferableAmount } from "@/lib/trading/balanceDisplay";
+import { envOwnerAuth } from "@/lib/trading/ownerAuthRead";
 import type { Balance, KeyWithdrawal, WalletIdentity } from "@/lib/trading/types";
 import {
   atomsText,
   balanceAtoms,
   checkAmount,
   firstDepositNeeds,
+  tokenText,
   type AmountCheck,
 } from "@/lib/transfer/amount";
 import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
@@ -23,12 +25,14 @@ import { createJournal, indexedDbStorage } from "@/lib/transfer/journal";
 import { checkDepositStorage } from "@/lib/transfer/storageGuard";
 import {
   createMainnetTransferEnv,
+  mainnetRelayTerms,
   mainnetTransferPins,
   readExchange,
 } from "@/lib/transfer/mainnetEnv";
 import {
+  OWNER_SETUP_LAMPORTS,
   ROUND_TRIP_LAMPORTS,
-  SOLANA_EXIT_LAMPORTS,
+  ownerBalanceDelegated,
   rollupSendState,
   type TransferEnv,
 } from "@/lib/transfer/operation";
@@ -51,7 +55,11 @@ import { TransferRecords, type RecordsEngine } from "@/components/TransferRecord
 
 type Kind = "deposit" | "withdraw";
 
+/** What a deposit or withdrawal costs and the least it moves, from the fee service's pinned terms. */
+const RELAY = mainnetRelayTerms();
 const SOL_DECIMALS = 9;
+const FEE_TEXT = tokenText(RELAY.feeAtoms, QUOTE_DECIMALS);
+const MINIMUM_TEXT = tokenText(RELAY.minAtoms, QUOTE_DECIMALS);
 
 /** Counts `event` the first time it mounts in this page load. */
 function CountOnce({ event }: { event: AnalyticsEvent }) {
@@ -95,7 +103,9 @@ export default function FundsSection({
   confirmSeat,
   unseated,
   withdrawByKey,
+  ownerAuth,
   ownerAuthKnown,
+  ownerAuthUnreadable = false,
   accountOpen,
   accountKnown,
   tradingAway = false,
@@ -114,8 +124,12 @@ export default function FundsSection({
   withdrawByKey:
     | ((atoms: bigint, onSigned?: (raw: Uint8Array) => Promise<void>) => Promise<KeyWithdrawal>)
     | null;
-  /** False until that is known, so a withdrawal cannot start on the wrong path. */
+  /** How the deployment takes the owner's consent, meaningful only once `ownerAuthKnown`. */
+  ownerAuth: "message" | "transaction";
+  /** False until that has been read successfully, so no transfer starts on a guess; a failed read keeps it false. */
   ownerAuthKnown: boolean;
+  /** True when the read failed and is being retried: new transfers are paused and the page says so. */
+  ownerAuthUnreadable?: boolean;
   accountOpen: boolean;
   /** False until the account's state has been read, so nothing acts on a guess about whether it is open. */
   accountKnown: boolean;
@@ -131,22 +145,45 @@ export default function FundsSection({
     accountOpenRef.current = accountOpen;
   }, [accountOpen]);
 
-  const makeEnv = useCallback(async (): Promise<TransferEnv> => {
-    if (!signer || !rollupReader || !confirmSeat) throw new Error("Connect a wallet first.");
-    if (!ownerAuthKnown)
-      throw new Error("Still loading the account settings. Try again in a moment.");
-    const rollup = await rollupReader();
-    return createMainnetTransferEnv({
+  /**
+   * The env for one action. A transfer that moves money waits for the
+   * deployment's settings to be read successfully (`ownerAuthKnown`), and a
+   * read that failed is not taken as "transaction": nothing starts until it
+   * resolves. A read of what a record already shows (`recovery`) may go on; it
+   * is made under the conservative `message` answer, which picks no route and
+   * lets the wallet sign nothing on the rollup.
+   */
+  const makeEnv = useCallback(
+    async (recovery = false): Promise<TransferEnv> => {
+      if (!signer || !rollupReader || !confirmSeat) throw new Error("Connect a wallet first.");
+      const auth = envOwnerAuth(
+        ownerAuthKnown ? ownerAuth : ownerAuthUnreadable ? "unknown" : null,
+        recovery,
+      );
+      const rollup = await rollupReader();
+      return createMainnetTransferEnv({
+        signer,
+        solana,
+        rollup,
+        rollupEndpoint: rollup.rpcEndpoint,
+        depositKey: await loadOrCreateDepositKey(signer.publicKey.toBase58()),
+        accountOpen: async () => accountOpenRef.current,
+        confirmSeat,
+        ownerAuth: auth,
+        ...(withdrawByKey ? { withdrawByKey } : {}),
+      });
+    },
+    [
       signer,
-      solana,
-      rollup,
-      rollupEndpoint: rollup.rpcEndpoint,
-      depositKey: await loadOrCreateDepositKey(signer.publicKey.toBase58()),
-      accountOpen: async () => accountOpenRef.current,
+      rollupReader,
       confirmSeat,
-      ...(withdrawByKey ? { withdrawByKey } : {}),
-    });
-  }, [signer, rollupReader, confirmSeat, solana, withdrawByKey, ownerAuthKnown]);
+      solana,
+      withdrawByKey,
+      ownerAuth,
+      ownerAuthKnown,
+      ownerAuthUnreadable,
+    ],
+  );
 
   const freeCollateral =
     collateral && !isAvailableUnknown(collateral)
@@ -163,7 +200,7 @@ export default function FundsSection({
       signer && rollupReader && confirmSeat
         ? {
             judge: async (records) => {
-              const transfer = await makeEnv();
+              const transfer = await makeEnv(true);
               const judged: Record<string, Awaited<ReturnType<typeof rollupSendState>>["kind"]> =
                 {};
               for (const record of records) {
@@ -175,10 +212,10 @@ export default function FundsSection({
               }
               return judged;
             },
-            moved: async (records) => movedDeposits(await makeEnv(), records),
-            dismiss: async () => dismissRollupSend(await makeEnv()),
-            settle: async () => finishCompleted(await makeEnv()),
-            sweep: async () => sweepKeySol(await makeEnv()),
+            moved: async (records) => movedDeposits(await makeEnv(true), records),
+            dismiss: async () => dismissRollupSend(await makeEnv(true)),
+            settle: async () => finishCompleted(await makeEnv(true)),
+            sweep: async () => sweepKeySol(await makeEnv(true)),
             resume: async (attention, report) => {
               const transfer = withProgress(await makeEnv(), (step) => report(PHASE_LINES[step]));
               const outcome = await resumeRecord(
@@ -190,25 +227,20 @@ export default function FundsSection({
               );
               if (outcome.status === "done") latest.current.onSettled();
               const resumed = attention.operation === "deposit" ? "deposit" : "withdraw";
-              return outcomeLine(
-                resumed,
-                outcome,
-                QUOTE_DECIMALS,
-                resumed === "deposit" ? ROUND_TRIP_LAMPORTS : SOLANA_EXIT_LAMPORTS,
-              ).text;
+              return outcomeLine(resumed, outcome, QUOTE_DECIMALS).text;
             },
-            leftover: async () => depositKeyLeftover(await makeEnv()),
+            leftover: async () => depositKeyLeftover(await makeEnv(true)),
             recover: async (report) => {
               const transfer = withProgress(await makeEnv(), (step) => report(PHASE_LINES[step]));
               const outcome = await recoverDepositKey(transfer);
               if (outcome.status === "done") latest.current.onSettled();
-              return outcomeLine("deposit", outcome, QUOTE_DECIMALS, ROUND_TRIP_LAMPORTS).text;
+              return outcomeLine("deposit", outcome, QUOTE_DECIMALS).text;
             },
             giveBack: async (attention, report) => {
               const transfer = withProgress(await makeEnv(), (step) => report(PHASE_LINES[step]));
               const outcome = await giveBack(transfer, attention, { returnToWallet });
               if (outcome.status === "done") latest.current.onSettled();
-              return outcomeLine("withdraw", outcome, QUOTE_DECIMALS, SOLANA_EXIT_LAMPORTS).text;
+              return outcomeLine("withdraw", outcome, QUOTE_DECIMALS).text;
             },
           }
         : null,
@@ -224,6 +256,8 @@ export default function FundsSection({
   const [result, setResult] = useState<OutcomeLine | null>(null);
   const [storageCaution, setStorageCaution] = useState(false);
   const [funds, setFunds] = useState<WalletFunds>({ usdc: null, lamports: null });
+  /** Whether the wallet's balance account in the rollup exists and is delegated, which decides whether an exit needs any SOL; null while unknown. */
+  const [ownerDelegated, setOwnerDelegated] = useState<boolean | null>(null);
   const [ackedBy, setAckedBy] = useState<string | null>(null);
   const [showAck, setShowAck] = useState(false);
   const [minSeatDeposit, setMinSeatDeposit] = useState<bigint | null>(null);
@@ -242,6 +276,23 @@ export default function FundsSection({
     ]);
     return { usdc, lamports };
   }, [owner, solana]);
+
+  useEffect(() => {
+    if (!open || kind !== "withdraw" || !owner) return;
+    let active = true;
+    const pins = mainnetTransferPins();
+    void ownerBalanceDelegated(solana, new PublicKey(owner), pins.mint, pins.validator).then(
+      (delegated) => {
+        if (active) setOwnerDelegated(delegated);
+      },
+      () => {
+        if (active) setOwnerDelegated(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [open, kind, owner, solana, refreshKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -274,7 +325,16 @@ export default function FundsSection({
 
   if (!owner || !signer) return null;
 
-  const limit = kind === "deposit" ? funds.usdc : freeCollateral;
+  /** Whether a deposit goes through the fee service, which needs the wallet to sign on the rollup; a deployment that takes the owner's consent as a signed message signs nothing there and deposits through a deposit key. */
+  const gaslessDeposit = !withdrawByKey;
+  const limit =
+    kind === "deposit"
+      ? funds.usdc === null || !gaslessDeposit
+        ? funds.usdc
+        : funds.usdc > RELAY.feeAtoms
+          ? funds.usdc - RELAY.feeAtoms
+          : 0n
+      : freeCollateral;
   const typed = checkAmount(text, QUOTE_DECIMALS, limit);
   const firstDeposit =
     kind === "deposit" && unseated && minSeatDeposit !== null && minSeatDeposit > 0n
@@ -282,10 +342,22 @@ export default function FundsSection({
       : null;
   const belowFirstMinimum =
     firstDeposit !== null && typed.ok && minSeatDeposit !== null && typed.atoms < minSeatDeposit;
-  const check: AmountCheck = belowFirstMinimum ? { ok: false, reason: "empty" } : typed;
+  const gasless = kind === "withdraw" || gaslessDeposit;
+  const belowMinimum = gasless && typed.ok && typed.atoms < RELAY.minAtoms;
+  const check: AmountCheck =
+    belowFirstMinimum || belowMinimum ? { ok: false, reason: "empty" } : typed;
   const busy = phase !== null;
-  const feeLamports = kind === "deposit" ? ROUND_TRIP_LAMPORTS : SOLANA_EXIT_LAMPORTS;
-  const lacksSol = funds.lamports !== null && funds.lamports < BigInt(feeLamports);
+  const lacksFee = kind === "withdraw" && funds.usdc !== null && funds.usdc < RELAY.feeAtoms;
+  const exitNeedsSol = kind === "withdraw" && ownerDelegated === false;
+  const needsSolFor =
+    kind === "deposit" && !gaslessDeposit
+      ? ROUND_TRIP_LAMPORTS
+      : exitNeedsSol
+        ? OWNER_SETUP_LAMPORTS
+        : null;
+  const lacksSol =
+    needsSolFor !== null && funds.lamports !== null && funds.lamports < BigInt(needsSolFor);
+  const noSolNeeded = gasless && !(kind === "withdraw" && ownerDelegated !== true);
 
   async function submit() {
     if (!check.ok) return;
@@ -316,7 +388,7 @@ export default function FundsSection({
               intent: { kind: "new" },
             });
       if (kind === "deposit") track("deposit_result", { result: outcome.status });
-      setResult(outcomeLine(kind, outcome, QUOTE_DECIMALS, feeLamports));
+      setResult(outcomeLine(kind, outcome, QUOTE_DECIMALS));
       if (outcome.status === "done") {
         setText("");
         onSettled();
@@ -386,10 +458,14 @@ export default function FundsSection({
               {funds.usdc === null
                 ? "USDC unavailable"
                 : formatMoney(atomsText(funds.usdc, QUOTE_DECIMALS), "USDC")}
-              {" · "}
-              {funds.lamports === null
-                ? "SOL unavailable"
-                : `${atomsText(funds.lamports, SOL_DECIMALS).replace(/0+$/, "").replace(/\.$/, "")} SOL`}
+              {needsSolFor !== null && (
+                <>
+                  {" · "}
+                  {funds.lamports === null
+                    ? "SOL unavailable"
+                    : `${atomsText(funds.lamports, SOL_DECIMALS).replace(/0+$/, "").replace(/\.$/, "")} SOL`}
+                </>
+              )}
               {kind === "withdraw" && (
                 <>
                   {" · "}Free collateral{" "}
@@ -409,12 +485,18 @@ export default function FundsSection({
             {!accountOpen && !tradingAway && (
               <p className="text-dim mt-1 text-[12px]">Open your account before moving USDC.</p>
             )}
-            {lacksSol && kind === "deposit" && <CountOnce event="deposit_needs_sol" />}
             {belowFirstMinimum && <CountOnce event="deposit_below_minimum" />}
-            {lacksSol && (
+            {lacksFee && (
               <p role="alert" className="text-danger mt-1 text-[12px]">
-                The network fees for this need about {solText(feeLamports)} in your wallet, and it
-                holds less. Add SOL first.
+                A withdrawal costs {FEE_TEXT} USDC, taken from the USDC in your wallet, and your
+                wallet holds less. Add some USDC first.
+              </p>
+            )}
+            {lacksSol && needsSolFor !== null && (
+              <p role="alert" className="text-danger mt-1 text-[12px]">
+                {kind === "deposit"
+                  ? `The network fees for this need about ${solText(needsSolFor)} in your wallet, and it holds less. Add SOL first.`
+                  : `Your wallet has no balance account in the rollup yet, and making one needs about ${solText(needsSolFor)} in your wallet, which holds less. Add SOL first.`}
               </p>
             )}
             <input
@@ -434,6 +516,11 @@ export default function FundsSection({
                 {firstDeposit}
               </p>
             )}
+            {belowMinimum && (
+              <p role="status" className="text-dim mt-1 text-[12px]">
+                The smallest amount is {MINIMUM_TEXT} USDC.
+              </p>
+            )}
             {!check.ok && AMOUNT_MESSAGES[check.reason](kind) !== "" && (
               <p className="text-dim mt-1 text-[12px]">{AMOUNT_MESSAGES[check.reason](kind)}</p>
             )}
@@ -449,15 +536,19 @@ export default function FundsSection({
                 </p>
                 <p className="text-faint mt-1 text-[11px]">
                   {kind === "deposit"
-                    ? `Your wallet will ask you to approve one transaction, and you pay about ${solText(feeLamports)} in network fees. It usually takes a minute or two; keep this page open.`
-                    : `Your wallet will ask you to approve ${withdrawByKey ? "one or two" : "two or three"} transactions, and you pay about ${solText(feeLamports)} in network fees. A withdrawal can wait a few minutes for fresh prices; keep this page open.`}
+                    ? gaslessDeposit
+                      ? `Your wallet will ask you to approve two transactions. A ${FEE_TEXT} USDC fee is taken from your wallet's USDC on top of the amount, and you need no SOL. It usually takes a minute or two; keep this page open.`
+                      : `Your wallet will ask you to approve one transaction, and you pay about ${solText(ROUND_TRIP_LAMPORTS)} in network fees. It usually takes a minute or two; keep this page open.`
+                    : `Your wallet will ask you to approve ${withdrawByKey ? "one or two" : "two or three"} transactions. A ${FEE_TEXT} USDC fee is taken from the USDC in your wallet. ${noSolNeeded ? "You need no SOL. " : exitNeedsSol ? `Your wallet has no balance account in the rollup yet, so this also needs about ${solText(OWNER_SETUP_LAMPORTS)} once to make one. ` : ""}The USDC can take a few minutes to reach your wallet after the last approval; keep this page open.`}
                 </p>
               </div>
             ) : (
               <p className="text-faint mt-1 text-[11px]">
                 {kind === "deposit"
-                  ? "Your wallet asks you to approve one transaction."
-                  : `Your wallet asks you to approve ${withdrawByKey ? "one or two" : "two or three"} transactions. A withdrawal can wait a few minutes for fresh prices.`}
+                  ? gaslessDeposit
+                    ? `Your wallet asks you to approve two transactions. The fee is ${FEE_TEXT} USDC and the smallest deposit is ${MINIMUM_TEXT} USDC.`
+                    : "Your wallet asks you to approve one transaction."
+                  : `Your wallet asks you to approve ${withdrawByKey ? "one or two" : "two or three"} transactions. The fee is ${FEE_TEXT} USDC and the smallest withdrawal is ${MINIMUM_TEXT} USDC. A withdrawal can wait a few minutes for fresh prices.`}
               </p>
             )}
             <div className="mt-2 flex gap-2">
@@ -480,7 +571,7 @@ export default function FundsSection({
                   !canStartTransfer({
                     running: busy,
                     blocked,
-                    amountOk: check.ok,
+                    amountOk: check.ok && !lacksFee && !lacksSol,
                     accountOpen,
                     settingsKnown: ownerAuthKnown,
                   })

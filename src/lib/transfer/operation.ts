@@ -12,7 +12,7 @@ import type { MainnetChain } from "../wallet/ownerSigner";
 import { depositKeyAccount, depositKeyBalance } from "./depositKey";
 import { redactToken } from "../rollup/redact";
 import { programInstructions, type CustodyToken } from "../rollup/sdk";
-export { ROUND_TRIP_LAMPORTS, SOLANA_EXIT_LAMPORTS } from "./computeBudget";
+export { OWNER_SETUP_LAMPORTS, ROUND_TRIP_LAMPORTS, SOLANA_EXIT_LAMPORTS } from "./computeBudget";
 import {
   isKeySweep,
   toSolanaSend,
@@ -25,7 +25,16 @@ import { signableRefusal, validatedPins, type TransferPins, type TransferShape }
 import { associatedTokenAddress, createAssociatedTokenAccountIdempotentIx } from "./tokenAccounts";
 import type { OwnerLock } from "./lock";
 import { judgeSend, recordThenBroadcast, signatureOf } from "./send";
+import { PaymentsError, type PaymentsApi, type RelayTerms, mainnetRelayTerms } from "./payments";
+import {
+  signedSponsoredRefusal,
+  sponsoredRefusal,
+  type SponsoredPlan,
+  type VerifiedSponsored,
+} from "./sponsored";
 import { MISSING_RECHECK_MS } from "./verdicts";
+import { solText } from "./outcomeCopy";
+import { tokenText } from "./amount";
 import {
   computeUnitsAfterSimulation,
   FALLBACK_LOADED_ACCOUNTS_DATA_BYTES,
@@ -85,6 +94,13 @@ export interface TransferEnv {
   depositRollup(): Promise<SolanaRpc>;
   exchange: ExchangePort;
   /**
+   * How the deployment takes the owner's consent, as read successfully from
+   * the deployment itself: a gasless deposit needs the wallet to sign on the
+   * rollup, which only `transaction` allows. A read that failed is never
+   * turned into either answer: no env is made then.
+   */
+  ownerAuth: "message" | "transaction";
+  /**
    * Present only where the deployment takes the owner's consent as a signed
    * message: the seat's withdrawal is then signed by an order key through the
    * trading client, and the wallet signs no rollup transaction at all.
@@ -102,6 +118,12 @@ export interface TransferEnv {
     shape: TransferShape,
     chain?: MainnetChain,
   ): Promise<Transaction>;
+  /** The fee-sponsoring service that builds the gasless deposit and withdrawal. What it returns is trusted only after `sponsoredRefusal`. */
+  payments: PaymentsApi;
+  /** What is pinned about that service: its sponsor, the relay fee and its account, and the smallest transfer. */
+  relay: RelayTerms;
+  /** The owner's signature on a transaction the fee service built and `sponsoredRefusal` accepted: refused unless the wallet returns the very message that was judged with the sponsor's signature untouched. */
+  signSponsored(verified: VerifiedSponsored): Promise<Transaction>;
   clock: Clock;
   newId(): string;
 }
@@ -112,8 +134,13 @@ export interface TransferEnv {
  * send just before `signChecked` is asked to sign it.
  */
 export function createTransferEnv(
-  parts: Omit<TransferEnv, "pins" | "mint" | "validator" | "signChecked"> & {
+  parts: Omit<
+    TransferEnv,
+    "pins" | "mint" | "validator" | "signChecked" | "signSponsored" | "relay"
+  > & {
     pins: TransferPins;
+    /** Defaults to the pinned terms of the mainnet service. */
+    relay?: RelayTerms;
     signChecked(transaction: Transaction, chain?: MainnetChain): Promise<Transaction>;
   },
 ): TransferEnv {
@@ -121,13 +148,21 @@ export function createTransferEnv(
   if (!parts.exchange.token.mint.equals(pins.mint)) {
     throw new Error("The exchange's collateral token is not the pinned mint");
   }
+  const relay = parts.relay ?? mainnetRelayTerms();
   return {
     ...parts,
     pins,
     mint: pins.mint,
     validator: pins.validator,
+    relay,
+    signSponsored: async (verified) => {
+      const signed = await parts.signChecked(verified.transaction, "solana:mainnet");
+      const why = signedSponsoredRefusal(verified, signed, parts.owner, relay.sponsor);
+      if (why) throw new Error(`Refusing to send: ${why}.`);
+      return signed;
+    },
     signChecked: async (transaction, shape, chain) => {
-      if (!chain && parts.withdrawByKey) {
+      if (!chain && (parts.withdrawByKey || parts.ownerAuth === "message")) {
         throw new Error(
           "Refusing to sign: this deployment takes no wallet-signed rollup transaction",
         );
@@ -159,6 +194,8 @@ export type Refusal =
   | "below-seat-minimum"
   | "insufficient-usdc"
   | "insufficient-sol"
+  | "below-minimum"
+  | "relay-unavailable"
   | "above-free-collateral"
   | "nothing-in-account"
   | "sealed-balance-missing"
@@ -292,6 +329,25 @@ export async function delegatedTo(
 }
 
 /**
+ * Whether the owner's balance account in the rollup exists and is delegated to
+ * `validator`, which decides whether a withdrawal needs any SOL: with it the
+ * fee service pays for the exit, without it the account must first be made at
+ * the wallet's own cost (and a sealed custody cannot make it at all).
+ */
+export async function ownerBalanceDelegated(
+  solana: Pick<SolanaRpc, "getAccountInfo">,
+  owner: PublicKey,
+  mint: PublicKey,
+  validator: PublicKey,
+): Promise<boolean> {
+  const balance = deriveEphemeralAta(owner, mint)[0];
+  const record = parseDelegationRecordAccount(
+    await solana.getAccountInfo(delegationRecordPdaFromDelegatedAccount(balance), "confirmed"),
+  );
+  return record.status === DelegationStatus.Delegated && record.validator.equals(validator);
+}
+
+/**
  * What the deposit key holds in the rollup, read through its own session: the
  * token account's amount there while the balance is delegated, 0 when it is
  * not, and null when it is delegated but the rollup does not show it. A rollup
@@ -302,6 +358,16 @@ export async function keyHeldInRollup(env: TransferEnv): Promise<bigint | null> 
   const key = env.depositKey.publicKey;
   if (!(await delegatedTo(env, depositKeyBalance(key, env.mint)))) return 0n;
   return readTokenBalance(await env.depositRollup(), depositKeyAccount(key, env.mint));
+}
+
+/**
+ * What the owner holds in the rollup, read through the owner's own session: the
+ * token account's amount there while the balance is delegated, 0 when it is
+ * not, and null when it is delegated but the rollup does not show it.
+ */
+export async function ownerHeldInRollup(env: TransferEnv): Promise<bigint | null> {
+  if (!(await delegatedTo(env))) return 0n;
+  return readTokenBalance(env.rollup, walletAccount(env));
 }
 
 /** Runs `run` while holding the owner's lock, which another tab of this browser holding gives `busy`. */
@@ -455,15 +521,70 @@ export async function recordOf(env: TransferEnv, id: string): Promise<OperationR
   return found;
 }
 
-/** Whether the owner holds at least `lamports` of SOL on Solana, the fee payer's cost of the steps there. */
-export async function holdsSol(env: TransferEnv, lamports: number): Promise<Refused | null> {
+/**
+ * Whether the owner holds at least `lamports` of SOL on Solana, for the steps
+ * the fee service does not pay for: making and delegating the owner's own
+ * balance account in the rollup when none exists yet (which a withdrawal needs
+ * before the account's collateral can be paid out into it), and every step of
+ * a deposit through the deposit key. `steps` says which, for the refusal.
+ */
+export async function holdsSol(
+  env: TransferEnv,
+  lamports: number,
+  steps = "the steps on Solana",
+): Promise<Refused | null> {
   const held = await env.solana.getBalance(env.owner, "confirmed");
   return held >= lamports
     ? null
     : refuse(
         "insufficient-sol",
-        `The wallet holds ${held} lamports of SOL, and the steps on Solana need about ${lamports} for fees and rent. Nothing was sent.`,
+        `The wallet holds ${solText(held)} of SOL, and ${steps} need about ${solText(lamports)} for network fees and rent. Nothing was sent.`,
       );
+}
+
+/**
+ * Whether the wallet may sign a transaction on the rollup here: only where the
+ * deployment, read successfully, takes the owner's consent as a transaction. A
+ * deployment that takes it as a signed message signs no rollup transaction
+ * with the wallet at all, so a deposit cannot be made from the owner's own
+ * balance there: the program's deposit takes its depositor's signature, and no
+ * instruction takes an owner's signed message or an order key's signature for
+ * it. It is never inferred from the absence of anything.
+ */
+export const walletSignsOnRollup = (env: TransferEnv): boolean =>
+  env.ownerAuth === "transaction" && env.withdrawByKey === undefined;
+
+/** The refusal for a gasless transfer of fewer atoms than the service takes, or null. Nothing has moved when this is asked. */
+export function belowMinimum(env: TransferEnv, atoms: bigint): Refused | null {
+  return atoms >= env.relay.minAtoms
+    ? null
+    : refuse(
+        "below-minimum",
+        `The smallest amount that can be moved is ${tokenText(env.relay.minAtoms, env.decimals)} USDC. Nothing was sent.`,
+      );
+}
+
+/**
+ * Whether the wallet's USDC on Solana covers `atoms` and the relay fee, which
+ * is taken from it in the same transaction as the transfer. `atoms` is what the
+ * transfer takes from the wallet besides the fee: the deposit's amount, and 0
+ * for a withdrawal, whose amount comes from the rollup. Returns the wallet's
+ * balance when it does.
+ */
+export async function holdsRelayFee(
+  env: TransferEnv,
+  atoms: bigint,
+): Promise<Refused | { wallet: bigint }> {
+  const wallet = (await readTokenBalance(env.solana, walletAccount(env))) ?? 0n;
+  const needed = atoms + env.relay.feeAtoms;
+  if (wallet >= needed) return { wallet };
+  const fee = tokenText(env.relay.feeAtoms, env.decimals);
+  return refuse(
+    "insufficient-usdc",
+    atoms === 0n
+      ? `Moving USDC out costs ${fee} USDC, taken from the USDC in your wallet, and the wallet holds ${tokenText(wallet, env.decimals)}. Nothing was sent.`
+      : `The wallet holds ${tokenText(wallet, env.decimals)} USDC, fewer than the ${tokenText(atoms, env.decimals)} to deposit plus the ${fee} USDC fee. Nothing was sent.`,
+  );
 }
 
 /**
@@ -548,6 +669,35 @@ export async function sendJournaled(
       `Your wallet added instructions that make the transaction larger than the ${PACKET_DATA_SIZE} bytes Solana allows. Nothing was sent.`,
     );
   }
+  return recordAndBroadcast(env, plan, raw, lastValidBlockHeight);
+}
+
+/** The deposit key's own steps, the only legs that carry its public key on the record. */
+const isKeyLeg = (leg: SendLeg | undefined) =>
+  leg === "fund" || leg === "move" || leg === "return" || leg === "sweep";
+
+/**
+ * Writes the signed send to the journal and only then broadcasts it, and waits
+ * for it. The broadcast goes out through the app's own Solana connection, here
+ * and in no other place, so the route a sponsored transaction takes can change
+ * in one spot.
+ */
+async function recordAndBroadcast(
+  env: TransferEnv,
+  plan: {
+    id: string;
+    kind: "deposit" | "withdraw";
+    step: string;
+    atoms: bigint;
+    rollupBefore?: bigint;
+    leg?: SendLeg;
+    before: bigint;
+    moved: bigint;
+  },
+  raw: Uint8Array,
+  lastValidBlockHeight: number,
+  built: { blockhash?: string; shuttle?: string } = {},
+): Promise<{ signature: string; broadcastError: string | null }> {
   const owner = env.owner.toBase58();
   let broadcastError: string | null = null;
   const { signature } = await recordThenBroadcast({
@@ -559,12 +709,14 @@ export async function sendJournaled(
       atoms: plan.atoms.toString(),
       step: plan.step,
       rollupBefore: plan.rollupBefore?.toString(),
-      depositKey: plan.leg ? env.depositKey.publicKey.toBase58() : undefined,
+      depositKey: isKeyLeg(plan.leg) ? env.depositKey.publicKey.toBase58() : undefined,
     },
     lastValidBlockHeight,
     before: plan.before.toString(),
     moved: plan.moved.toString(),
     leg: plan.leg,
+    blockhash: built.blockhash,
+    shuttle: built.shuttle,
     signedTx: raw,
     broadcast: (bytes) =>
       env.solana.sendRawTransaction(bytes, { preflightCommitment: "confirmed" }).catch((error) => {
@@ -581,6 +733,100 @@ export async function sendJournaled(
   });
   if (result.seen) await env.journal.markSeen(owner, plan.id, signature, result.seen);
   return { signature, broadcastError };
+}
+
+/** Asks the fee service for the transaction `request` means, in one place so how it is asked can change. */
+async function buildSponsored(
+  env: TransferEnv,
+  request: SponsoredPlan,
+): Promise<Refused | Awaited<ReturnType<PaymentsApi["deposit"]>>> {
+  try {
+    const common = { owner: env.owner, mint: env.mint, validator: env.validator };
+    return request.kind === "deposit"
+      ? await env.payments.deposit({ ...common, atoms: request.atoms })
+      : await env.payments.withdraw({ ...common, atoms: request.atoms });
+  } catch (error) {
+    if (error instanceof PaymentsError) return refuse("relay-unavailable", error.message);
+    throw error;
+  }
+}
+
+/**
+ * The gasless counterpart of `sendJournaled`: the fee service builds the
+ * transaction, its sponsor pays and has signed it, and the owner signs it once
+ * `sponsoredRefusal` has judged it to be exactly what `request` means. It is
+ * simulated first, written to the journal under its first signature (the
+ * sponsor's, known before the wallet signs) and only then broadcast, and
+ * waited for. A broadcast that fails is not a verdict: the journal holds the
+ * send and the next read judges it.
+ */
+export async function sendSponsored(
+  env: TransferEnv,
+  plan: {
+    id: string;
+    kind: "deposit" | "withdraw";
+    step: string;
+    atoms: bigint;
+    rollupBefore?: bigint;
+    request: SponsoredPlan;
+    leg?: SendLeg;
+    before: bigint;
+    moved: bigint;
+  },
+): Promise<Refused | { signature: string; broadcastError: string | null }> {
+  const built = await buildSponsored(env, plan.request);
+  if ("status" in built) return built;
+  const judged = await sponsoredRefusal(
+    { owner: env.owner, mint: env.mint, validator: env.validator, relay: env.relay },
+    built,
+    plan.request,
+  );
+  if ("refusal" in judged) return notAllowed(judged.refusal);
+  const { verified } = judged;
+  if (!(await env.solana.isBlockhashValid(verified.blockhash, { commitment: "confirmed" })).value) {
+    return refuse(
+      "send-failed",
+      "The transaction the fee service built has already expired. Try again. Nothing was sent.",
+    );
+  }
+  try {
+    const simulated = await simulation(
+      env.solana,
+      Transaction.from(
+        verified.transaction.serialize({ requireAllSignatures: false, verifySignatures: false }),
+      ),
+    );
+    if (simulated.error !== null) {
+      return refuse(
+        "simulation-failed",
+        `Solana would refuse the transaction with ${simulated.error}. Nothing was sent.`,
+      );
+    }
+  } catch (error) {
+    return refuse(
+      "simulation-unavailable",
+      `Solana could not be asked to simulate the transaction (${(error as Error).message.split("\n")[0]}), so it is not sent. Nothing was sent.`,
+    );
+  }
+  const signed = await env.signSponsored(verified);
+  const raw = signed.serialize();
+  return recordAndBroadcast(env, plan, raw, await ownBoundOf(env), {
+    blockhash: verified.blockhash,
+    shuttle: verified.shuttle.toBase58(),
+  });
+}
+
+/**
+ * The journaled bound of a transaction the fee service built: our own node's
+ * newest last valid height, not the service's figure (which is not in the
+ * signed message, so it could be early). It is a starting point only. That
+ * "can no longer land" is decided by `provenExpired` (our node's answer about
+ * the exact blockhash, the FINALIZED height well past this bound, and the
+ * signature missing at finalized), so a backend that lags does not make a
+ * second send safe.
+ */
+async function ownBoundOf(env: TransferEnv): Promise<number> {
+  return (await freshBlockhash(env.solana)).lastValidBlockHeight;
 }
 
 /**

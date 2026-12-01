@@ -3,7 +3,7 @@ import { actionsOf, attentionOf } from "@/lib/transfer/attention";
 import { tryLockOwner } from "@/lib/transfer/lock";
 import { giveBack } from "@/lib/transfer/resume";
 import { returnToWallet } from "@/lib/transfer/returnToWallet";
-import { USDC, legacyDeposit, makeWorld, type World } from "./transferWorld";
+import { RELAY_FEE, USDC, legacyDeposit, makeWorld, type World } from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const START = 100n * USDC;
@@ -30,7 +30,7 @@ describe("a stranded deposit", () => {
     world.solana.script({ fate: "land", effect: world.shuttleEffect(ATOMS) });
     const outcome = await giveBack(world.env, attention, { returnToWallet });
     expect(outcome).toMatchObject({ status: "done", atoms: ATOMS });
-    expect(world.solana.token(world.wallet)).toBe(START);
+    expect(world.solana.token(world.wallet)).toBe(START - RELAY_FEE);
     expect(world.solana.sent).toHaveLength(2);
     expect(world.events.indexOf("journal:record")).toBeLessThan(
       world.events.indexOf("broadcast:solana"),

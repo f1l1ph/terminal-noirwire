@@ -98,7 +98,6 @@ export const EVENT_SCHEMA = {
   account_open_result: { result: OPEN_RESULTS },
   deposit_submitted: {},
   deposit_result: { result: DEPOSIT_RESULTS, reason: FAILURE_REASONS },
-  deposit_needs_sol: {},
   deposit_below_minimum: {},
   deposit_stop_reason: { answer: STOP_ANSWERS },
   order_submitted: { type: ORDER_TYPES },

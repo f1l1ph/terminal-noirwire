@@ -3,10 +3,8 @@ import {
   ACCOUNT_NOT_SHOWN_AWAY,
   CANCELS_STOPS_NOTE,
   depositHelp,
-  depositNeedsSol,
   describeOpenOutcome,
   deviceStatus,
-  feeSolText,
   gateAsksForInvite,
   KEYS_ELSEWHERE_NOTICE,
   KEYS_ELSEWHERE_TITLE,
@@ -23,7 +21,6 @@ import {
   withoutOpenOutcome,
 } from "@/lib/trading/openCopy";
 import type { OpenRefusal } from "@/lib/rollup/openClient";
-import { ROUND_TRIP_LAMPORTS, SOLANA_EXIT_LAMPORTS } from "@/lib/transfer/operation";
 import type { OpenAccountOutcome } from "@/lib/trading/types";
 
 const refused = (refusal: OpenRefusal): OpenAccountOutcome => ({ kind: "refused", refusal });
@@ -317,50 +314,14 @@ describe("depositHelp", () => {
     expect(depositHelp(true)).toContain("Funds section");
   });
 
-  it("says the wallet needs SOL for network fees before the first deposit, with the real figures", () => {
-    expect(feeSolText(ROUND_TRIP_LAMPORTS)).toBe("0.04 SOL");
-    expect(feeSolText(SOLANA_EXIT_LAMPORTS)).toBe("0.02 SOL");
-    expect(depositHelp(true)).toContain(
-      "Your wallet also needs about 0.04 SOL for network fees on the deposit, and about 0.02 SOL again to withdraw.",
-    );
-  });
-
-  it("rounds a fee up to the hundredth, never down", () => {
-    expect(feeSolText(1)).toBe("0.01 SOL");
-    expect(feeSolText(10_000_000)).toBe("0.01 SOL");
-    expect(feeSolText(10_000_001)).toBe("0.02 SOL");
-  });
-
-  it("says the SOL is short, with the amount held, when the balance is known to be too low", () => {
-    const text = depositHelp(true, 12_500_000n);
-    expect(text).toContain("Your wallet holds 0.0125 SOL, and a deposit needs about 0.04 SOL");
-    expect(text).toContain("Add some SOL first.");
-    expect(text).toContain("Nothing is charged until you deposit.");
-  });
-
-  it("does not claim a shortage when the balance is unknown or enough", () => {
-    expect(depositHelp(true, null)).not.toContain("Add some SOL first");
-    expect(depositHelp(true, BigInt(ROUND_TRIP_LAMPORTS))).not.toContain("Add some SOL first");
-    expect(depositHelp(true, BigInt(ROUND_TRIP_LAMPORTS) - 1n)).toContain("Add some SOL first");
-  });
-
-  it("says the wallet needs SOL exactly when the help line does", () => {
-    for (const lamports of [
-      null,
-      0n,
-      BigInt(ROUND_TRIP_LAMPORTS) - 1n,
-      BigInt(ROUND_TRIP_LAMPORTS),
-    ]) {
-      expect(depositNeedsSol(lamports)).toBe(
-        depositHelp(true, lamports).includes("Add some SOL first"),
-      );
-    }
-    expect(depositNeedsSol(null)).toBe(false);
-    expect(depositNeedsSol(0n)).toBe(true);
+  it("makes no claim about fees or SOL, which depend on the deployment and the wallet's account", () => {
+    const text = depositHelp(true);
+    expect(text).not.toMatch(/SOL|network fees|need no/);
+    expect(text).toContain("what the transfer costs before you confirm");
   });
 
   it("does not mention SOL when deposits are off", () => {
-    expect(depositHelp(false, 0n)).not.toMatch(/SOL/);
+    expect(depositHelp(false)).not.toMatch(/SOL/);
   });
 
   it("says deposits are not open yet, and asks for nothing, when they are off", () => {

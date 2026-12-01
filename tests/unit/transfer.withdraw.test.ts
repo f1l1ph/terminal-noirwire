@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 import { awaitsFinality } from "@/lib/transfer/attention";
 import { dismissRollupSend } from "@/lib/transfer/dismiss";
 import { tryLockOwner } from "@/lib/transfer/lock";
-import { SOLANA_EXIT_LAMPORTS } from "@/lib/transfer/operation";
 import { finishCompleted, withdraw } from "@/lib/transfer/withdraw";
-import { USDC, makeWorld, staleMark, type World } from "./transferWorld";
+import { RELAY_FEE, USDC, makeWorld, staleMark, type World } from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const AMOUNT = "2.5";
@@ -21,7 +20,7 @@ const ask = (world: World, extra: { free?: bigint; answer?: string } = {}) =>
 function readyToWithdraw(): World {
   const world = makeWorld();
   world.delegate(0n);
-  world.fund({ onSolana: 0n });
+  world.fund({ onSolana: RELAY_FEE });
   world.rollup.script({ fate: "land", effect: world.seatEffect(ATOMS) });
   world.solana.script({ fate: "land", effect: world.shuttleEffect(ATOMS) });
   return world;
@@ -65,12 +64,27 @@ describe("withdraw preconditions", () => {
     expect(await ask(world, { free: ATOMS })).toMatchObject({ status: "done" });
   });
 
-  it("refuses when the wallet holds less SOL than the exit costs, before any signature", async () => {
+  it("needs no SOL at all, only the fee in USDC", async () => {
     const world = readyToWithdraw();
-    world.solana.lamports = SOLANA_EXIT_LAMPORTS - 1;
+    world.solana.lamports = 0;
+    expect(await ask(world)).toMatchObject({ status: "done" });
+  });
+
+  it("refuses when the wallet's USDC is short of the 0.2 USDC fee, before any signature", async () => {
+    const world = readyToWithdraw();
+    world.fund({ onSolana: RELAY_FEE - 1n });
     const outcome = await ask(world);
-    expect(outcome).toMatchObject({ status: "refused", reason: "insufficient-sol" });
+    expect(outcome).toMatchObject({ status: "refused", reason: "insufficient-usdc" });
     expect(world.events).toEqual([]);
+    expect(world.rows.size).toBe(0);
+  });
+
+  it("refuses less than the 0.5 USDC minimum before anything is sent", async () => {
+    const world = readyToWithdraw();
+    const outcome = await withdraw(world.env, { amount: "0.499999", freeCollateral: FREE });
+    expect(outcome).toMatchObject({ status: "refused", reason: "below-minimum" });
+    expect(world.events).toEqual([]);
+    expect(world.rows.size).toBe(0);
   });
 
   it("refuses an amount of nothing", async () => {
@@ -392,6 +406,7 @@ describe("withdraw steps", () => {
     }
     expect(world.solana.sent).toEqual([]);
     heights.finalized = world.solana.height + 10_000;
+    world.payments.heightOffset = 10_000;
     world.solana.script({ fate: "land", effect: world.shuttleEffect(ATOMS) });
     expect(await ask(world)).toMatchObject({ status: "done", id: "old" });
     expect(world.solana.sent).toHaveLength(1);
@@ -449,7 +464,7 @@ describe("withdraw steps", () => {
 
   it("makes the owner's token account in the rollup first when it is missing", async () => {
     const world = makeWorld();
-    world.fund({ onSolana: 0n });
+    world.fund({ onSolana: RELAY_FEE });
     world.solana.script(
       { fate: "land", effect: () => world.delegate(0n) },
       { fate: "land", effect: world.shuttleEffect(ATOMS) },
