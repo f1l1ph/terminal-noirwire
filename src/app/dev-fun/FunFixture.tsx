@@ -85,12 +85,12 @@ export function FunFixture({
             <MarketBarFrame
               wizard={wizard}
               price={
-                <div className="flex flex-col">
-                  <span className="tnum text-ink-strong text-[32px] leading-none font-semibold">
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <span className="tnum text-ink-strong text-[22px] leading-none font-semibold">
                     $150.42
                   </span>
-                  <span className="tnum mt-1.5 flex items-baseline gap-x-2">
-                    <span className="text-safe text-[14px] font-medium">▲ $1.23 (0.82%)</span>
+                  <span className="tnum flex items-baseline gap-x-2">
+                    <span className="text-safe text-[13px] font-medium">▲ $1.23 (0.82%)</span>
                     <span className="text-faint text-[11px]">past day</span>
                     <span className="text-faint text-[11px]">3s ago</span>
                   </span>
@@ -106,9 +106,7 @@ export function FunFixture({
                 </>
               }
             >
-              <span className="text-faint tnum absolute top-3 right-5 text-[11px] underline">
-                Market details
-              </span>
+              <span className="text-faint tnum shrink-0 text-[11px] underline">Market details</span>
             </MarketBarFrame>
           )}
           <div className="flex min-h-0 flex-1 gap-2">

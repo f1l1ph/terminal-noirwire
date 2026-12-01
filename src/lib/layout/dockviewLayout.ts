@@ -97,8 +97,8 @@ const DEFAULT_CHART_HEIGHT_FRACTION = 0.7;
  */
 const ASSUMED_CENTRE_COLUMN_HEIGHT = 560;
 
-const MAINNET_TICKET_WIDTH = 360;
-const MAINNET_WIDE_TICKET_WIDTH = 400;
+const MAINNET_TICKET_WIDTH = 380;
+const MAINNET_WIDE_TICKET_WIDTH = 420;
 /**
  * One open position card, measured from the rendered classes: tab bar 61px
  * (8 + 44 + 8 padding, 1 border), panel padding 12 + 12, and the card itself
@@ -108,8 +108,9 @@ const MAINNET_WIDE_TICKET_WIDTH = 400;
  * never on the edge.
  */
 export const MAINNET_POSITION_CARD_PANEL_HEIGHT = 250;
-const MAINNET_ACCOUNT_HEIGHT = 300;
-const MAINNET_SHORT_ACCOUNT_HEIGHT = 270;
+const MAINNET_MIN_ACCOUNT_HEIGHT = 270;
+/** The account's share of the window height, so the chart never takes the whole screen on a tall monitor. */
+const MAINNET_ACCOUNT_HEIGHT_FRACTION = 0.4;
 /** The real-money ticket column keeps a width in this range so it neither clips nor swallows the chart. */
 export const MAINNET_MIN_TICKET_WIDTH = 340;
 export const MAINNET_MAX_TICKET_WIDTH = 440;
@@ -122,10 +123,10 @@ export function mainnetPanelSizes(
   return {
     ticketWidth:
       windowWidthPx >= WIDE_WIDTH_BREAKPOINT ? MAINNET_WIDE_TICKET_WIDTH : MAINNET_TICKET_WIDTH,
-    accountHeight:
-      windowHeightPx < SHORT_HEIGHT_BREAKPOINT
-        ? MAINNET_SHORT_ACCOUNT_HEIGHT
-        : MAINNET_ACCOUNT_HEIGHT,
+    accountHeight: Math.max(
+      MAINNET_MIN_ACCOUNT_HEIGHT,
+      Math.round(windowHeightPx * MAINNET_ACCOUNT_HEIGHT_FRACTION),
+    ),
   };
 }
 
@@ -157,7 +158,7 @@ export function defaultPanelSizes(
 // ---------------------------------------------------------------------------
 
 export const LAYOUT_STORAGE_KEY = "noirwire-terminal-dockview-layout";
-export const LAYOUT_VERSION = 3;
+export const LAYOUT_VERSION = 4;
 
 /** The minimal storage surface the component needs - matches `window.localStorage`, but lets tests pass a fake (including one that throws). */
 export interface DockviewLayoutStorage {
