@@ -1,4 +1,4 @@
-import { MAINNET_PINS } from "./rollup/pins";
+import { MAINNET_PINS, MAINNET_RELAY } from "./rollup/pins";
 
 /**
  * For anything that is not a page: static files. Loads and runs nothing.
@@ -51,12 +51,16 @@ export function contentSecurityPolicy(nonce?: string): string {
   const solanaOrigin = originOf(process.env.NEXT_PUBLIC_SOLANA_RPC_URL);
   // The analytics tracker posts its events to this origin and nowhere else.
   const umamiOrigin = originOf(process.env.NEXT_PUBLIC_UMAMI_URL);
+  // The fee service that pays a mainnet deposit's and withdrawal's network
+  // fees: exactly its pinned origin, and only on a mainnet build.
+  const paymentsOrigin = isMainnet ? originOf(MAINNET_RELAY.apiUrl) : "";
   const connectSources = [
     "'self'",
     simUrl,
     simWsUrl,
     rollupUrl,
     rollupWsUrl,
+    paymentsOrigin,
     solanaOrigin,
     umamiOrigin,
   ]

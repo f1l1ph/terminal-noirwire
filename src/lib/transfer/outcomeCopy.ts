@@ -22,8 +22,12 @@ const REFUSALS: Record<Refusal, string> = {
   "exchange-paused": "The exchange is paused and takes no transfers right now. Nothing moved.",
   "below-seat-minimum":
     "Your first deposit opens your trading account and has to meet the exchange's minimum. Nothing moved.",
-  "insufficient-usdc": "Your wallet does not hold that much USDC. Nothing moved.",
-  "insufficient-sol": "Your wallet needs more SOL for network fees. Nothing moved.",
+  "insufficient-usdc":
+    "Your wallet does not hold that much USDC plus the 0.2 USDC fee. Nothing moved.",
+  "insufficient-sol": "Your wallet needs some SOL for network fees. Nothing moved.",
+  "below-minimum": "That is less than the 0.5 USDC minimum. Nothing moved.",
+  "relay-unavailable":
+    "The fee service that pays your network fees is not available right now. Try again in a moment. Nothing moved.",
   "above-free-collateral":
     "That is more than your free collateral. Close a position or lower the amount. Nothing moved.",
   "nothing-in-account":
@@ -65,6 +69,21 @@ const REFUSALS: Record<Refusal, string> = {
     "This transfer already finished or changed, perhaps in another tab. Nothing was sent.",
 };
 
+/** How a withdrawal that was sent but whose USDC has not reached the wallet yet begins. */
+export const ON_ITS_WAY = "The withdrawal was sent and is on its way to your wallet";
+
+/** How a withdrawal begins when its shuttle is closed for good and its history, read back to the setup, holds no full payment. */
+export const ARRIVAL_MISSING =
+  "The withdrawal was sent and its transfer has finished for good, but no full payment of it reached your wallet, so it needs a manual check.";
+
+/** How a withdrawal begins when the history needed to find its payment could not be read: a person must look. */
+export const ARRIVAL_MANUAL =
+  "The withdrawal was sent and its transfer has finished, but the app could not read enough of the history to find its payment, so it needs a manual check.";
+
+/** How a withdrawal whose transfer has finished, but whose own payment to the wallet could not be found, begins. */
+export const ARRIVAL_UNCONFIRMED =
+  "The withdrawal was sent and its transfer has finished, but its own payment to your wallet could not be confirmed yet";
+
 /** The need for network fees in SOL as plain text, such as "0.03 SOL". */
 export const solText = (lamports: number): string => {
   const text = atomsText(BigInt(lamports), 9).replace(/0+$/, "");
@@ -72,10 +91,10 @@ export const solText = (lamports: number): string => {
 };
 
 /** What a stop in the step that takes the USDC to the wallet says, after the account already paid it out: it is on its way and the open record finishes it. */
-function inRollupLine(reason: Refusal, feeLamports: number): string {
+function inRollupLine(reason: Refusal): string {
   const lead = "Your USDC left your trading account and is on its way to your wallet.";
-  if (reason === "insufficient-sol") {
-    return `${lead} Your wallet needs about ${solText(feeLamports)} for network fees to finish it. Add SOL, then press Resume under transfers that need attention.`;
+  if (reason === "insufficient-usdc") {
+    return `${lead} Your wallet needs 0.2 USDC for the fee to finish it. Add USDC, then press Resume under transfers that need attention.`;
   }
   const stop =
     reason === "send-failed"
@@ -94,7 +113,7 @@ function inKeyLine(reason: Refusal): string {
 }
 
 /** What a refusal says: the two stops about the deposit key's own holdings carry their figures in their message, whichever step they stopped in. */
-function refusedText(outcome: Refused, feeLamports: number): string {
+function refusedText(outcome: Refused): string {
   if (
     outcome.reason === "key-short" ||
     outcome.reason === "key-needs-sol" ||
@@ -102,12 +121,14 @@ function refusedText(outcome: Refused, feeLamports: number): string {
   ) {
     return outcome.message;
   }
-  if (outcome.inRollup) return inRollupLine(outcome.reason, feeLamports);
+  if (outcome.inRollup) return inRollupLine(outcome.reason);
   if (outcome.inKey) return inKeyLine(outcome.reason);
-  if (outcome.reason === "insufficient-sol") {
-    return `Your wallet needs about ${solText(feeLamports)} for network fees. Nothing moved.`;
-  }
-  return outcome.reason === "deposit-key-missing" || outcome.reason === "below-seat-minimum"
+  return outcome.reason === "deposit-key-missing" ||
+    outcome.reason === "insufficient-sol" ||
+    outcome.reason === "below-seat-minimum" ||
+    outcome.reason === "below-minimum" ||
+    outcome.reason === "relay-unavailable" ||
+    outcome.reason === "insufficient-usdc"
     ? outcome.message
     : REFUSALS[outcome.reason];
 }
@@ -117,7 +138,6 @@ export function outcomeLine(
   kind: "deposit" | "withdraw",
   outcome: DepositOutcome | WithdrawOutcome,
   decimals: number,
-  feeLamports: number,
 ): OutcomeLine {
   const noun = kind === "deposit" ? "deposit" : "withdrawal";
   switch (outcome.status) {
@@ -139,9 +159,18 @@ export function outcomeLine(
     case "refused":
       return {
         tone: "error",
-        text: refusedText(outcome, feeLamports),
+        text: refusedText(outcome),
       };
     case "waiting":
+      if (
+        kind === "withdraw" &&
+        (outcome.message.startsWith(ON_ITS_WAY) ||
+          outcome.message.startsWith(ARRIVAL_UNCONFIRMED) ||
+          outcome.message.startsWith(ARRIVAL_MANUAL) ||
+          outcome.message.startsWith(ARRIVAL_MISSING))
+      ) {
+        return { tone: "warn", text: outcome.message };
+      }
       return {
         tone: "warn",
         text: `The ${noun} is sent and still settling. Do not start another transfer until it has; it is looked at again when you come back.`,

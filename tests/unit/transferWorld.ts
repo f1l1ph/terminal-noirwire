@@ -1,7 +1,18 @@
 import {
   DELEGATION_PROGRAM_ID,
+  EPHEMERAL_SPL_TOKEN_PROGRAM_ID,
+  delegateSpl,
+  deriveShuttleWalletAta,
   delegationRecordPdaFromDelegatedAccount,
+  deriveVault,
+  withdrawSpl,
 } from "@magicblock-labs/ephemeral-rollups-sdk";
+import { deposit, type DepositInput } from "@/lib/transfer/deposit";
+import { shuttleAddress } from "@/lib/transfer/shuttle";
+import { fundKeyInstructions } from "@/lib/transfer/depositKey";
+import { keyShortfallLamports } from "@/lib/transfer/keyMoveCost";
+import { readTokenBalance } from "@/lib/transfer/solanaRpc";
+import { tokenAtoms } from "@/lib/transfer/verdicts";
 import { discriminator } from "@noirwire/orderbook";
 import {
   Keypair,
@@ -13,18 +24,189 @@ import {
 import { programAddresses } from "@/lib/rollup/sdk";
 import type { KeyWithdrawal } from "@/lib/trading/types";
 import { depositKeyAccount, depositKeyBalance } from "@/lib/transfer/depositKey";
-import { createJournal, type JournalStorage, type OperationRecord } from "@/lib/transfer/journal";
+import {
+  createJournal,
+  isKeySweep,
+  type JournalStorage,
+  type OperationRecord,
+} from "@/lib/transfer/journal";
 import { tryLockOwner, type LockManagerLike } from "@/lib/transfer/lock";
 import {
   balanceAccount,
   createTransferEnv,
+  keyHeldInRollup,
+  sendJournaled,
   walletAccount,
   type TransferEnv,
 } from "@/lib/transfer/operation";
+import type {
+  BuiltTransaction,
+  DepositRequest,
+  PaymentsApi,
+  RelayTerms,
+  WithdrawRequest,
+} from "@/lib/transfer/payments";
+import { PaymentsError } from "@/lib/transfer/payments";
+import { relayFeeInstruction } from "@/lib/transfer/sponsored";
 import { signatureOf } from "@/lib/transfer/send";
 import type { SolanaRpc } from "@/lib/transfer/solanaRpc";
+import { associatedTokenAddress } from "@/lib/transfer/tokenAccounts";
 
 export const USDC = 1_000_000n;
+/** The relay fee the fake service charges, 0.2 USDC. */
+export const RELAY_FEE = 200_000n;
+
+/**
+ * A fake of the fee-sponsoring service that builds the real transactions with
+ * the SDK, the sponsor paying and signing first. A test bends what it hands
+ * back with `change` (the instruction list) or `alter` (the whole answer), or
+ * makes it fail with `failWith`.
+ */
+export class FakePayments implements PaymentsApi {
+  deposits = 0;
+  withdrawals = 0;
+  /** The next built transactions' instruction lists are passed through this. */
+  change: ((instructions: TransactionInstruction[]) => TransactionInstruction[]) | null = null;
+  /** The next answers are passed through this, with the sponsor's key to sign again if it must. */
+  alter: ((built: BuiltTransaction, sponsor: Keypair) => BuiltTransaction) | null = null;
+  failWith: Error | null = null;
+  /** How far the chain a test moved on is ahead of the node's own height, so the blockhash built is as fresh as it. */
+  heightOffset = 0;
+  /** Leave the sponsor's signature off. */
+  unsigned = false;
+  /** Use this key as the fee payer and signer instead of the sponsor. */
+  impostor: Keypair | null = null;
+  /** The last request each method was asked. */
+  lastDeposit: DepositRequest | null = null;
+  lastWithdraw: WithdrawRequest | null = null;
+
+  constructor(
+    readonly sponsor: Keypair,
+    private readonly terms: () => RelayTerms,
+    private readonly chain: { height: () => number },
+  ) {}
+
+  private async build(
+    kind: "deposit" | "withdraw",
+    request: DepositRequest | WithdrawRequest,
+  ): Promise<BuiltTransaction> {
+    if (this.failWith) throw this.failWith;
+    const { owner, mint, validator, atoms } = request;
+    const payer = this.impostor ?? this.sponsor;
+    const shuttleId = Math.floor(Math.random() * 2 ** 32);
+    const body =
+      kind === "deposit"
+        ? await delegateSpl(owner, mint, atoms, {
+            validator,
+            payer: payer.publicKey,
+            idempotent: true,
+            private: true,
+            shuttleId,
+          })
+        : await withdrawSpl(owner, mint, atoms, {
+            validator,
+            payer: payer.publicKey,
+            idempotent: true,
+            shuttleId,
+          });
+    const terms = this.terms();
+    let instructions = [
+      relayFeeInstruction(
+        associatedTokenAddress(owner, mint),
+        terms.feeAccount,
+        owner,
+        terms.feeAtoms,
+      ),
+      ...body,
+    ];
+    if (this.change) instructions = this.change(instructions);
+    const blockhash = PublicKey.unique().toBase58();
+    const lastValidBlockHeight = this.chain.height() + this.heightOffset + 150;
+    const transaction = new Transaction({
+      feePayer: payer.publicKey,
+      blockhash,
+      lastValidBlockHeight,
+    }).add(...instructions);
+    if (!this.unsigned) transaction.partialSign(payer);
+    const raw = transaction.serialize({ requireAllSignatures: false, verifySignatures: false });
+    const built: BuiltTransaction = {
+      kind,
+      version: "legacy",
+      transactionBase64: Buffer.from(raw).toString("base64"),
+      sendTo: "base",
+      recentBlockhash: blockhash,
+      lastValidBlockHeight,
+      requiredSigners: [payer.publicKey.toBase58(), owner.toBase58()],
+      validator: validator.toBase58(),
+    };
+    return this.alter ? this.alter(built, payer) : built;
+  }
+
+  async deposit(request: DepositRequest) {
+    this.deposits += 1;
+    this.lastDeposit = request;
+    return this.build("deposit", request);
+  }
+
+  async withdraw(request: WithdrawRequest) {
+    this.withdrawals += 1;
+    this.lastWithdraw = request;
+    return this.build("withdraw", request);
+  }
+}
+
+export { PaymentsError };
+
+/**
+ * Begins a deposit the way the deposit-key route did, which new deposits no
+ * longer take but whose records can still be in flight: the wallet's one
+ * signature pays the key. The key's move and its deposit into the seat then
+ * run from `deposit`, which carries the record on.
+ */
+export async function beginThroughKey(env: TransferEnv, atoms: bigint) {
+  const id = env.newId();
+  const key = env.depositKey.publicKey;
+  const first = !(await env.solana.getAccountInfo(depositKeyBalance(key, env.mint), "confirmed"));
+  const vaultMissing = !(await env.solana.getAccountInfo(deriveVault(env.mint)[0], "confirmed"));
+  const rollupBefore = first ? 0n : await keyHeldInRollup(env);
+  if (rollupBefore === null) throw new Error("the key's balance cannot be read");
+  const lamports = await keyShortfallLamports(env.solana, key, {
+    first,
+    vaultMissing,
+    sealed: env.sealed,
+  });
+  return sendJournaled(env, {
+    id,
+    kind: "deposit",
+    step: "deposit",
+    atoms,
+    rollupBefore,
+    instructions: fundKeyInstructions({
+      owner: env.owner,
+      key,
+      mint: env.mint,
+      decimals: env.decimals,
+      atoms,
+      lamports,
+    }),
+    shape: { kind: "key-fund", atoms, key, decimals: env.decimals, lamports },
+    leg: "fund",
+    before: (await readTokenBalance(env.solana, walletAccount(env))) ?? 0n,
+    moved: atoms,
+  });
+}
+
+/** `deposit` for a test of the deposit-key route: it begins the record the old way when none is open, then carries it on. */
+export async function keyDeposit(env: TransferEnv, input: DepositInput) {
+  const owner = env.owner.toBase58();
+  const open = (await env.journal.unfinished(owner)).filter((record) => !isKeySweep(record));
+  if (input.intent?.kind !== "resume" && open.length === 0) {
+    const started = await beginThroughKey(env, tokenAtoms(input.amount, env.decimals));
+    if ("status" in started) return started;
+    return deposit(env, { ...input, intent: undefined });
+  }
+  return deposit(env, input);
+}
 
 /**
  * The signed bytes of one attempt of an order key's withdrawal: a real
@@ -73,6 +255,25 @@ interface Plan {
   effect?: () => void;
   /** How far the node has taken it when it lands; finalized unless said. */
   commitment?: "confirmed" | "finalized";
+}
+
+/** A transaction in a fake node's history: the accounts and programs it names and the token balances it changed. */
+export interface HistoryEntry {
+  signature: string;
+  err?: unknown;
+  keys: PublicKey[];
+  programs: PublicKey[];
+  /** The accounts that are writable in it; by default every key. */
+  writable?: PublicKey[];
+  /** The accounts each instruction names, in order; by default each program is run with no accounts. */
+  instructions?: Array<{ program: PublicKey; accounts: PublicKey[] }>;
+  changes: Array<{
+    account: PublicKey;
+    owner: string;
+    mint: string;
+    before: bigint;
+    after: bigint;
+  }>;
 }
 
 export class FakeRpc implements SolanaRpc {
@@ -219,6 +420,70 @@ export class FakeRpc implements SolanaRpc {
     };
   }
 
+  /** The transactions each account has been in, newest first, as a test records them, with the token balances each changed. */
+  history = new Map<string, HistoryEntry[]>();
+  /** How many pages of history and transactions were read, for a test that checks how far a look went. */
+  historyReads = { pages: 0, transactions: 0 };
+  /** Makes the history unreadable. */
+  historyFails = false;
+
+  /** Records a transaction that touched `address`; the newest is recorded last. */
+  touch(address: PublicKey, entry: HistoryEntry) {
+    const key = address.toBase58();
+    this.history.set(key, [entry, ...(this.history.get(key) ?? [])]);
+  }
+
+  async getSignaturesForAddress(address: PublicKey, options: { limit: number; before?: string }) {
+    if (this.historyFails) throw new Error("history unavailable");
+    this.historyReads.pages += 1;
+    const all = this.history.get(address.toBase58()) ?? [];
+    const start = options.before
+      ? all.findIndex((entry) => entry.signature === options.before) + 1
+      : 0;
+    return all
+      .slice(start, start + options.limit)
+      .map(({ signature, err }) => ({ signature, err: err ?? null }));
+  }
+
+  async getTransaction(signature: string) {
+    this.historyReads.transactions += 1;
+    for (const entries of this.history.values()) {
+      const found = entries.find((entry) => entry.signature === signature);
+      if (!found) continue;
+      const keys = [...found.keys, ...found.programs];
+      const index = (key: PublicKey) => keys.findIndex((candidate) => candidate.equals(key));
+      const balances = (pick: "before" | "after") =>
+        found.changes.map((change) => ({
+          accountIndex: index(change.account),
+          mint: change.mint,
+          owner: change.owner,
+          uiTokenAmount: { amount: change[pick].toString() },
+        }));
+      return {
+        transaction: {
+          message: {
+            getAccountKeys: () => ({ keySegments: () => [keys] }),
+            isAccountWritable: (at: number) =>
+              found.writable === undefined || found.writable.some((key) => key.equals(keys[at])),
+            compiledInstructions: (
+              found.instructions ??
+              found.programs.map((program) => ({ program, accounts: [] as PublicKey[] }))
+            ).map((instruction) => ({
+              programIdIndex: index(instruction.program),
+              accountKeyIndexes: instruction.accounts.map(index),
+            })),
+          },
+        },
+        meta: {
+          err: found.err ?? null,
+          preTokenBalances: balances("before"),
+          postTokenBalances: balances("after"),
+        },
+      };
+    }
+    return null;
+  }
+
   async getRecentPrioritizationFees(config?: { lockedWritableAccounts?: PublicKey[] }) {
     this.feeAccounts = config?.lockedWritableAccounts ?? [];
     if (this.recentFees instanceof Error) throw this.recentFees;
@@ -317,9 +582,24 @@ export function makeWorld(
   const custody = programAddresses(pins.programId).custody(token);
   let ids = 0;
   const signed: Transaction[] = [];
+  /** A test makes the wallet do something else with the transaction it is given, such as widen it. */
+  const walletBehaviour: { replace: ((transaction: Transaction) => Transaction) | null } = {
+    replace: null,
+  };
+  const sponsor = Keypair.generate();
+  const relay: RelayTerms = {
+    sponsor: sponsor.publicKey,
+    feeAccount: associatedTokenAddress(sponsor.publicKey, pins.mint),
+    feeAtoms: RELAY_FEE,
+    minAtoms: 500_000n,
+    rollupRpcUrl: "https://rollup.test",
+  };
+  const payments = new FakePayments(sponsor, () => relay, { height: () => solana.height });
   const env: TransferEnv = createTransferEnv({
     owner: keypair.publicKey,
     pins,
+    payments,
+    relay,
     decimals: 6,
     sealed: false,
     solana,
@@ -340,6 +620,7 @@ export function makeWorld(
         return exchangeState.marketIds;
       },
     },
+    ownerAuth: keyed ? "message" : "transaction",
     withdrawByKey: keyed
       ? async (atoms, onSigned) => {
           events.push("key-withdraw");
@@ -352,6 +633,7 @@ export function makeWorld(
     depositRollup: async () => rollup,
     signChecked: async (transaction) => {
       events.push("sign");
+      if (walletBehaviour.replace) return walletBehaviour.replace(transaction);
       transaction.partialSign(keypair);
       signed.push(transaction);
       return transaction;
@@ -446,6 +728,97 @@ export function makeWorld(
         { fate: "land", effect: world.moveEffect(atoms), commitment },
       );
     },
+    payments,
+    sponsor,
+    relay,
+    walletBehaviour,
+    /** What a landed gasless deposit does: the wallet pays the amount and the fee, and the owner's balance in the rollup holds the amount on top of what it held. */
+    sponsoredDepositEffect(atoms: bigint, { settled = true }: { settled?: boolean } = {}) {
+      return () => {
+        solana.setToken(wallet, solana.token(wallet) - atoms - RELAY_FEE);
+        if (settled) world.delegate(rollup.token(wallet) + atoms);
+        else solana.setToken(world.lastShuttle(), 0n);
+      };
+    },
+    /** The deposit's shuttle finishes: it is closed on Solana and the owner's balance in the rollup holds the amount. */
+    settleDeposit(atoms: bigint) {
+      solana.accounts.delete(world.lastShuttle().toBase58());
+      world.delegate(rollup.token(wallet) + atoms);
+    },
+    /** The shuttle account of the latest gasless transaction sent, as its message names it. */
+    lastShuttle(): PublicKey {
+      const raw = solana.rawSent[solana.rawSent.length - 1];
+      const instruction = Transaction.from(raw).instructions.find(
+        (each) =>
+          each.programId.equals(EPHEMERAL_SPL_TOKEN_PROGRAM_ID) &&
+          each.data.length === 45 &&
+          (each.data[0] === 24 || each.data[0] === 26),
+      );
+      if (!instruction) throw new Error("the latest send has no shuttle");
+      return shuttleAddress(keypair.publicKey, pins.mint, instruction.data.readUInt32LE(1));
+    },
+    /** What the owner's own collateral deposit does when it lands on the rollup: their balance there goes to the seat. */
+    ownerDepositEffect(atoms: bigint) {
+      return () => rollup.setToken(wallet, rollup.token(wallet) - atoms);
+    },
+    /** What a landed gasless withdrawal's base transaction does: the wallet pays the fee and the shuttle is set up. The USDC arrives later, by `arrives`. */
+    sponsoredWithdrawEffect(atoms: bigint) {
+      return () => {
+        solana.setToken(wallet, solana.token(wallet) - RELAY_FEE);
+        rollup.setToken(wallet, rollup.token(wallet) - atoms);
+        const shuttle = world.lastShuttle();
+        solana.setToken(shuttle, 0n);
+        solana.touch(shuttle, {
+          signature: signatureOf(solana.rawSent[solana.rawSent.length - 1]),
+          keys: [shuttle],
+          programs: [EPHEMERAL_SPL_TOKEN_PROGRAM_ID],
+          changes: [],
+        });
+      };
+    },
+    /**
+     * The withdrawal's shuttle finishes: it is closed on Solana, and, unless
+     * `payout` is false, the transaction that paid the amount to the wallet is
+     * among the shuttle's transactions.
+     */
+    settleWithdrawal(atoms: bigint, { payout = true }: { payout?: boolean } = {}) {
+      const shuttle = world.lastShuttle();
+      solana.accounts.delete(shuttle.toBase58());
+      const before = solana.token(wallet);
+      if (payout) {
+        solana.setToken(wallet, before + atoms);
+        solana.touch(shuttle, world.payoutTransaction(shuttle, atoms, before));
+      }
+    },
+    /** The transaction that settles a withdrawal's shuttle as the program does: the shuttle's wallet token account pays the owner's canonical token account. */
+    payoutTransaction(shuttle: PublicKey, atoms: bigint, before = 0n): HistoryEntry {
+      const shuttleWallet = deriveShuttleWalletAta(pins.mint, shuttle);
+      return {
+        signature: `payout-${shuttle.toBase58().slice(0, 6)}`,
+        keys: [shuttle, shuttleWallet, wallet],
+        programs: [EPHEMERAL_SPL_TOKEN_PROGRAM_ID],
+        writable: [shuttle, shuttleWallet, wallet],
+        instructions: [
+          { program: EPHEMERAL_SPL_TOKEN_PROGRAM_ID, accounts: [shuttle, shuttleWallet, wallet] },
+        ],
+        changes: [
+          {
+            account: wallet,
+            owner: keypair.publicKey.toBase58(),
+            mint: pins.mint.toBase58(),
+            before,
+            after: before + atoms,
+          },
+          {
+            account: shuttleWallet,
+            owner: shuttle.toBase58(),
+            mint: pins.mint.toBase58(),
+            before: atoms,
+            after: 0n,
+          },
+        ],
+      };
+    },
     /** What the rollup deposit does when it lands: the deposit key's balance goes to the seat. */
     depositEffect(atoms: bigint) {
       return () => rollup.setToken(keyAccount, rollup.token(keyAccount) - atoms);
@@ -454,11 +827,13 @@ export function makeWorld(
     seatEffect(atoms: bigint) {
       return () => rollup.setToken(wallet, rollup.token(wallet) + atoms);
     },
-    /** What the token program's withdrawal does when it lands. */
+    /** What a gasless withdrawal does once it landed and settled: the wallet pays the fee and receives the amount, which leaves the owner's balance in the rollup. */
     shuttleEffect(atoms: bigint) {
       return () => {
-        rollup.setToken(wallet, rollup.token(wallet) - atoms);
-        solana.setToken(wallet, solana.token(wallet) + atoms);
+        const held = rollup.token(wallet);
+        rollup.setToken(wallet, held > atoms ? held - atoms : 0n);
+        solana.setToken(wallet, solana.token(wallet) - RELAY_FEE);
+        world.settleWithdrawal(atoms);
       };
     },
     record(): OperationRecord | undefined {

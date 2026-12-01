@@ -1,23 +1,31 @@
 import "../bufferBigInt";
 import { deriveVault } from "@magicblock-labs/ephemeral-rollups-sdk";
-import { isStaged, legSends, type OperationRecord } from "./journal";
+import { isSponsored, isStaged, legSends, type OperationRecord } from "./journal";
 import { keyShortfallLamports } from "./keyMoveCost";
 import {
   ROUND_TRIP_LAMPORTS,
   POLL_MS,
   beginOperation,
+  belowMinimum,
+  delegatedTo,
+  depositInstruction,
   depositKeyMissing,
   finishWhenFinalized,
+  holdsRelayFee,
   holdsSol,
   intentRefusal,
   keyDepositInstruction,
   keyHeldInRollup,
+  ownerHeldInRollup,
+  walletSignsOnRollup,
   reconciled,
   recordOf,
   refuse,
   sendJournaled,
+  sendSponsored,
   sentOnRollup,
   settledRollupSend,
+  signedAndRecordedOnRollup,
   signedByDepositKey,
   signedWithDepositKey,
   underLock,
@@ -38,6 +46,8 @@ import {
 import { PROGRAM_ERROR, UPGRADE_UNDER_WAY, WIRE_ERROR_OFFSET } from "../rollup/refusals";
 import { errorCode, pollUntil, readTokenBalance, type SolanaRpc } from "./solanaRpc";
 import { firstDepositNeeds } from "./amount";
+import { shuttleClosed } from "./shuttle";
+import { PublicKey } from "@solana/web3.js";
 import { solText } from "./outcomeCopy";
 import { tokenAtoms } from "./verdicts";
 
@@ -47,6 +57,9 @@ const SEAT_TABLE_FULL = 6013;
 const SEAT_DEPOSIT_TOO_SMALL = 6156;
 const LAYOUT_NOT_ACTIVE = WIRE_ERROR_OFFSET + PROGRAM_ERROR.layoutNotActive;
 const DELEGATION_SHOWN_WITHIN_MS = 60_000;
+/** How a gasless deposit begins when the balance arrived in the rollup but its shuttle was never seen to close: a person must look. */
+const SETTLEMENT_UNVERIFIED =
+  "The deposit's USDC reached the rollup, but its transfer was never seen to finish, so it needs a manual check.";
 const FUNDING_SHOWN_WITHIN_MS = 30_000;
 
 export type DepositOutcome =
@@ -79,8 +92,11 @@ export interface DepositInput {
 /**
  * Whether the deposit may start, checked before any signature is asked for:
  * the account is open, the exchange is not paused, a first deposit meets the
- * exchange's minimum for opening the trading account, and the wallet holds the
- * tokens and the SOL for the steps. The minimum is checked only when it is set
+ * exchange's minimum for opening the trading account, and the wallet holds
+ * what the route needs: for a gasless deposit, the amount reaches the least
+ * the fee service moves and the wallet holds the tokens and the relay fee on
+ * top; for a deposit through the deposit key, the tokens and the SOL for the
+ * steps. The seat minimum is checked only when it is set
  * and the amount is below it, and then only after the exchange confirms the
  * account holds no seat: a seat given back leaves the view recording it, so a
  * small deposit staged on the strength of that record could be refused after
@@ -90,6 +106,9 @@ async function depositRefusal(
   env: TransferEnv,
   atoms: bigint,
 ): Promise<Refused | { wallet: bigint }> {
+  const gasless = walletSignsOnRollup(env);
+  const small = gasless ? belowMinimum(env, atoms) : null;
+  if (small) return small;
   if (!(await env.exchange.accountOpen())) {
     return refuse(
       "account-not-open",
@@ -113,6 +132,7 @@ async function depositRefusal(
       );
     }
   }
+  if (gasless) return holdsRelayFee(env, atoms);
   const wallet = await readTokenBalance(env.solana, walletAccount(env));
   if (wallet === null || wallet < atoms) {
     return refuse(
@@ -125,11 +145,14 @@ async function depositRefusal(
 }
 
 /**
- * Step 1, the one signature the wallet gives: a single Solana transaction in
- * which the owner alone pays `atoms` into the deposit key's token account and
- * sends the key the SOL its own move will need. The key's rollup balance
- * before the move is journaled with the send, so a later run can tell whether
- * the move landed.
+ * Step 1 of a deposit through the deposit key, the one signature the wallet
+ * gives: a single Solana transaction in which the owner alone pays `atoms`
+ * into the deposit key's token account and sends the key the SOL its own move
+ * will need. Used only where the wallet signs nothing on the rollup (a
+ * deployment that takes the owner's consent as a signed message), since the
+ * key can then credit the seat itself. The key's rollup balance before the
+ * move is journaled with the send, so a later run can tell whether the move
+ * landed.
  */
 async function fundDepositKey(
   env: TransferEnv,
@@ -167,6 +190,47 @@ async function fundDepositKey(
     }),
     shape: { kind: "key-fund", atoms, key, decimals: env.decimals, lamports },
     leg: "fund",
+    before: wallet,
+    moved: atoms,
+  });
+  return "status" in sent ? sent : { broadcastError: sent.broadcastError };
+}
+
+/**
+ * Step 1, the wallet's first signature: the tokens move into the owner's own
+ * balance in the rollup in one gasless Solana transaction the fee service
+ * built and pays for, the relay fee taken from the wallet's USDC. The owner's
+ * rollup balance before the move is journaled with the send, so a later run can
+ * tell whether the move landed.
+ */
+async function moveIntoOwnerRollup(
+  env: TransferEnv,
+  id: string,
+  atoms: bigint,
+  wallet: bigint,
+): Promise<Refused | { broadcastError: string | null }> {
+  const delegated = await delegatedTo(env);
+  if (delegated && !delegated.equals(env.validator)) {
+    return refuse(
+      "delegated-elsewhere",
+      `The owner's balance is delegated to ${delegated.toBase58()}, not to this rollup (${env.validator.toBase58()}). Nothing was sent.`,
+    );
+  }
+  const rollupBefore = await ownerHeldInRollup(env);
+  if (rollupBefore === null) {
+    return refuse(
+      "rollup-unreadable",
+      "The owner's balance is delegated but the rollup does not show it, so the move cannot be checked later. Nothing was sent.",
+    );
+  }
+  const sent = await sendSponsored(env, {
+    id,
+    kind: "deposit",
+    step: "deposit",
+    atoms,
+    rollupBefore,
+    request: { kind: "deposit", atoms },
+    leg: "sponsored",
     before: wallet,
     moved: atoms,
   });
@@ -361,6 +425,7 @@ async function carryOn(
   answer: string | undefined,
 ): Promise<DepositOutcome> {
   const record = await recordOf(env, id);
+  if (isSponsored(record)) return carryOnSponsored(env, record, atoms, answer);
   if (record.depositKey === undefined) {
     return refuse(
       "legacy-deposit",
@@ -414,6 +479,119 @@ async function carryOn(
   return sendAndSettle(env, id, atoms, sent, keyRollup);
 }
 
+/**
+ * Carries a gasless deposit on from whatever the journal shows: the move into
+ * the owner's rollup balance judged, that balance awaited, then the last step,
+ * which the owner signs on the rollup, where it costs nothing. The move is
+ * never sent again.
+ */
+async function carryOnSponsored(
+  env: TransferEnv,
+  record: OperationRecord,
+  atoms: bigint,
+  answer: string | undefined,
+): Promise<DepositOutcome> {
+  const { id } = record;
+  const owner = env.owner.toBase58();
+  const judged = await reconciled(env, id, record.sends, answer);
+  if ("status" in judged) return judged;
+  if (!judged.landed) {
+    await env.journal.finish(owner, id);
+    return refuse(
+      "send-failed",
+      "The move into the rollup did not land and cannot any more, so nothing moved. Try again.",
+    );
+  }
+  if (record.rollupBefore === undefined) {
+    throw new Error(
+      `Operation ${id} has no rollup balance on record, so the move cannot be judged`,
+    );
+  }
+  const wallet = walletAccount(env);
+  const expected = BigInt(record.rollupBefore) + atoms;
+  const shuttle = legSends(record, "sponsored")[0]?.shuttle;
+  const shown = await pollUntil(
+    async () => {
+      if (!shuttle || !(await shuttleClosed(env.solana, new PublicKey(shuttle)))) return null;
+      const held = await readTokenBalance(env.rollup, wallet);
+      return held !== null && held >= expected ? held : null;
+    },
+    env.clock,
+    DELEGATION_SHOWN_WITHIN_MS,
+    POLL_MS,
+  );
+  if (shown === null && !record.seat) {
+    const held = await readTokenBalance(env.rollup, wallet).catch(() => null);
+    const shuttleOpen =
+      shuttle !== undefined && !(await shuttleClosed(env.solana, new PublicKey(shuttle)));
+    if (held !== null && held >= expected && shuttleOpen) {
+      await env.journal.markNeedsCheck(env.owner.toBase58(), id, "settlement-unverified");
+      return waiting(
+        id,
+        `${SETTLEMENT_UNVERIFIED} Your USDC is in your own balance in the rollup, where it shows ${held} atoms. It is not credited to your account automatically. Return it to your wallet under transfers that need attention, or wait and check again. Nothing is sent again, and the fee is not charged again.`,
+      );
+    }
+    return waiting(
+      id,
+      `The move landed on Solana, but this deposit's transfer into the rollup has not finished yet (the rollup is to show ${expected} atoms). A balance that rose for another reason is not taken for it. It is looked at again next time; nothing is sent again.`,
+    );
+  }
+  if (record.needsCheck) await env.journal.markNeedsCheck(env.owner.toBase58(), id, null);
+  if (!walletSignsOnRollup(env) && !record.seat) {
+    return waiting(
+      id,
+      "The last step of this deposit needs a wallet signature on the rollup, which this deployment does not take. Your USDC is safe in your own balance in the rollup: return it to your wallet under transfers that need attention. Nothing is sent again.",
+    );
+  }
+  const settled = await settledRollupSend(env, id, record.seat);
+  if (settled === "landed") {
+    await finishWhenFinalized(env, id);
+    return { status: "done", id, atoms, next: "syncView" };
+  }
+  if (typeof settled === "object" && "failed" in settled) {
+    return strandedInBalance(id, settled.failed);
+  }
+  if (settled !== "none") return settled;
+  const held = await readTokenBalance(env.rollup, wallet);
+  if (held === null) return waiting(id, "The rollup does not show the owner's balance yet.");
+  const sent = await signedAndRecordedOnRollup(
+    env,
+    id,
+    [depositInstruction(env, atoms)],
+    { kind: "seat-deposit", atoms },
+    held,
+  );
+  if ("status" in sent) return sent;
+  const result = await sentOnRollup(env, sent, env.rollup, id);
+  if (result.state === "failed") {
+    await env.journal.clearSeatSend(owner, id);
+    return strandedInBalance(id, result.error);
+  }
+  if (result.state === "unconfirmed") {
+    return waiting(
+      id,
+      withBroadcastError(
+        "The deposit into the seat was sent but its status did not show in time. It is judged from the rollup's status next time; it is never sent again.",
+        result.broadcastError,
+      ),
+    );
+  }
+  await env.journal.markSeatLanded(owner, id);
+  await finishWhenFinalized(env, id);
+  return { status: "done", id, atoms, next: "syncView" };
+}
+
+/** The gasless move landed and the program refused the deposit: nothing is sent again, the USDC sits in the owner's own rollup balance, and the record stays so the deposit can be tried again or the USDC returned. */
+function strandedInBalance(id: string, error: string): DepositOutcome {
+  if (errorCode(error) === LAYOUT_NOT_ACTIVE) {
+    return refuse(
+      "upgrade-under-way",
+      `${UPGRADE_UNDER_WAY} Your USDC is safe in your trading balance. Press Try the deposit again under transfers that need attention once the upgrade is done.`,
+    );
+  }
+  return strandedBy(id, error, true, "balance");
+}
+
 /** Sends the deposit key's recorded deposit into the seat and settles the record by what the rollup shows. */
 async function sendAndSettle(
   env: TransferEnv,
@@ -465,7 +643,12 @@ async function strand(env: TransferEnv, id: string, error: string): Promise<Depo
 }
 
 /** The move into the rollup landed and the deposit was refused: nothing was sent again, and the tokens wait in the deposit key's rollup balance. */
-function strandedBy(id: string, error: string, recordKept: boolean): DepositOutcome {
+function strandedBy(
+  id: string,
+  error: string,
+  recordKept: boolean,
+  holder: "key" | "balance" = "key",
+): DepositOutcome {
   const code = errorCode(error);
   const why =
     code === CUSTODY_CAP_REACHED
@@ -481,7 +664,11 @@ function strandedBy(id: string, error: string, recordKept: boolean): DepositOutc
     status: "stranded",
     id,
     recordKept,
-    message: `${why} Your USDC left your wallet and is safe: it is held by this browser's deposit key. You do not need to send more.`,
+    message: `${why} Your USDC left your wallet and is safe: ${
+      holder === "balance"
+        ? "it is in your own balance in the rollup"
+        : "it is held by this browser's deposit key"
+    }. You do not need to send more, and the fee is not charged again.`,
   };
 }
 
@@ -523,7 +710,9 @@ export function deposit(env: TransferEnv, input: DepositInput): Promise<DepositO
     if (!begun.record) {
       const gate = await depositRefusal(env, atoms);
       if ("status" in gate) return gate;
-      const moved = await fundDepositKey(env, begun.id, atoms, gate.wallet);
+      const moved = walletSignsOnRollup(env)
+        ? await moveIntoOwnerRollup(env, begun.id, atoms, gate.wallet)
+        : await fundDepositKey(env, begun.id, atoms, gate.wallet);
       if ("status" in moved) return moved;
       broadcastError = moved.broadcastError;
     }

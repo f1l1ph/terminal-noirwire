@@ -481,14 +481,14 @@ describe("the env", () => {
   it("deposits through a sealed custody and into an existing balance", async () => {
     const sealed = makeWorld();
     sealed.env.sealed = true;
-    sealed.stagedLanding(ATOMS);
-    sealed.rollup.script({ fate: "land", effect: sealed.depositEffect(ATOMS) });
+    sealed.solana.script({ fate: "land", effect: sealed.sponsoredDepositEffect(ATOMS) });
+    sealed.rollup.script({ fate: "land", effect: sealed.ownerDepositEffect(ATOMS) });
     expect(await deposit(sealed.env, { amount: "2.5" })).toMatchObject({ status: "done" });
 
     const existing = makeWorld();
-    existing.delegateKey(USDC_TEN);
-    existing.stagedLanding(ATOMS);
-    existing.rollup.script({ fate: "land", effect: existing.depositEffect(ATOMS) });
+    existing.delegate(USDC_TEN);
+    existing.solana.script({ fate: "land", effect: existing.sponsoredDepositEffect(ATOMS) });
+    existing.rollup.script({ fate: "land", effect: existing.ownerDepositEffect(ATOMS) });
     expect(await deposit(existing.env, { amount: "2.5" })).toMatchObject({ status: "done" });
   });
 

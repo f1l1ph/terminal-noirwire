@@ -1018,7 +1018,9 @@ export function Terminal() {
               confirmSeat={trading.confirmSeat}
               unseated={trading.state.unseated === true}
               withdrawByKey={trading.withdrawByKey}
+              ownerAuth={trading.ownerAuth}
               ownerAuthKnown={trading.ownerAuthKnown}
+              ownerAuthUnreadable={trading.ownerAuthUnreadable}
               accountOpen={trading.accountStatus === "open"}
               accountKnown={trading.accountStatus !== "unknown"}
               tradingAway={tradingAway}

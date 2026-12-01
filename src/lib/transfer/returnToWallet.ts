@@ -1,7 +1,5 @@
 import {
-  SOLANA_EXIT_LAMPORTS,
   currentRecord,
-  holdsSol,
   reconciled,
   refuse,
   settledRollupSend,
@@ -100,8 +98,6 @@ export function returnToWallet(env: TransferEnv, input: ReturnInput = {}): Promi
         `The owner holds ${held} atoms in the rollup, fewer than the ${atoms} to return. Nothing was sent.`,
       );
     }
-    const short = await holdsSol(env, SOLANA_EXIT_LAMPORTS);
-    if (short) return short;
     return shuttleToWallet(
       env,
       { id: returnIdOf(current.id), step: "return", atoms, alsoFinish: current.id },

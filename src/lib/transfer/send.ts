@@ -5,7 +5,13 @@ import {
   type OperationInput,
   type SendLeg,
 } from "./journal";
-import { solanaVerdict, type SolanaReader, type SolanaVerdict } from "./verdicts";
+import {
+  MISSING_RECHECK_MS,
+  solanaVerdict,
+  type SolanaReader,
+  type SolanaSend,
+  type SolanaVerdict,
+} from "./verdicts";
 
 /**
  * Judges a journaled send. The verdict reads the journal's own status, and a
@@ -31,11 +37,68 @@ export async function judgeSend({
   clock?: { sleep(ms: number): Promise<void> };
 }): Promise<SolanaVerdict> {
   const seen = toSolanaSend(send);
-  const verdict = await solanaVerdict(connection, seen, answer, clock);
+  let verdict = await solanaVerdict(connection, seen, answer, clock);
   if (seen.everProcessed && send.status === undefined) {
     await journal.markSeen(owner, id, send.signature, "processed");
   }
+  if (verdict === "safe" && seen.blockhash) {
+    verdict = await provenExpired(connection, seen, seen.blockhash, clock);
+  }
   return verdict;
+}
+
+/**
+ * How many blocks past the journaled bound the FINALIZED chain must be before
+ * a send the fee service built is taken as unable to land. The bound comes
+ * from our own node, which may be on a different backend from the service's, so
+ * the margin is generous: a slower retry costs a wait, a second send while the
+ * first can still land costs money.
+ */
+export const SPONSORED_FINAL_MARGIN_BLOCKS = 150;
+
+/**
+ * The extra proof a send built by the fee service needs before it is `safe`,
+ * on top of the usual verdict. Every one of these must hold, and any read that
+ * disagrees with another (a blockhash valid again, a height that went
+ * backwards, a finalized height ahead of the confirmed one) leaves it `wait`:
+ * - our node says its exact blockhash is no longer valid (it knew it when the
+ *   send was made, so a node that never saw it cannot say this for it);
+ * - the finalized height is past the bound plus `SPONSORED_FINAL_MARGIN_BLOCKS`;
+ * - the signature is missing from a reply current to the finalized slot, twice,
+ *   apart, with the finalized height and the blockhash's answer unchanged.
+ */
+async function provenExpired(
+  connection: SolanaReader,
+  send: SolanaSend,
+  blockhash: string,
+  clock: { sleep(ms: number): Promise<void> } | undefined,
+): Promise<SolanaVerdict> {
+  if (!connection.isBlockhashValid || !clock) return "wait";
+  const invalid = async () =>
+    !(await connection.isBlockhashValid!(blockhash, { commitment: "confirmed" })).value;
+  if (!(await invalid())) return "wait";
+  const finalizedHeight = await connection.getBlockHeight("finalized");
+  if (finalizedHeight <= send.lastValidBlockHeight + SPONSORED_FINAL_MARGIN_BLOCKS) return "wait";
+  if ((await connection.getBlockHeight("confirmed")) < finalizedHeight) return "wait";
+  const missing = async (): Promise<SolanaVerdict | "absent"> => {
+    const finalizedSlot = await connection.getSlot("finalized");
+    const { context, value } = await connection.getSignatureStatus(send.signature, {
+      searchTransactionHistory: true,
+    });
+    if (value) {
+      if (value.confirmationStatus === "finalized") return value.err ? "failed" : "landed";
+      return !value.err && value.confirmationStatus !== "processed" ? "landed" : "wait";
+    }
+    return context !== undefined && context.slot >= finalizedSlot ? "absent" : "wait";
+  };
+  const first = await missing();
+  if (first !== "absent") return first;
+  await clock.sleep(MISSING_RECHECK_MS);
+  const second = await missing();
+  if (second !== "absent") return second;
+  if (!(await invalid())) return "wait";
+  if ((await connection.getBlockHeight("finalized")) < finalizedHeight) return "wait";
+  return "safe";
 }
 
 const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -89,6 +152,8 @@ export async function recordThenBroadcast<T>({
   before,
   moved,
   leg,
+  blockhash,
+  shuttle,
   signedTx,
   broadcast,
 }: {
@@ -101,6 +166,9 @@ export async function recordThenBroadcast<T>({
   moved: string;
   /** Which step of a deposit through the deposit key this send is, when it is one. */
   leg?: SendLeg;
+  /** What a send built by the fee service also records: its blockhash and its shuttle account. */
+  blockhash?: string;
+  shuttle?: string;
   signedTx: Uint8Array;
   broadcast: (signedTx: Uint8Array) => Promise<T>;
 }): Promise<{ signature: string; result: T }> {
@@ -110,7 +178,17 @@ export async function recordThenBroadcast<T>({
   const signature = signatureOf(signedTx);
   await journal.record(owner, {
     ...op,
-    sends: [{ signature, lastValidBlockHeight, before, moved, ...(leg ? { leg } : {}) }],
+    sends: [
+      {
+        signature,
+        lastValidBlockHeight,
+        before,
+        moved,
+        ...(leg ? { leg } : {}),
+        ...(blockhash ? { blockhash } : {}),
+        ...(shuttle ? { shuttle } : {}),
+      },
+    ],
   });
   return { signature, result: await broadcast(signedTx) };
 }

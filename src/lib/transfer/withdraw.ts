@@ -1,10 +1,6 @@
 import "../bufferBigInt";
-import {
-  delegateEphemeralAtaIx,
-  initEphemeralAtaIx,
-  withdrawSpl,
-} from "@magicblock-labs/ephemeral-rollups-sdk";
-import { Transaction } from "@solana/web3.js";
+import { delegateEphemeralAtaIx, initEphemeralAtaIx } from "@magicblock-labs/ephemeral-rollups-sdk";
+import { PublicKey, Transaction } from "@solana/web3.js";
 import { PROGRAM_ERROR, UPGRADE_UNDER_WAY, WIRE_ERROR_OFFSET } from "../rollup/refusals";
 import type { KeyWithdrawal } from "../trading/types";
 import {
@@ -13,14 +9,15 @@ import {
   rollupSendState,
   SHOWN_IN_ROLLUP_WITHIN_MS,
   ORDER_KEY_WITHDRAWAL_UNPROVEN,
-  SOLANA_EXIT_LAMPORTS,
   balanceAccount,
   beginOperation,
+  belowMinimum,
   createAssociatedTokenAccountIdempotentIx,
   delegatedTo,
   finishAllWhenFinal,
   finishIfNothingSent,
   finishWhenFinalized,
+  holdsRelayFee,
   holdsSol,
   intentRefusal,
   movingSends,
@@ -28,6 +25,7 @@ import {
   recordOf,
   refuse,
   sendJournaled,
+  sendSponsored,
   sentOnRollup,
   settledRollupSend,
   signedAndRecordedOnRollup,
@@ -48,6 +46,10 @@ import {
   simulationError,
 } from "./solanaRpc";
 import { NotDispatched, blockhashOf } from "./keyedWithdrawal";
+import { tokenText } from "./amount";
+import { OWNER_SETUP_LAMPORTS } from "./computeBudget";
+import { ARRIVAL_MANUAL, ARRIVAL_MISSING, ARRIVAL_UNCONFIRMED, ON_ITS_WAY } from "./outcomeCopy";
+import { findPayout, shuttleClosed } from "./shuttle";
 import { signatureOf } from "./send";
 import { tokenAtoms } from "./verdicts";
 
@@ -127,6 +129,12 @@ async function balanceInRollup(
       );
     }
     const exists = (await env.solana.getAccountInfo(balance, "confirmed")) !== null;
+    const short = await holdsSol(
+      env,
+      OWNER_SETUP_LAMPORTS,
+      "making the wallet's balance account in the rollup",
+    );
+    if (short) return short;
     const sent = await sendJournaled(env, {
       id,
       kind: "withdraw",
@@ -416,21 +424,18 @@ async function shuttleLeg(
   if ("status" in settled) return settled;
   let landed = settled.landed;
   if (!landed) {
-    const short = await holdsSol(env, SOLANA_EXIT_LAMPORTS);
-    if (short) return short;
-    // A wallet with no token account yet holds nothing, and this send makes the account.
+    const small = belowMinimum(env, atoms);
+    if (small) return small;
+    const short = await holdsRelayFee(env, 0n);
+    if ("status" in short) return short;
     const before = (await readTokenBalance(env.solana, wallet)) ?? 0n;
-    const sent = await sendJournaled(env, {
+    const sent = await sendSponsored(env, {
       id,
       kind: "withdraw",
       step,
       atoms,
-      instructions: await withdrawSpl(env.owner, env.mint, atoms, {
-        validator: env.validator,
-        payer: env.owner,
-        initAtasIfMissing: true,
-      }),
-      shape: { kind: "exit", atoms },
+      request: { kind: "withdraw", atoms },
+      leg: "sponsored",
       before,
       moved: atoms,
     });
@@ -445,9 +450,108 @@ async function shuttleLeg(
       );
     }
   }
+  const arrival = await arrivalOf(env, id, landed, atoms);
+  if (arrival === "manual") {
+    return waiting(
+      id,
+      `${ARRIVAL_MANUAL} The record stays and nothing is sent again. Check your wallet's USDC transfers for a payment of ${tokenText(atoms, env.decimals)} USDC, and give the transfer id ${id} to support if you cannot find it.`,
+    );
+  }
+  if (arrival === "missing") {
+    return waiting(
+      id,
+      `${ARRIVAL_MISSING} The ${tokenText(atoms, env.decimals)} USDC payment is missing or partial. The withdrawal's setup transaction is ${landed.signature}. The record stays and nothing is sent again: check your wallet's USDC transfers, and give the transfer id ${id} and that signature to support.`,
+    );
+  }
+  if (arrival === "pending") {
+    return waiting(
+      id,
+      `${ON_ITS_WAY}, but the USDC has not arrived yet. It is checked again when you come back, and nothing is sent again. The ${tokenText(env.relay.feeAtoms, env.decimals)} USDC fee was taken from the USDC in your wallet.`,
+    );
+  }
+  if (arrival === "unconfirmed") {
+    return waiting(
+      id,
+      `${ARRIVAL_UNCONFIRMED}. A wallet balance that looks right is not taken as proof, since anything else paid to your wallet would look the same. It is checked again when you come back, and nothing is sent again.`,
+    );
+  }
   await finishAllWhenFinal(env, closingIds(id, operation.alsoFinish));
   return { status: "done", id, atoms, signature: landed.signature };
 }
+
+type Arrival = "arrived" | "pending" | "unconfirmed" | "manual" | "missing";
+
+/**
+ * Whether a withdrawal's USDC has reached the wallet. The transaction that
+ * starts a gasless withdrawal only sets up a shuttle account: the move out of
+ * the rollup follows on its own and nothing says when it ends, and the shuttle
+ * is closed once it has. So for a gasless withdrawal it is `pending` while
+ * that shuttle exists on Solana; once it is gone it is `arrived` only if the
+ * shuttle's history holds a transaction that `findPayout` proves to be this
+ * withdrawal's own payment (its signature is then written to the journal, and
+ * later looks go straight to it). If the history was read back to the setup
+ * transaction and holds none it is `unconfirmed`, looked at again; if it could
+ * not be read that far, or at all, it is `manual`: the record is marked as
+ * needing a person's look and the copy says so, instead of waiting as if it
+ * were normal. The wallet's balance is never the proof. It is read for up to
+ * `withinMs`. One that has not arrived stays on record as sent, never sent
+ * again and never taken as lost. An earlier version's withdrawal moved the
+ * tokens in its own transaction, so it has arrived once it landed.
+ */
+async function arrivalOf(
+  env: TransferEnv,
+  id: string,
+  send: { signature: string; leg?: string; shuttle?: string; payout?: string },
+  atoms: bigint,
+  withinMs: number = ARRIVES_WITHIN_MS,
+): Promise<Arrival> {
+  if (send.leg !== "sponsored") return "arrived";
+  if (!send.shuttle) return "unconfirmed";
+  const shuttle = new PublicKey(send.shuttle);
+  const owner = env.owner.toBase58();
+  let state = "pending" as Arrival;
+  await pollUntil(
+    async () => {
+      if (!(await shuttleClosed(env.solana, shuttle))) {
+        state = "pending";
+        return false;
+      }
+      const look = await findPayout(env.solana, {
+        shuttle,
+        owner: env.owner,
+        mint: env.mint,
+        atoms,
+        setup: send.signature,
+        known: send.payout,
+      });
+      if (look.state === "found") {
+        if (look.signature !== send.payout) {
+          await env.journal.markPayout(owner, id, send.signature, look.signature);
+        }
+        state = "arrived";
+        return true;
+      }
+      if (look.state === "unscannable") {
+        state = "manual";
+        return true;
+      }
+      // Read back to the setup transaction with no full payment: missing only
+      // once the closure of the shuttle is final, else the settlement may
+      // still be on its way.
+      state = (await shuttleClosed(env.solana, shuttle, "finalized")) ? "missing" : "unconfirmed";
+      return state === "missing";
+    },
+    env.clock,
+    withinMs,
+    POLL_MS,
+  );
+  if (state === "manual") await env.journal.markNeedsCheck(owner, id, "payout-unscannable");
+  if (state === "missing") await env.journal.markNeedsCheck(owner, id, "payout-missing");
+  return state;
+}
+
+/** How long a withdrawal's arrival in the wallet is waited for in one run. */
+const ARRIVES_WITHIN_MS = 120_000;
 
 const closingIds = (id: string, alsoFinish: string | undefined) =>
   alsoFinish === undefined ? [id] : [id, alsoFinish];
@@ -474,6 +578,11 @@ export function finishCompleted(env: TransferEnv): Promise<void> {
       if (moving.length === 0) continue;
       const settled = await reconciled(env, record.id, moving, undefined);
       if ("status" in settled || !settled.landed) continue;
+      if (
+        (await arrivalOf(env, record.id, settled.landed, BigInt(record.atoms), 0)) !== "arrived"
+      ) {
+        continue;
+      }
       await finishAllWhenFinal(
         env,
         closingIds(
@@ -532,8 +641,10 @@ export function withdraw(env: TransferEnv, input: WithdrawInput): Promise<Withdr
           "This wallet has no open account on the exchange, so there is nothing to withdraw. Nothing was sent.",
         );
       }
-      const short = await holdsSol(env, SOLANA_EXIT_LAMPORTS);
-      if (short) return short;
+      const small = belowMinimum(env, atoms);
+      if (small) return small;
+      const short = await holdsRelayFee(env, 0n);
+      if ("status" in short) return short;
       if (!record) {
         await env.journal.record(env.owner.toBase58(), {
           id,

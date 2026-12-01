@@ -159,7 +159,6 @@ describe("deposit copy", () => {
         message: "The key that finishes this deposit (transfer tx-1) is no longer stored.",
       },
       6,
-      35_000_000,
     );
     expect(line.text).toContain("transfer tx-1");
   });
@@ -175,7 +174,6 @@ describe("deposit copy", () => {
           "The exchange did not accept the last step. Your USDC left your wallet and is safe.",
       },
       6,
-      35_000_000,
     );
     expect(line.text).toContain('"Put it in my account"');
     expect(line.text).not.toContain("Try the deposit again");

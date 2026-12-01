@@ -15,10 +15,9 @@ import {
   loadedAccountsDataLimitOf,
   microLamportsFromFees,
 } from "@/lib/transfer/computeBudget";
-import { deposit } from "@/lib/transfer/deposit";
 import { outcomeLine } from "@/lib/transfer/outcomeCopy";
 import { confirmSignature, type SolanaRpc } from "@/lib/transfer/solanaRpc";
-import { makeWorld, type World } from "./transferWorld";
+import { keyDeposit as deposit, makeWorld, type World } from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const ask = (world: World, intent: Parameters<typeof deposit>[1]["intent"] = { kind: "new" }) =>
@@ -175,7 +174,7 @@ describe("a Solana send that was seen and then dropped", () => {
     const outcome = await ask(world);
     expect(outcome).toMatchObject({ status: "waiting" });
     expect(JSON.stringify(outcome)).not.toMatch(/seen as processed/);
-    expect(outcomeLine("deposit", outcome, 6, 1).text).toContain("still settling");
+    expect(outcomeLine("deposit", outcome, 6).text).toContain("still settling");
   });
 });
 
@@ -199,7 +198,7 @@ describe("a Solana send that failed at confirmed", () => {
     world.solana.statuses.set(signature, { err: failure, confirmationStatus: "finalized" });
     const final = await ask(world, { kind: "resume", id: record.id, atoms: record.atoms });
     expect(final).toMatchObject({ status: "refused", reason: "send-failed" });
-    expect(outcomeLine("deposit", final, 6, 1).text).toBe(
+    expect(outcomeLine("deposit", final, 6).text).toBe(
       "The transaction did not go through and can no longer. Nothing moved. You can start again.",
     );
     expect(world.rows.size).toBe(0);

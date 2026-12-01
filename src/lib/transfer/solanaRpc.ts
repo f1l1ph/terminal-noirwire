@@ -1,4 +1,4 @@
-import type { AccountInfo, PublicKey, Transaction } from "@solana/web3.js";
+import type { AccountInfo, LoadedAddresses, PublicKey, Transaction } from "@solana/web3.js";
 import type { SeenStatus } from "./journal";
 import type { SolanaReader } from "./verdicts";
 
@@ -15,7 +15,10 @@ export interface SolanaRpc extends SolanaReader {
   getLatestBlockhash(
     commitment: "confirmed",
   ): Promise<{ blockhash: string; lastValidBlockHeight: number }>;
-  getAccountInfo(address: PublicKey, commitment?: "confirmed"): Promise<AccountInfo<Buffer> | null>;
+  getAccountInfo(
+    address: PublicKey,
+    commitment?: "confirmed" | "finalized",
+  ): Promise<AccountInfo<Buffer> | null>;
   getBalance(address: PublicKey, commitment?: "confirmed"): Promise<number>;
   /** What an account of `dataLength` bytes of data must hold to stay open, in lamports. */
   getMinimumBalanceForRentExemption(dataLength: number): Promise<number>;
@@ -38,6 +41,44 @@ export interface SolanaRpc extends SolanaReader {
   getRecentPrioritizationFees(config?: {
     lockedWritableAccounts?: PublicKey[];
   }): Promise<Array<{ slot: number; prioritizationFee: number }>>;
+  /** The newest transactions that touched `address`, newest first; `before` continues from a signature, going back in time. */
+  getSignaturesForAddress(
+    address: PublicKey,
+    options: { limit: number; before?: string },
+    commitment: "confirmed",
+  ): Promise<Array<{ signature: string; err: unknown }>>;
+  /** One transaction with its accounts, instructions and the token balances it changed, or null when the node does not have it. */
+  getTransaction(
+    signature: string,
+    options: { commitment: "confirmed"; maxSupportedTransactionVersion: 0 },
+  ): Promise<{
+    transaction: {
+      message: {
+        getAccountKeys(args?: { accountKeysFromLookups?: LoadedAddresses }): {
+          keySegments(): PublicKey[][];
+        };
+        /** Whether the account at `index` of the account list is writable in this transaction. */
+        isAccountWritable(index: number): boolean;
+        compiledInstructions: Array<{ programIdIndex: number; accountKeyIndexes: number[] }>;
+      };
+    };
+    meta: {
+      err: unknown;
+      loadedAddresses?: LoadedAddresses;
+      preTokenBalances?: TokenBalance[] | null;
+      postTokenBalances?: TokenBalance[] | null;
+    } | null;
+  } | null>;
+}
+
+/** A token account's balance in a transaction's metadata. */
+export interface TokenBalance {
+  /** The index of the token account in the transaction's account list. */
+  accountIndex: number;
+  mint: string;
+  /** The owner of the token account, when the node says. */
+  owner?: string;
+  uiTokenAmount: { amount: string };
 }
 
 export interface Clock {

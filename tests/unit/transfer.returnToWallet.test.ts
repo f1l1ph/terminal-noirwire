@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { deposit } from "@/lib/transfer/deposit";
 import { dismissRollupSend } from "@/lib/transfer/dismiss";
 import { returnToWallet } from "@/lib/transfer/returnToWallet";
-import { USDC, legacyDeposit, makeWorld, type World } from "./transferWorld";
+import {
+  RELAY_FEE,
+  USDC,
+  keyDeposit as deposit,
+  legacyDeposit,
+  makeWorld,
+  type World,
+} from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const AMOUNT = "2.5";
@@ -22,7 +28,7 @@ describe("returnToWallet", () => {
     world.solana.script({ fate: "land", effect: world.shuttleEffect(ATOMS) });
     const outcome = await returnToWallet(world.env);
     expect(outcome).toMatchObject({ status: "done", atoms: ATOMS });
-    expect(world.solana.token(world.wallet)).toBe(START);
+    expect(world.solana.token(world.wallet)).toBe(START - RELAY_FEE);
     expect(world.rollup.token(world.wallet)).toBe(0n);
     expect(world.rows.size).toBe(0);
     expect(world.rollup.sent).toHaveLength(0);
@@ -82,7 +88,7 @@ describe("returnToWallet", () => {
     world.solana.script({ fate: "land", effect: world.shuttleEffect(ATOMS) });
     const outcome = await returnToWallet(world.env);
     expect(outcome).toMatchObject({ status: "done", atoms: ATOMS });
-    expect(world.solana.token(world.wallet)).toBe(START);
+    expect(world.solana.token(world.wallet)).toBe(START - RELAY_FEE);
   });
 
   it("has nothing to return without an unfinished deposit", async () => {

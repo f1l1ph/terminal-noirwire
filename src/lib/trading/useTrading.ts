@@ -35,6 +35,10 @@ import type {
   TriggerResult,
   WalletIdentity,
 } from "./types";
+import { ownerAuthResolved, readOwnerAuth, type OwnerAuthRead } from "./ownerAuthRead";
+
+/** How long after a failed read of the deployment's owner auth the read is tried again. */
+const OWNER_AUTH_RETRY_MS = 10_000;
 
 const EMPTY_STATE: TraderState = {
   trader: "",
@@ -178,27 +182,33 @@ export function useTrading(
   // Also a fact about the deployment: read from its public description, with
   // no wallet involved. Null until it is known, so a withdrawal waits for it
   // rather than taking the transaction path on a deployment that takes
-  // messages; where it is not said, or cannot be read, the owner's consent
-  // is a transaction, which the program still accepts.
-  const [ownerAuthAnswer, setOwnerAuthAnswer] = useState<OwnerAuth | null>(
+  // messages. Where the deployment does not say, the owner's consent is a
+  // transaction, which the program still accepts. A read that FAILED is
+  // `unknown`, never `transaction`: no new transfer starts until a read
+  // succeeds, which is retried.
+  const [ownerAuthAnswer, setOwnerAuthAnswer] = useState<OwnerAuthRead | null>(
     client.ownerAuth ? null : "transaction",
   );
+  const [ownerAuthTry, setOwnerAuthTry] = useState(0);
   useEffect(() => {
+    if (!client.ownerAuth) return;
     let active = true;
-    void client
-      .ownerAuth?.()
-      .then((answer) => {
-        if (active) setOwnerAuthAnswer(answer);
-      })
-      .catch(() => {
-        if (active) setOwnerAuthAnswer("transaction");
-      });
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    void readOwnerAuth(() => client.ownerAuth!()).then((answer) => {
+      if (!active) return;
+      setOwnerAuthAnswer(answer);
+      if (answer === "unknown") {
+        retry = setTimeout(() => setOwnerAuthTry((count) => count + 1), OWNER_AUTH_RETRY_MS);
+      }
+    });
     return () => {
       active = false;
+      if (retry) clearTimeout(retry);
     };
-  }, [client]);
-  const ownerAuth: OwnerAuth = ownerAuthAnswer ?? "transaction";
-  const ownerAuthKnown = ownerAuthAnswer !== null;
+  }, [client, ownerAuthTry]);
+  const ownerAuthKnown = ownerAuthResolved(ownerAuthAnswer);
+  const ownerAuth: OwnerAuth = ownerAuthResolved(ownerAuthAnswer) ? ownerAuthAnswer : "transaction";
+  const ownerAuthUnreadable = ownerAuthAnswer === "unknown";
   const ownTagsRef = useRef<Set<string>>(new Set());
   const rollupSecretsKeyRef = useRef<string | null>(null);
   const grantUsedKeyRef = useRef<string | null>(null);
@@ -795,8 +805,10 @@ export function useTrading(
     confirmSeat,
     /** How the owner consents to account actions here: "message" only where the deployment says so. */
     ownerAuth,
-    /** False while the deployment's `ownerAuth` is still being read; a withdrawal waits for it. */
+    /** False while the deployment's `ownerAuth` is still being read, or when the read failed; no new transfer starts until it is known. */
     ownerAuthKnown,
+    /** True when the read failed and is being retried. */
+    ownerAuthUnreadable,
     /** Withdraws free collateral by an order key, with no wallet signature; null unless the deployment takes signed messages. */
     withdrawByKey,
     /** Where the order keys stand on this device (on another device, moved, installing, ready); null until known. */

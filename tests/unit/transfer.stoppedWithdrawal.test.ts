@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { actionsOf, attentionOf } from "@/lib/transfer/attention";
-import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
-import { outcomeLine, solText } from "@/lib/transfer/outcomeCopy";
+import { recoverDepositKey } from "@/lib/transfer/deposit";
+import { outcomeLine } from "@/lib/transfer/outcomeCopy";
 import { canStartTransfer } from "@/lib/transfer/resume";
-import { SOLANA_EXIT_LAMPORTS } from "@/lib/transfer/operation";
 import { finishCompleted, withdraw } from "@/lib/transfer/withdraw";
-import { USDC, makeWorld, staleMark, type World } from "./transferWorld";
+import {
+  RELAY_FEE,
+  USDC,
+  keyDeposit as deposit,
+  makeWorld,
+  staleMark,
+  type World,
+} from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const FREE = 5n * USDC;
@@ -76,7 +82,7 @@ describe("a withdrawal that stops having sent nothing leaves no record", () => {
     };
     const outcome = await ask(world, { kind: "new" });
     expect(outcome).toMatchObject({ status: "refused", reason: "simulation-unavailable" });
-    expect(outcomeLine("withdraw", outcome, 6, SOLANA_EXIT_LAMPORTS).text).toBe(
+    expect(outcomeLine("withdraw", outcome, 6).text).toBe(
       "Could not check the transaction with the network. Nothing was sent. Try again in a moment.",
     );
     await expectNothingBlocks(world);
@@ -97,7 +103,7 @@ describe("a withdrawal that stops having sent nothing leaves no record", () => {
   it("after a token account setup that is final, and keeps the record while that setup may still be undone", async () => {
     for (const commitment of ["finalized", "confirmed"] as const) {
       const world = makeWorld();
-      world.fund({ onSolana: 0n });
+      world.fund({ onSolana: RELAY_FEE });
       world.solana.script({ fate: "land", effect: () => world.delegate(0n), commitment });
       world.rollup.simulateAnswers.push(...Array.from({ length: 100 }, () => staleMark));
       expect(await ask(world, { kind: "new" })).toMatchObject({ reason: "stale-price" });
@@ -109,7 +115,7 @@ describe("a withdrawal that stops having sent nothing leaves no record", () => {
   it("but keeps it once the seat's withdrawal ran, and says where the USDC is", async () => {
     const world = makeWorld();
     world.delegate(0n);
-    world.fund({ onSolana: 0n });
+    world.fund({ onSolana: RELAY_FEE });
     world.rollup.script({ fate: "land", effect: world.seatEffect(ATOMS) });
     world.solana.simulateAnswers.push({ InstructionError: [0, { Custom: 1 }] });
     const outcome = await ask(world, { kind: "new" });
@@ -119,7 +125,7 @@ describe("a withdrawal that stops having sent nothing leaves no record", () => {
       inRollup: true,
     });
     expect(world.record()?.seat?.state).toBe("landed");
-    const text = outcomeLine("withdraw", outcome, 6, SOLANA_EXIT_LAMPORTS).text;
+    const text = outcomeLine("withdraw", outcome, 6).text;
     expect(text).not.toMatch(/Nothing moved/);
     expect(text).toContain("Your USDC left your trading account and is on its way to your wallet.");
     expect(text).toContain("Press Resume under transfers that need attention");
@@ -133,28 +139,30 @@ describe("a withdrawal that stops having sent nothing leaves no record", () => {
 });
 
 describe("a stop in the Solana leg after the seat leg moved the collateral", () => {
-  const stoppedAfterSeat = async (reason: "insufficient-sol" | "send-failed") => {
+  const stoppedAfterSeat = async (reason: "insufficient-usdc" | "send-failed") => {
     const world = makeWorld();
     world.delegate(0n);
-    world.rollup.script({ fate: "land", effect: world.seatEffect(ATOMS) });
-    if (reason === "insufficient-sol") {
-      let calls = 0;
-      world.solana.getBalance = async () => {
-        calls += 1;
-        return calls === 1 ? 1_000_000_000 : 1_000;
-      };
+    if (reason === "insufficient-usdc") {
+      world.rollup.script({
+        fate: "land",
+        effect: () => {
+          world.seatEffect(ATOMS)();
+          world.solana.setToken(world.wallet, 0n);
+        },
+      });
     } else {
+      world.rollup.script({ fate: "land", effect: world.seatEffect(ATOMS) });
       world.solana.script({ fate: "fail" });
     }
     const outcome = await ask(world, { kind: "new" });
     expect(outcome).toMatchObject({ status: "refused", reason, inRollup: true });
-    return outcomeLine("withdraw", outcome, 6, SOLANA_EXIT_LAMPORTS).text;
+    return outcomeLine("withdraw", outcome, 6).text;
   };
 
-  it("names the SOL it needs", async () => {
-    const text = await stoppedAfterSeat("insufficient-sol");
+  it("names the fee it needs in USDC", async () => {
+    const text = await stoppedAfterSeat("insufficient-usdc");
     expect(text).toBe(
-      `Your USDC left your trading account and is on its way to your wallet. Your wallet needs about ${solText(SOLANA_EXIT_LAMPORTS)} for network fees to finish it. Add SOL, then press Resume under transfers that need attention.`,
+      "Your USDC left your trading account and is on its way to your wallet. Your wallet needs 0.2 USDC for the fee to finish it. Add USDC, then press Resume under transfers that need attention.",
     );
   });
 
@@ -246,7 +254,6 @@ describe("copy for the unknown outcome and the stopped deposit", () => {
         answers: [],
       },
       6,
-      1,
     ).text;
     expect(text).toBe(
       "We cannot tell what happened to this deposit. Wait, or contact support with the signature 5abc. Nothing is sent again.",
@@ -258,7 +265,6 @@ describe("copy for the unknown outcome and the stopped deposit", () => {
       "withdraw",
       { status: "unknown", id: "t1", subject: "rollup-send", message: "x", answers: [] },
       6,
-      1,
     ).text;
     expect(text).toBe(
       "We cannot tell what happened to this withdrawal. Wait, or contact support with the transfer id t1. Nothing is sent again.",
@@ -271,7 +277,6 @@ describe("copy for the unknown outcome and the stopped deposit", () => {
       "deposit",
       { status: "not-landed", id: "t1", signature: "5abc", message: "x" },
       6,
-      1,
     ).text;
     expect(text).toContain("Your USDC already left your wallet and is safe in the rollup.");
     expect(text).not.toMatch(/Nothing moved/);
@@ -282,7 +287,6 @@ describe("copy for the unknown outcome and the stopped deposit", () => {
       "withdraw",
       { status: "not-landed", id: "t1", signature: "5abc", message: "x" },
       6,
-      1,
     ).text;
     expect(text).toContain("Nothing moved by it.");
   });
@@ -345,6 +349,6 @@ describe("the record rows and the buttons", () => {
     world.delegateKey(ATOMS);
     world.rollup.script({ fate: "fail" });
     const refused = await recoverDepositKey(world.env);
-    expect(outcomeLine("deposit", refused, 6, 1).text).toContain('"Put it in my account"');
+    expect(outcomeLine("deposit", refused, 6).text).toContain('"Put it in my account"');
   });
 });

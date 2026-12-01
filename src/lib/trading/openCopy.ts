@@ -1,5 +1,4 @@
 import { SETUP_STEPS, type SetupStepId } from "../analytics";
-import { ROUND_TRIP_LAMPORTS, SOLANA_EXIT_LAMPORTS } from "../transfer/computeBudget";
 import type { AccountStatus, OpenAccountOutcome, OrderKeyState } from "./types";
 
 export interface OpenNotice {
@@ -296,36 +295,13 @@ export function setupSteps(input: {
   return { steps, ready: currentId === undefined };
 }
 
-const LAMPORTS_PER_SOL = 1_000_000_000;
-const LAMPORTS_PER_CENT_OF_SOL = LAMPORTS_PER_SOL / 100;
-
-/** A fee need in SOL rounded up to the hundredth, such as "0.04 SOL", so it is never understated. */
-export function feeSolText(lamports: number): string {
-  return `${(Math.ceil(lamports / LAMPORTS_PER_CENT_OF_SOL) / 100).toFixed(2)} SOL`;
-}
-
-function heldSolText(lamports: bigint): string {
-  const sol = Number(lamports) / LAMPORTS_PER_SOL;
-  return `${sol.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")} SOL`;
-}
-
-/** True when the wallet holds too little SOL to pay a deposit's network fees. Null (not read yet) is never short. */
-export const depositNeedsSol = (walletLamports: bigint | null): boolean =>
-  walletLamports !== null && walletLamports < BigInt(ROUND_TRIP_LAMPORTS);
-
 /**
  * What the deposit step says to do; it never asks for an action the page
- * cannot offer. It names the SOL a deposit and a later withdrawal cost in
- * network fees, and when the wallet's SOL is known to be short of that, says
- * so here rather than letting the deposit fail. `walletLamports` is null while
- * the balance is unknown.
+ * cannot offer. The fees depend on the deployment and on the wallet's own
+ * account, so the Funds section states them before anything is confirmed and
+ * this line makes no claim about them.
  */
-export function depositHelp(depositsOpen: boolean, walletLamports: bigint | null = null): string {
+export function depositHelp(depositsOpen: boolean): string {
   if (!depositsOpen) return "Deposits open soon. You can explore the market until then.";
-  const addUsdc = "Add USDC from your wallet in the Funds section of your account panel.";
-  const depositFee = feeSolText(ROUND_TRIP_LAMPORTS);
-  if (walletLamports !== null && depositNeedsSol(walletLamports)) {
-    return `${addUsdc} Your wallet holds ${heldSolText(walletLamports)}, and a deposit needs about ${depositFee} for network fees. Add some SOL first. Nothing is charged until you deposit.`;
-  }
-  return `${addUsdc} Your wallet also needs about ${depositFee} for network fees on the deposit, and about ${feeSolText(SOLANA_EXIT_LAMPORTS)} again to withdraw.`;
+  return "Add USDC from your wallet in the Funds section of your account panel. It shows what the transfer costs before you confirm.";
 }
