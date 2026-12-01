@@ -57,8 +57,11 @@ const sum = (balances: TokenBalance[] | null | undefined, index: number, mint: s
  * - and the shuttle's own settlement is shown, one of: this shuttle's wallet
  *   token account or token account was debited by at least `atoms`; or an
  *   instruction of the ephemeral token program (the program that settles,
- *   merges and closes a shuttle) names this exact shuttle account, its token
- *   account or its wallet token account among its accounts.
+ *   merges and closes a shuttle), called directly or from another program such
+ *   as the delegation program, names this exact shuttle account, its token
+ *   account or its wallet token account among its accounts, and the owner's
+ *   canonical USDC token account in that same instruction, so a call that
+ *   only closes this shuttle beside another withdrawal's payment is not it.
  * A debit of the mint-wide vault never identifies the payout on its own: it is
  * the same for every shuttle of the mint.
  */
@@ -84,12 +87,14 @@ function isPayout(
     sum(meta.preTokenBalances, ownerAccount, mint);
   if (credited < parts.atoms) return false;
   const program = keys.indexOf(EPHEMERAL_SPL_TOKEN_PROGRAM_ID.toBase58());
-  if (
-    program === -1 ||
-    !message.compiledInstructions.some((instruction) => instruction.programIdIndex === program)
-  ) {
-    return false;
-  }
+  const tokenProgramCalls = [
+    ...message.compiledInstructions.map(({ programIdIndex, accountKeyIndexes }) => ({
+      programIdIndex,
+      accounts: accountKeyIndexes,
+    })),
+    ...(meta.innerInstructions ?? []).flatMap((group) => group.instructions),
+  ].filter((call) => call.programIdIndex === program);
+  if (program === -1 || tokenProgramCalls.length === 0) return false;
   const own = [
     deriveShuttleWalletAta(parts.mint, parts.shuttle),
     deriveShuttleAta(parts.shuttle, parts.mint)[0],
@@ -101,15 +106,14 @@ function isPayout(
   );
   if (debited) return true;
   const named = new Set([shuttleAt, ...own.filter((at) => at !== -1)]);
-  return message.compiledInstructions.some(
-    (instruction) =>
-      instruction.programIdIndex === program &&
-      instruction.accountKeyIndexes.some((account) => named.has(account)),
+  return tokenProgramCalls.some(
+    (call) =>
+      call.accounts.includes(ownerAccount) && call.accounts.some((account) => named.has(account)),
   );
 }
 
 const fetchTransaction = (solana: Pick<SolanaRpc, "getTransaction">, signature: string) =>
-  solana.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+  solana.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 1 });
 
 /** What a look for a withdrawal's payment found. */
 export type PayoutLook =

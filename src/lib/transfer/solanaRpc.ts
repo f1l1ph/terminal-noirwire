@@ -50,7 +50,7 @@ export interface SolanaRpc extends SolanaReader {
   /** One transaction with its accounts, instructions and the token balances it changed, or null when the node does not have it. */
   getTransaction(
     signature: string,
-    options: { commitment: "confirmed"; maxSupportedTransactionVersion: 0 },
+    options: { commitment: "confirmed"; maxSupportedTransactionVersion: 1 },
   ): Promise<{
     transaction: {
       message: {
@@ -65,6 +65,10 @@ export interface SolanaRpc extends SolanaReader {
     meta: {
       err: unknown;
       loadedAddresses?: LoadedAddresses;
+      /** The instructions programs called from within each top-level instruction. */
+      innerInstructions?: Array<{
+        instructions: Array<{ programIdIndex: number; accounts: number[] }>;
+      }> | null;
       preTokenBalances?: TokenBalance[] | null;
       postTokenBalances?: TokenBalance[] | null;
     } | null;
