@@ -158,7 +158,7 @@ export function defaultPanelSizes(
 // ---------------------------------------------------------------------------
 
 export const LAYOUT_STORAGE_KEY = "noirwire-terminal-dockview-layout";
-export const LAYOUT_VERSION = 4;
+export const LAYOUT_VERSION = 5;
 
 /** The minimal storage surface the component needs - matches `window.localStorage`, but lets tests pass a fake (including one that throws). */
 export interface DockviewLayoutStorage {

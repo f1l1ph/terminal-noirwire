@@ -429,7 +429,10 @@ export function MarketChart({
             </button>
           ))}
         </div>
-        <div className="ml-auto flex gap-1" role="group" aria-label="Chart style">
+        <span className="text-faint min-w-0 truncate pl-1 text-[11px]" title={caption}>
+          {caption}
+        </span>
+        <div className="ml-auto flex shrink-0 gap-1" role="group" aria-label="Chart style">
           <button
             type="button"
             aria-pressed={mode === "area"}
@@ -473,18 +476,15 @@ export function MarketChart({
           </div>
         )}
       </div>
-      <div className="text-faint flex items-center gap-3 px-1 pt-1 text-[11px]">
-        <span>{caption}</span>
-        {ownMarkers.length > 0 && (
-          <span className="ml-auto flex items-center gap-1.5">
-            <span
-              className="inline-flex h-2 w-2 rounded-full"
-              style={{ backgroundColor: "#f5f3ee" }}
-            />
-            your fills
-          </span>
-        )}
-      </div>
+      {ownMarkers.length > 0 && (
+        <div className="text-faint flex items-center justify-end gap-1.5 px-1 pt-1 text-[11px]">
+          <span
+            className="inline-flex h-2 w-2 rounded-full"
+            style={{ backgroundColor: "#f5f3ee" }}
+          />
+          your fills
+        </div>
+      )}
     </div>
   );
 }

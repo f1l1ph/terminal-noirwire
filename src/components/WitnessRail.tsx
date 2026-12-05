@@ -51,7 +51,7 @@ export const STEP_LABELS: Record<RailStepType, string> = {
   rejected: "Rejected",
 };
 
-export function describeOrder(order: OrderDescriptor): string {
+export function describeOrderBrief(order: OrderDescriptor): string {
   const direction =
     order.kind === "perp"
       ? order.side === "buy"
@@ -60,12 +60,16 @@ export function describeOrder(order: OrderDescriptor): string {
       : order.side === "buy"
         ? "Buy"
         : "Sell";
-  const size = formatDecimal(order.size, order.sizeDecimals);
+  return `${direction} ${formatDecimal(order.size, order.sizeDecimals)} ${order.baseUnit}`;
+}
+
+export function describeOrder(order: OrderDescriptor): string {
+  const brief = describeOrderBrief(order);
   const typeLabel =
     order.type === "market"
       ? `Market, max ${order.side === "buy" ? "buy" : "sell"} ${formatDecimal(order.price, order.priceDecimals)} ${order.quoteUnit}`
       : `Limit ${formatDecimal(order.price, order.priceDecimals)} ${order.quoteUnit}`;
-  return `${direction} ${size} ${order.baseUnit} · ${typeLabel}`;
+  return `${brief} · ${typeLabel}`;
 }
 
 function RecentActivity({

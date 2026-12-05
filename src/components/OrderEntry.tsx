@@ -178,6 +178,7 @@ export function OrderEntry({
   prefillRequest,
   spotAssets,
   compact,
+  lastOrderStatus,
   ownerAddress,
   setup,
   gate,
@@ -247,6 +248,8 @@ export function OrderEntry({
   spotAssets?: SpotAssets;
   /** Phone only: the ticket sits in the page flow in a card instead of filling a scrolling panel. */
   compact?: boolean;
+  /** The last order's outcome, shown directly under the submit button. */
+  lastOrderStatus?: ReactNode;
   /** The connected owner's address; the real-money acknowledgement is remembered under it. Empty with no wallet. */
   ownerAddress: string;
   /** Mainnet: the account and trading-keys setup, shown above the form. */
@@ -1475,6 +1478,8 @@ export function OrderEntry({
         >
           {funding ? "Requesting…" : submitting ? "Submitting…" : primaryLabel}
         </button>
+
+        {lastOrderStatus}
 
         {reason && (
           <p

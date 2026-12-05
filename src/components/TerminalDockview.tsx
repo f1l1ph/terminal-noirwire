@@ -172,12 +172,7 @@ function TicketPanel() {
 
 function AccountPanel() {
   const data = useTerminalPanelData();
-  return (
-    <div className="flex h-full min-h-0 w-full flex-col">
-      <div className="shrink-0 px-3 pt-3 empty:hidden">{data.orderNotice}</div>
-      {data.accountDock}
-    </div>
-  );
+  return <div className="flex h-full min-h-0 w-full flex-col">{data.accountDock}</div>;
 }
 
 function WitnessPanel() {
@@ -392,18 +387,23 @@ function buildDefaultLayout(api: DockviewApi, windowWidthPx: number, windowHeigh
   api.fromJSON(layout);
 }
 
-/** Brings the privacy tools into the account group as extra tabs, behind the account itself. */
+/** The privacy tools get their own tab group in the right column below the ticket, so the account keeps a single row of tabs under the chart. */
+const MAINNET_TOOLS_HEIGHT = 240;
+
 function addToolPanels(api: DockviewApi): void {
-  for (const id of MAINNET_TOOLS_PANEL_IDS) {
+  MAINNET_TOOLS_PANEL_IDS.forEach((id, index) => {
     api.addPanel({
       id,
       component: id,
       title: MAINNET_PANEL_TITLES[id],
       renderer: "always",
-      position: { referencePanel: ACCOUNT_PANEL_ID, direction: "within" },
-      inactive: true,
+      position:
+        index === 0
+          ? { referencePanel: TICKET_PANEL_ID, direction: "below" }
+          : { referencePanel: MAINNET_TOOLS_PANEL_IDS[0], direction: "within" },
+      ...(index === 0 ? { initialHeight: MAINNET_TOOLS_HEIGHT } : { inactive: true }),
     });
-  }
+  });
 }
 
 function removeToolPanels(api: DockviewApi): void {
@@ -413,11 +413,11 @@ function removeToolPanels(api: DockviewApi): void {
   }
 }
 
-/** A group holding one panel needs no tab strip: the chart, the ticket and a lone account read as sections, not tabs. */
-function applyMainnetHeaders(api: DockviewApi, tools: boolean): void {
+/** A group holding one panel needs no tab strip: the chart, the ticket and the account read as sections, not tabs. Only the tools group keeps its tabs. */
+function applyMainnetHeaders(api: DockviewApi): void {
   for (const id of [CHART_PANEL_ID, TICKET_PANEL_ID, ACCOUNT_PANEL_ID]) {
     const panel = api.getPanel(id);
-    if (panel) panel.group.model.header.hidden = id === ACCOUNT_PANEL_ID ? !tools : true;
+    if (panel) panel.group.model.header.hidden = true;
   }
 }
 
@@ -425,7 +425,7 @@ function syncToolPanels(api: DockviewApi, tools: boolean): void {
   const present = !!api.getPanel(WITNESS_PANEL_ID);
   if (tools && !present) addToolPanels(api);
   if (!tools && present) removeToolPanels(api);
-  applyMainnetHeaders(api, tools);
+  applyMainnetHeaders(api);
 }
 
 /**
@@ -480,7 +480,7 @@ function buildMainnetLayout(
     }
   }
   api.fromJSON(layout);
-  applyMainnetHeaders(api, tools);
+  applyMainnetHeaders(api);
 }
 
 /**
@@ -544,7 +544,7 @@ export function TerminalDockview({ resetSignal }: { resetSignal: number }) {
         api.clear();
         buildDefault(api);
       } else if (mainnet) {
-        applyMainnetHeaders(api, toolsRef.current);
+        applyMainnetHeaders(api);
       }
       api.onDidLayoutChange(() => scheduleSave(api));
     },

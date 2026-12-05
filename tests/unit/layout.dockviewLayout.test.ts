@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   LAYOUT_STORAGE_KEY,
   LAYOUT_VERSION,
+  MAINNET_MAIN_PANEL_IDS,
   MAINNET_MAX_TICKET_WIDTH,
+  MAINNET_TOOLS_PANEL_IDS,
   MAINNET_MIN_TICKET_WIDTH,
   PANEL_IDS,
   activePanelIds,
@@ -177,6 +179,23 @@ describe("activePanelIds", () => {
       ["account", "chart", "publicView", "tape", "ticket", "venueTiming", "witness"].sort(),
     );
     expect(ids).not.toContain("markets");
+  });
+});
+
+describe("the mainnet tools group", () => {
+  it("holds the four privacy tools and never the account, so the account keeps one tab row", () => {
+    expect([...MAINNET_TOOLS_PANEL_IDS].sort()).toEqual(
+      ["publicView", "tape", "venueTiming", "witness"].sort(),
+    );
+    expect(MAINNET_TOOLS_PANEL_IDS).not.toContain("account");
+    expect(MAINNET_MAIN_PANEL_IDS).toEqual(["chart", "ticket", "account"]);
+  });
+
+  it("is a version-5 layout: a version-4 save with the same panels is not restored", () => {
+    expect(LAYOUT_VERSION).toBe(5);
+    const panels = Object.fromEntries(activePanelIds(true, true).map((id) => [id, {}]));
+    const old = { version: 4, layout: { grid: { root: {} }, panels } };
+    expect(isValidStoredLayout(old, activePanelIds(true, true))).toBe(false);
   });
 });
 
