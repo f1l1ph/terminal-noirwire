@@ -952,6 +952,11 @@ export function Terminal() {
       prefillRequest={prefillRequest}
       spotAssets={trading.state.spotAssets?.[market.id]}
       compact={!isDesktop}
+      lastOrderStatus={
+        mainnet && isDesktop ? (
+          <OrderNotice order={relevantSession?.descriptor ?? null} steps={railSteps} compact />
+        ) : null
+      }
     />
   );
 
@@ -1062,7 +1067,6 @@ export function Terminal() {
       checkPrivacy={trading.checkPrivacy}
       orderEntry={orderEntry}
       accountDock={accountDock}
-      orderNotice={orderNotice}
     />
   ) : (
     <PhoneLayout
