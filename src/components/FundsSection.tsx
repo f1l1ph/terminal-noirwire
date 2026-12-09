@@ -31,7 +31,6 @@ import {
 } from "@/lib/transfer/mainnetEnv";
 import {
   OWNER_SETUP_LAMPORTS,
-  ROUND_TRIP_LAMPORTS,
   ownerBalanceDelegated,
   rollupSendState,
   type TransferEnv,
@@ -325,11 +324,9 @@ export default function FundsSection({
 
   if (!owner || !signer) return null;
 
-  /** Whether a deposit goes through the fee service, which needs the wallet to sign on the rollup; a deployment that takes the owner's consent as a signed message signs nothing there and deposits through a deposit key. */
-  const gaslessDeposit = !withdrawByKey;
   const limit =
     kind === "deposit"
-      ? funds.usdc === null || !gaslessDeposit
+      ? funds.usdc === null
         ? funds.usdc
         : funds.usdc > RELAY.feeAtoms
           ? funds.usdc - RELAY.feeAtoms
@@ -342,22 +339,16 @@ export default function FundsSection({
       : null;
   const belowFirstMinimum =
     firstDeposit !== null && typed.ok && minSeatDeposit !== null && typed.atoms < minSeatDeposit;
-  const gasless = kind === "withdraw" || gaslessDeposit;
-  const belowMinimum = gasless && typed.ok && typed.atoms < RELAY.minAtoms;
+  const belowMinimum = typed.ok && typed.atoms < RELAY.minAtoms;
   const check: AmountCheck =
     belowFirstMinimum || belowMinimum ? { ok: false, reason: "empty" } : typed;
   const busy = phase !== null;
   const lacksFee = kind === "withdraw" && funds.usdc !== null && funds.usdc < RELAY.feeAtoms;
   const exitNeedsSol = kind === "withdraw" && ownerDelegated === false;
-  const needsSolFor =
-    kind === "deposit" && !gaslessDeposit
-      ? ROUND_TRIP_LAMPORTS
-      : exitNeedsSol
-        ? OWNER_SETUP_LAMPORTS
-        : null;
+  const needsSolFor = exitNeedsSol ? OWNER_SETUP_LAMPORTS : null;
   const lacksSol =
     needsSolFor !== null && funds.lamports !== null && funds.lamports < BigInt(needsSolFor);
-  const noSolNeeded = gasless && !(kind === "withdraw" && ownerDelegated !== true);
+  const noSolNeeded = !(kind === "withdraw" && ownerDelegated !== true);
 
   async function submit() {
     if (!check.ok) return;
@@ -494,9 +485,7 @@ export default function FundsSection({
             )}
             {lacksSol && needsSolFor !== null && (
               <p role="alert" className="text-danger mt-1 text-[12px]">
-                {kind === "deposit"
-                  ? `The network fees for this need about ${solText(needsSolFor)} in your wallet, and it holds less. Add SOL first.`
-                  : `Your wallet has no balance account in the rollup yet, and making one needs about ${solText(needsSolFor)} in your wallet, which holds less. Add SOL first.`}
+                {`Your wallet has no balance account in the rollup yet, and making one needs about ${solText(needsSolFor)} in your wallet, which holds less. Add SOL first.`}
               </p>
             )}
             <input
@@ -536,18 +525,14 @@ export default function FundsSection({
                 </p>
                 <p className="text-faint mt-1 text-[11px]">
                   {kind === "deposit"
-                    ? gaslessDeposit
-                      ? `Your wallet will ask you to approve two transactions. A ${FEE_TEXT} USDC fee is taken from your wallet's USDC on top of the amount, and you need no SOL. It usually takes a minute or two; keep this page open.`
-                      : `Your wallet will ask you to approve one transaction, and you pay about ${solText(ROUND_TRIP_LAMPORTS)} in network fees. It usually takes a minute or two; keep this page open.`
+                    ? `Your wallet will ask you to approve two transactions. A ${FEE_TEXT} USDC fee is taken from your wallet's USDC on top of the amount, and you need no SOL. It usually takes a minute or two; keep this page open.`
                     : `Your wallet will ask you to approve ${withdrawByKey ? "one or two" : "two or three"} transactions. A ${FEE_TEXT} USDC fee is taken from the USDC in your wallet. ${noSolNeeded ? "You need no SOL. " : exitNeedsSol ? `Your wallet has no balance account in the rollup yet, so this also needs about ${solText(OWNER_SETUP_LAMPORTS)} once to make one. ` : ""}The USDC can take a few minutes to reach your wallet after the last approval; keep this page open.`}
                 </p>
               </div>
             ) : (
               <p className="text-faint mt-1 text-[11px]">
                 {kind === "deposit"
-                  ? gaslessDeposit
-                    ? `Your wallet asks you to approve two transactions. The fee is ${FEE_TEXT} USDC and the smallest deposit is ${MINIMUM_TEXT} USDC.`
-                    : "Your wallet asks you to approve one transaction."
+                  ? `Your wallet asks you to approve two transactions. The fee is ${FEE_TEXT} USDC and the smallest deposit is ${MINIMUM_TEXT} USDC.`
                   : `Your wallet asks you to approve ${withdrawByKey ? "one or two" : "two or three"} transactions. The fee is ${FEE_TEXT} USDC and the smallest withdrawal is ${MINIMUM_TEXT} USDC. A withdrawal can wait a few minutes for fresh prices.`}
               </p>
             )}

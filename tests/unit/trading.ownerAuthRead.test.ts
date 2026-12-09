@@ -48,11 +48,11 @@ describe("the deployment's owner auth read", () => {
     expect(world.events).toEqual([]);
   });
 
-  it("under a message answer, even a deposit started on the env asks the fee service for nothing", async () => {
+  it("under a message answer, a deposit started on the env still takes the gasless route", async () => {
     const world = makeWorld({ withdrawByKey: async () => ({ kind: "withdrawn" }) });
-    world.stagedLanding(2_500_000n);
-    world.rollup.script({ fate: "land", effect: world.depositEffect(2_500_000n) });
+    world.solana.script({ fate: "land", effect: world.sponsoredDepositEffect(2_500_000n) });
+    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(2_500_000n) });
     await deposit(world.env, { amount: "2.5" });
-    expect(world.payments.deposits).toBe(0);
+    expect(world.payments.deposits).toBe(1);
   });
 });

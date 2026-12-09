@@ -162,9 +162,13 @@ export function createTransferEnv(
       return signed;
     },
     signChecked: async (transaction, shape, chain) => {
-      if (!chain && (parts.withdrawByKey || parts.ownerAuth === "message")) {
+      if (
+        !chain &&
+        shape.kind !== "seat-deposit" &&
+        (parts.withdrawByKey || parts.ownerAuth === "message")
+      ) {
         throw new Error(
-          "Refusing to sign: this deployment takes no wallet-signed rollup transaction",
+          "Refusing to sign: this deployment takes no wallet-signed rollup transaction other than the deposit",
         );
       }
       const why = await signableRefusal(
@@ -541,18 +545,6 @@ export async function holdsSol(
         `The wallet holds ${solText(held)} of SOL, and ${steps} need about ${solText(lamports)} for network fees and rent. Nothing was sent.`,
       );
 }
-
-/**
- * Whether the wallet may sign a transaction on the rollup here: only where the
- * deployment, read successfully, takes the owner's consent as a transaction. A
- * deployment that takes it as a signed message signs no rollup transaction
- * with the wallet at all, so a deposit cannot be made from the owner's own
- * balance there: the program's deposit takes its depositor's signature, and no
- * instruction takes an owner's signed message or an order key's signature for
- * it. It is never inferred from the absence of anything.
- */
-export const walletSignsOnRollup = (env: TransferEnv): boolean =>
-  env.ownerAuth === "transaction" && env.withdrawByKey === undefined;
 
 /** The refusal for a gasless transfer of fewer atoms than the service takes, or null. Nothing has moved when this is asked. */
 export function belowMinimum(env: TransferEnv, atoms: bigint): Refused | null {
