@@ -34,6 +34,7 @@ import {
   type TransferEnv,
 } from "./operation";
 import { depositKeyAccount, depositKeyBalance, moveKeyInstructions } from "./depositKey";
+import { privateKeyRefusal } from "./keyPrivacy";
 import {
   beginSponsoredDeposit,
   keyAccountMissing,
@@ -427,6 +428,8 @@ async function creditFromKeyRollup(
   if (typeof settled === "object" && "failed" in settled) return strand(env, id, settled.failed);
   if (settled !== "none") return settled;
 
+  const privateKey = await privateKeyRefusal(env);
+  if (privateKey) return { ...privateKey, inKey: true };
   const held = await readTokenBalance(
     keyRollup,
     depositKeyAccount(env.depositKey.publicKey, env.mint),
@@ -760,6 +763,8 @@ export function recoverDepositKey(env: TransferEnv): Promise<DepositOutcome> {
         "This wallet has no open account on the exchange. Nothing was sent.",
       );
     }
+    const privateKey = await privateKeyRefusal(env);
+    if (privateKey) return privateKey;
     const keyRollup = await env.depositRollup();
     const held = await readTokenBalance(
       keyRollup,

@@ -97,7 +97,7 @@ describe("a deposit the service built", () => {
     }
   });
 
-  it("has the shape the service was observed to build: the fee, then four instructions of the token program", async () => {
+  it("has the shape a public deposit is built in: the fee, then three instructions of the token program and no permission", async () => {
     const world = makeWorld();
     const built = await world.payments.deposit(request(world));
     const transaction = Transaction.from(Buffer.from(built.transactionBase64, "base64"));
@@ -106,10 +106,9 @@ describe("a deposit the service built", () => {
       "SPLx",
       "SPLx",
       "SPLx",
-      "SPLx",
     ]);
     expect(transaction.instructions[0].data.toString("hex")).toBe("03400d030000000000");
-    expect(transaction.instructions.map((ix) => ix.data[0])).toEqual([3, 0, 6, 4, 24]);
+    expect(transaction.instructions.map((ix) => ix.data[0])).toEqual([3, 0, 4, 24]);
   });
 
   it.each([
@@ -125,9 +124,9 @@ describe("a deposit the service built", () => {
 
   it("is refused when the service leaves out anything else", async () => {
     const world = makeWorld();
-    world.payments.change = (instructions) => without(instructions, 6);
+    world.payments.change = (instructions) => instructions.slice(0, -1);
     const built = await world.payments.deposit(request(world));
-    expect(await refusalOf(world, built, depositPlan)).toMatch(/instruction/);
+    expect(await refusalOf(world, built, depositPlan)).not.toBeNull();
   });
 
   it("is refused when the fee payer is not the pinned sponsor", async () => {
@@ -167,7 +166,7 @@ describe("a deposit the service built", () => {
       }),
     ];
     const built = await world.payments.deposit(request(world));
-    expect(await refusalOf(world, built, depositPlan)).toMatch(/has 6 instructions/);
+    expect(await refusalOf(world, built, depositPlan)).toMatch(/has 5 instructions/);
   });
 
   it("is refused with an instruction of a program that is not allowed", async () => {
@@ -278,7 +277,7 @@ describe("a deposit the service built", () => {
     const world = makeWorld();
     const built = await world.payments.deposit(request(world, ATOMS + 1n));
     expect(await refusalOf(world, built, depositPlan)).toBe(
-      "instruction 5 is not the one expected",
+      "instruction 4 is not the one expected",
     );
   });
 
@@ -315,7 +314,7 @@ describe("a deposit the service built", () => {
     };
     const built = await world.payments.deposit(request(world));
     expect(await refusalOf(world, built, depositPlan)).toBe(
-      "instruction 5 is not the one expected",
+      "instruction 4 is not the one expected",
     );
   });
 

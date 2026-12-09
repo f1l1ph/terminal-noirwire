@@ -44,7 +44,7 @@ describe("the fee service client", () => {
       amount: 2_500_000,
       validator: MAINNET_PINS.validator,
       gasless: true,
-      private: true,
+      private: false,
       idempotent: true,
       initIfMissing: true,
       initVaultIfMissing: false,

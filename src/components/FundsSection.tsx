@@ -1,6 +1,6 @@
 "use client";
 
-import { Connection, PublicKey } from "@solana/web3.js";
+import { Connection, PublicKey, type Keypair } from "@solana/web3.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { track, trackOnce, type AnalyticsEvent } from "@/lib/analytics";
 import { failureReasonOf } from "@/lib/failureReason";
@@ -27,7 +27,12 @@ import {
   type DepositTerms,
 } from "@/lib/transfer/depositSponsor";
 import { keyAccountMissing, minimumDepositAtoms } from "@/lib/transfer/sponsoredDeposit";
-import { loadOrCreateDepositKey } from "@/lib/transfer/depositKeyStore";
+import {
+  loadDepositKeyByPublicKey,
+  loadOrCreateDepositKey,
+  rotateDepositKey,
+} from "@/lib/transfer/depositKeyStore";
+import { keyBalanceIsPrivate, nextKeyIfRetirable } from "@/lib/transfer/keyPrivacy";
 import { dismissRollupSend } from "@/lib/transfer/dismiss";
 import { createJournal, indexedDbStorage } from "@/lib/transfer/journal";
 import { checkDepositStorage } from "@/lib/transfer/storageGuard";
@@ -61,6 +66,14 @@ import { btnGhost, btnPrimary, input, sectionLabel } from "@/components/ui/style
 import { TransferRecords, type RecordsEngine } from "@/components/TransferRecords";
 
 type Kind = "deposit" | "withdraw";
+
+/** The deposit key a record names, found through the record itself or the transfer it belongs to (a return's id is its deposit's id and a suffix). */
+async function keyNamedByRecord(owner: string, recordId: string): Promise<string | undefined> {
+  const records = await createJournal(indexedDbStorage()).unfinished(owner);
+  const own = records.find((record) => record.id === recordId);
+  const parent = records.find((record) => recordId.startsWith(`${record.id}.`));
+  return (own ?? parent)?.depositKey;
+}
 
 /** What a deposit or withdrawal costs and the least it moves, from the fee service's pinned terms. */
 const RELAY = mainnetRelayTerms();
@@ -170,25 +183,39 @@ export default function FundsSection({
    * lets the wallet sign nothing on the rollup.
    */
   const makeEnv = useCallback(
-    async (recovery = false): Promise<TransferEnv> => {
+    async (
+      recovery = false,
+      choice: { forRecord?: string; startingDeposit?: boolean } = {},
+    ): Promise<TransferEnv> => {
       if (!signer || !rollupReader || !confirmSeat) throw new Error("Connect a wallet first.");
       const auth = envOwnerAuth(
         ownerAuthKnown ? ownerAuth : ownerAuthUnreadable ? "unknown" : null,
         recovery,
       );
       const rollup = await rollupReader();
-      return createMainnetTransferEnv({
-        signer,
-        solana,
-        rollup,
-        rollupEndpoint: rollup.rpcEndpoint,
-        depositKey: await loadOrCreateDepositKey(signer.publicKey.toBase58()),
-        simUrl: env.simUrl,
-        accountOpen: async () => accountOpenRef.current,
-        confirmSeat,
-        ownerAuth: auth,
-        ...(withdrawByKey ? { withdrawByKey } : {}),
-      });
+      const ownerKey = signer.publicKey.toBase58();
+      const build = (depositKey: Keypair) =>
+        createMainnetTransferEnv({
+          signer,
+          solana,
+          rollup,
+          rollupEndpoint: rollup.rpcEndpoint,
+          depositKey,
+          simUrl: env.simUrl,
+          accountOpen: async () => accountOpenRef.current,
+          confirmSeat,
+          ownerAuth: auth,
+          ...(withdrawByKey ? { withdrawByKey } : {}),
+        });
+      const current = await loadOrCreateDepositKey(ownerKey);
+      const named = choice.forRecord
+        ? await keyNamedByRecord(ownerKey, choice.forRecord)
+        : undefined;
+      const key = (named ? await loadDepositKeyByPublicKey(ownerKey, named) : null) ?? current;
+      const first = await build(key);
+      if (!choice.startingDeposit) return first;
+      const next = await nextKeyIfRetirable(first, () => rotateDepositKey(ownerKey));
+      return next ? build(next) : first;
     },
     [
       signer,
@@ -234,7 +261,10 @@ export default function FundsSection({
             settle: async () => finishCompleted(await makeEnv(true)),
             sweep: async () => sweepKeySol(await makeEnv(true)),
             resume: async (attention, report) => {
-              const transfer = withProgress(await makeEnv(), (step) => report(PHASE_LINES[step]));
+              const transfer = withProgress(
+                await makeEnv(false, { forRecord: attention.id }),
+                (step) => report(PHASE_LINES[step]),
+              );
               const outcome = await resumeRecord(
                 transfer,
                 attention,
@@ -261,7 +291,10 @@ export default function FundsSection({
               return outcomeLine("withdraw", outcome, QUOTE_DECIMALS).text;
             },
             giveBack: async (attention, report) => {
-              const transfer = withProgress(await makeEnv(), (step) => report(PHASE_LINES[step]));
+              const transfer = withProgress(
+                await makeEnv(false, { forRecord: attention.id }),
+                (step) => report(PHASE_LINES[step]),
+              );
               const outcome = await giveBack(transfer, attention, { returnToWallet });
               if (outcome.status === "done") latest.current.onSettled();
               return outcomeLine("withdraw", outcome, QUOTE_DECIMALS).text;
@@ -292,8 +325,13 @@ export default function FundsSection({
   useEffect(() => {
     if (!open || kind !== "deposit" || !owner) return;
     let active = true;
+    const { mint } = mainnetTransferPins();
     void loadOrCreateDepositKey(owner)
-      .then((key) => keyAccountMissing(solana, key.publicKey, mainnetTransferPins().mint))
+      .then(async (key) =>
+        (await keyBalanceIsPrivate(solana, key.publicKey, mint))
+          ? true
+          : keyAccountMissing(solana, key.publicKey, mint),
+      )
       .then(
         (missing) => {
           if (active) setKeyMissing(missing);
@@ -454,7 +492,10 @@ export default function FundsSection({
           return;
         }
       }
-      const transfer = withProgress(await makeEnv(), setPhase);
+      const transfer = withProgress(
+        await makeEnv(false, { startingDeposit: kind === "deposit" }),
+        setPhase,
+      );
       const amount = atomsText(check.atoms, QUOTE_DECIMALS);
       const outcome =
         kind === "deposit"
