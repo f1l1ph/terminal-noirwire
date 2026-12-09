@@ -2,6 +2,20 @@ import { ComputeBudgetProgram, TransactionInstruction } from "@solana/web3.js";
 
 /** Solana's default allowance per instruction, used because no measured consumption is on record. */
 export const UNITS_PER_INSTRUCTION = 200_000;
+/**
+ * The most compute units the deposit sponsor lets one of its transactions ask
+ * for, however the limit got there: a wallet that appends assertion
+ * instructions raises our limit to pay for them, and may not take it past this.
+ * It is this build's own ceiling: a service that allows more is refused.
+ */
+export const SPONSOR_MAX_COMPUTE_UNITS = 50_000;
+/**
+ * The compute unit limit the sponsored transactions are built with. Measured
+ * by simulation on mainnet, the wallet's payment uses 13,878 to 15,378 units and
+ * the return 13,773, so this leaves room for a wallet to raise it into, up to
+ * `SPONSOR_MAX_COMPUTE_UNITS`, for the assertions it appends.
+ */
+export const SPONSORED_COMPUTE_UNITS = 25_000;
 /** The most compute units a transaction may ask for. */
 export const MAX_COMPUTE_UNITS = 1_400_000;
 /** What the owner pays per compute unit, in micro-lamports, on top of the base fee: the least a transfer pays, and the price used when the recent fees cannot be read. */

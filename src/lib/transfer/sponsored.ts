@@ -24,8 +24,13 @@ import { ASSOCIATED_TOKEN_PROGRAM, TOKEN_PROGRAM, associatedTokenAddress } from 
 export type SponsoredPlan =
   /** The wallet's tokens into the owner's own balance in the rollup. */
   | { kind: "deposit"; atoms: bigint }
-  /** The owner's balance in the rollup out to the wallet on Solana. */
-  | { kind: "withdraw"; atoms: bigint };
+  /**
+   * The owner's balance in the rollup out to the wallet on Solana. With
+   * `feeBalance` of `ephemeral` the relay fee comes out of the amount inside the
+   * rollup, so the transaction carries no payment of it on Solana: it is the
+   * same shuttle withdrawal and nothing leads it.
+   */
+  | { kind: "withdraw"; atoms: bigint; feeBalance?: "base" | "ephemeral" };
 
 export interface SponsoredContext {
   owner: PublicKey;
@@ -149,7 +154,8 @@ async function expectedTransactions(
           idempotent: true,
           shuttleId,
         });
-  return withSetupOmissions(body).map((variant) => [fee, ...variant]);
+  const ephemeralFee = plan.kind === "withdraw" && plan.feeBalance === "ephemeral";
+  return withSetupOmissions(body).map((variant) => (ephemeralFee ? variant : [fee, ...variant]));
 }
 
 const allowedPrograms = (): PublicKey[] => [
@@ -298,15 +304,23 @@ export async function sponsoredRefusal(
   if (foreign) {
     return refuse(`it runs program ${foreign.programId.toBase58()}, which is not allowed`);
   }
-  const lead = transaction.instructions[0];
-  const feeWanted = relayFeeInstruction(
-    associatedTokenAddress(owner, context.mint),
-    relay.feeAccount,
-    owner,
-    relay.feeAtoms,
-  );
-  if (!lead || firstDifference([lead], [feeWanted]) !== null) {
-    return refuse("it does not start with exactly the relay fee, paid to the pinned account");
+  if (plan.kind === "withdraw" && plan.feeBalance === "ephemeral") {
+    const paysOnSolana = transaction.instructions.some(
+      (instruction) =>
+        instruction.programId.equals(TOKEN_PROGRAM) && instruction.data[0] === TOKEN_TRANSFER,
+    );
+    if (paysOnSolana) return refuse("it takes a payment on Solana, not the fee inside the rollup");
+  } else {
+    const lead = transaction.instructions[0];
+    const feeWanted = relayFeeInstruction(
+      associatedTokenAddress(owner, context.mint),
+      relay.feeAccount,
+      owner,
+      relay.feeAtoms,
+    );
+    if (!lead || firstDifference([lead], [feeWanted]) !== null) {
+      return refuse("it does not start with exactly the relay fee, paid to the pinned account");
+    }
   }
   const shuttleId = shuttleIdOf(
     transaction.instructions,

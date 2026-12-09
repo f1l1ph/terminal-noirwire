@@ -46,6 +46,7 @@ import {
   simulationError,
 } from "./solanaRpc";
 import { NotDispatched, blockhashOf } from "./keyedWithdrawal";
+import { isKeyUnwind } from "./journal";
 import { tokenText } from "./amount";
 import { OWNER_SETUP_LAMPORTS } from "./computeBudget";
 import { ARRIVAL_MANUAL, ARRIVAL_MISSING, ARRIVAL_UNCONFIRMED, ON_ITS_WAY } from "./outcomeCopy";
@@ -574,6 +575,7 @@ export function finishCompleted(env: TransferEnv): Promise<void> {
         continue;
       }
       if (record.seat?.state === "pending") continue;
+      if (isKeyUnwind(record)) continue;
       const moving = movingSends(record);
       if (moving.length === 0) continue;
       const settled = await reconciled(env, record.id, moving, undefined);
@@ -583,12 +585,12 @@ export function finishCompleted(env: TransferEnv): Promise<void> {
       ) {
         continue;
       }
+      const deposit = record.step === "return" ? record.id.slice(0, -".return".length) : undefined;
       await finishAllWhenFinal(
         env,
-        closingIds(
-          record.id,
-          record.step === "return" ? record.id.slice(0, -".return".length) : undefined,
-        ),
+        deposit === undefined
+          ? [record.id]
+          : [...closingIds(record.id, deposit), `${deposit}.unwind`],
       );
     }
   }).then(() => undefined);

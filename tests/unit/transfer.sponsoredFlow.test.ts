@@ -11,22 +11,23 @@ import {
   deriveVaultAta,
 } from "@magicblock-labs/ephemeral-rollups-sdk";
 import nacl from "tweetnacl";
-import { PROGRAM_ERROR, WIRE_ERROR_OFFSET } from "@/lib/rollup/refusals";
 import type { TransferShape } from "@/lib/transfer/guard";
 import { actionsOf, attentionOf } from "@/lib/transfer/attention";
 import {
-  depositInstruction,
   ownerBalanceDelegated,
   withdrawInstruction,
+  type TransferEnv,
 } from "@/lib/transfer/operation";
 import { PaymentsError } from "@/lib/transfer/payments";
-import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
+import { deposit, recoverDepositKey, type DepositInput } from "@/lib/transfer/deposit";
+import { tokenAtoms } from "@/lib/transfer/verdicts";
 import { finishCompleted, withdraw } from "@/lib/transfer/withdraw";
 import { outcomeLine } from "@/lib/transfer/outcomeCopy";
 import { signatureOf } from "@/lib/transfer/send";
 import {
   RELAY_FEE,
   USDC,
+  beginOldGasless,
   keyDeposit,
   makeWorld,
   type HistoryEntry,
@@ -47,20 +48,29 @@ const depositLands = (world: World) => {
   world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
 };
 
-describe("a gasless deposit", () => {
-  it("moves the tokens through the fee service and the owner's own rollup balance into the seat", async () => {
-    const world = makeWorld();
-    depositLands(world);
-    const outcome = await deposit(world.env, { amount: AMOUNT });
-    expect(outcome).toMatchObject({ status: "done", atoms: ATOMS, next: "syncView" });
-    expect(world.payments.deposits).toBe(1);
-    expect(world.payments.lastDeposit).toMatchObject({ atoms: ATOMS });
-    expect(world.solana.token(world.wallet)).toBe(100n * USDC - ATOMS - RELAY_FEE);
-    expect(world.rollup.token(world.wallet)).toBe(0n);
-    expect(world.rows.size).toBe(0);
-  });
+/**
+ * A deposit of the earlier gasless route, which put the tokens in the owner's
+ * own rollup balance and had the wallet credit them to the account: new
+ * deposits no longer take it, so each test begins the record by hand and then
+ * carries it on with the deposit flow.
+ */
+const realDeposit = deposit;
 
-  it("asks for no SOL, journals the send under the sponsor's signature before broadcasting it, and the rollup step after", async () => {
+async function carriedOn(env: TransferEnv, input: DepositInput) {
+  if (input.intent) return realDeposit(env, input);
+  const begun = await beginOldGasless(env, tokenAtoms(input.amount, 6));
+  if ("status" in begun) return begun;
+  const record = (await env.journal.unfinished(env.owner.toBase58()))[0];
+  return realDeposit(env, {
+    ...input,
+    intent: { kind: "resume", id: record.id, atoms: record.atoms },
+  });
+}
+
+describe("a deposit begun by the earlier gasless route", () => {
+  const deposit = carriedOn;
+
+  it("keeps the record, and journals the send under the sponsor's signature before broadcasting it", async () => {
     const world = makeWorld();
     world.solana.lamports = 0;
     depositLands(world);
@@ -72,14 +82,7 @@ describe("a gasless deposit", () => {
       recorded = op;
     };
     await deposit(world.env, { amount: AMOUNT });
-    expect(world.events).toEqual([
-      "sign",
-      "journal:record",
-      "broadcast:solana",
-      "sign",
-      "journal:seat",
-      "broadcast:rollup",
-    ]);
+    expect(world.events).toEqual(["sign", "journal:record", "broadcast:solana"]);
     const [raw] = world.solana.rawSent;
     expect(world.solana.sent[0]).toBe(signatureOf(raw));
     const sent = Transaction.from(raw);
@@ -90,18 +93,6 @@ describe("a gasless deposit", () => {
       sends: [{ signature: world.solana.sent[0], leg: "sponsored", moved: ATOMS.toString() }],
     });
     expect((recorded as { depositKey?: string }).depositKey).toBeUndefined();
-  });
-
-  it("never touches the deposit key", async () => {
-    const world = makeWorld();
-    depositLands(world);
-    await deposit(world.env, { amount: AMOUNT });
-    const keyed = world.solana.rawSent
-      .map((raw) => Transaction.from(raw))
-      .some((transaction) =>
-        transaction.signatures.some((entry) => entry.publicKey.equals(world.depositKey.publicKey)),
-      );
-    expect(keyed).toBe(false);
   });
 
   it("builds nothing and sends nothing when the fee service cannot be reached", async () => {
@@ -299,13 +290,13 @@ describe("a gasless deposit", () => {
     const signature = world.record()!.sends[0].signature;
     world.sponsoredDepositEffect(ATOMS)();
     world.solana.statuses.set(signature, { err: null, confirmationStatus: "finalized" });
-    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
     const outcome = await deposit(world.env, { amount: AMOUNT, intent: resume(world) });
-    expect(outcome).toMatchObject({ status: "done", atoms: ATOMS });
+    expect(outcome).toMatchObject({ status: "refused", reason: "legacy-deposit" });
     expect(world.payments.deposits).toBe(1);
     expect(new Set(world.solana.sent).size).toBe(sent);
     expect(world.signed.filter((tx) => tx.feePayer?.equals(world.relay.sponsor))).toHaveLength(1);
-    expect(world.rows.size).toBe(0);
+    expect(world.rollup.sent).toEqual([]);
+    expect(world.rows.size).toBe(1);
   });
 
   it("does not build a second transaction while the first may still land", async () => {
@@ -313,13 +304,13 @@ describe("a gasless deposit", () => {
     world.solana.swallowAll();
     await deposit(world.env, { amount: AMOUNT });
     world.solana.clearPlans();
-    const again = await deposit(world.env, { amount: AMOUNT });
+    const again = await deposit(world.env, { amount: AMOUNT, intent: resume(world) });
     expect(again).toMatchObject({ status: "waiting" });
     expect(world.payments.deposits).toBe(1);
     expect(world.signed).toHaveLength(1);
   });
 
-  it("calls a deposit whose move landed but whose balance the rollup does not show yet pending, and goes on once it shows", async () => {
+  it("calls a deposit whose move landed but whose balance the rollup does not show yet pending, and then says it can only be returned", async () => {
     const world = makeWorld();
     world.solana.script({
       fate: "land",
@@ -331,11 +322,11 @@ describe("a gasless deposit", () => {
     expect(world.rows.size).toBe(1);
     expect(world.rollup.sent).toEqual([]);
     world.settleDeposit(ATOMS);
-    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
     const outcome = await deposit(world.env, { amount: AMOUNT, intent: resume(world) });
-    expect(outcome).toMatchObject({ status: "done" });
+    expect(outcome).toMatchObject({ status: "refused", reason: "legacy-deposit" });
     expect(world.payments.deposits).toBe(1);
     expect(world.solana.sent).toHaveLength(1);
+    expect(world.rollup.sent).toEqual([]);
   });
 
   it("does not credit the seat on an unrelated rise of the rollup balance while this deposit's shuttle is still open", async () => {
@@ -372,7 +363,7 @@ describe("a gasless deposit", () => {
     expect(actionsOf(attentionOf(record, null, [record]))).toContain("return");
   });
 
-  it("clears the manual check and goes on once the shuttle does close", async () => {
+  it("clears the manual check once the shuttle does close, and then says it can only be returned", async () => {
     const world = makeWorld();
     world.solana.script({
       fate: "land",
@@ -383,11 +374,12 @@ describe("a gasless deposit", () => {
     await deposit(world.env, { amount: AMOUNT, intent: resume(world) });
     expect(world.record()?.needsCheck).toBe("settlement-unverified");
     world.solana.accounts.delete(world.lastShuttle().toBase58());
-    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
     expect(await deposit(world.env, { amount: AMOUNT, intent: resume(world) })).toMatchObject({
-      status: "done",
+      status: "refused",
+      reason: "legacy-deposit",
     });
-    expect(world.rows.size).toBe(0);
+    expect(world.record()?.needsCheck).toBeUndefined();
+    expect(world.rollup.sent).toEqual([]);
   });
 
   it("does not credit the seat when the shuttle is closed but the balance has not risen", async () => {
@@ -403,53 +395,40 @@ describe("a gasless deposit", () => {
     expect(world.rollup.sent).toEqual([]);
   });
 
-  it("keeps the tokens in the owner's rollup balance when the seat deposit is refused, with a retry that charges no second fee", async () => {
+  it("keeps the tokens in the owner's rollup balance, and its retry says the deposit can only be returned and signs nothing", async () => {
     const world = makeWorld();
     world.solana.script({ fate: "land", effect: world.sponsoredDepositEffect(ATOMS) });
-    world.rollup.script({ fate: "fail", code: 6150 });
-    const stranded = await deposit(world.env, { amount: AMOUNT });
-    expect(stranded).toMatchObject({ status: "stranded", recordKept: true });
-    const text = outcomeLine("deposit", stranded, 6).text;
-    expect(text).toContain("own balance in the rollup");
-    expect(text).toContain("the fee is not charged again");
-    expect(text).toContain("Try the deposit again");
+    const outcome = await deposit(world.env, { amount: AMOUNT });
+    expect(outcome).toMatchObject({ status: "refused", reason: "legacy-deposit" });
+    const text = outcomeLine("deposit", outcome, 6).text;
+    expect(text).toContain("can only be returned to your wallet");
+    expect(text).toContain("Return to wallet");
     expect(world.rows.size).toBe(1);
     expect(world.rollup.token(world.wallet)).toBe(ATOMS);
-    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
     const retried = await deposit(world.env, { amount: AMOUNT, intent: resume(world) });
-    expect(retried).toMatchObject({ status: "done" });
+    expect(retried).toMatchObject({ status: "refused", reason: "legacy-deposit" });
     expect(world.payments.deposits).toBe(1);
     expect(world.solana.sent).toHaveLength(1);
-    expect(world.rows.size).toBe(0);
-  });
-
-  it("says an upgrade is under way when the exchange refuses the step for that reason", async () => {
-    const world = makeWorld();
-    world.solana.script({ fate: "land", effect: world.sponsoredDepositEffect(ATOMS) });
-    world.rollup.script({ fate: "fail", code: WIRE_ERROR_OFFSET + PROGRAM_ERROR.layoutNotActive });
-    const outcome = await deposit(world.env, { amount: AMOUNT });
-    expect(outcome).toMatchObject({ status: "refused", reason: "upgrade-under-way" });
-    expect(world.rows.size).toBe(1);
+    expect(world.signed).toHaveLength(1);
+    expect(world.rollup.sent).toEqual([]);
   });
 
   it("is judged by the journal when the move's answer was lost, and never sent again", async () => {
     const world = makeWorld();
     world.solana.script({ fate: "land-lost", effect: world.sponsoredDepositEffect(ATOMS) });
-    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
     const outcome = await deposit(world.env, { amount: AMOUNT });
-    expect(outcome).toMatchObject({ status: "done" });
+    expect(outcome).toMatchObject({ status: "refused", reason: "legacy-deposit" });
     expect(world.solana.sent).toHaveLength(1);
     expect(world.payments.deposits).toBe(1);
   });
 
-  it("asks the wallet to sign twice, the second time on the rollup with no Solana fee", async () => {
+  it("asks the wallet to sign once, the Solana transaction the fee service built, and never on the rollup", async () => {
     const world = makeWorld();
     depositLands(world);
     await deposit(world.env, { amount: AMOUNT });
-    expect(world.signed).toHaveLength(2);
-    const [solanaTx, rollupTx] = world.signed;
+    expect(world.signed).toHaveLength(1);
+    const [solanaTx] = world.signed;
     expect(solanaTx.feePayer?.equals(world.relay.sponsor)).toBe(true);
-    expect(rollupTx.feePayer?.equals(world.keypair.publicKey)).toBe(true);
     const signers = solanaTx.signatures.filter((entry) => entry.signature !== null);
     expect(signers.map((entry) => entry.publicKey.toBase58()).sort()).toEqual(
       [world.relay.sponsor.toBase58(), world.owner].sort(),
@@ -959,24 +938,24 @@ describe("a deployment that takes the owner's consent as a signed message", () =
     return world;
   };
 
-  it("takes the gasless route: the fee service moves the tokens and the owner signs the seat deposit", async () => {
+  it("takes the sponsored route: the wallet signs one Solana transaction and the deposit key does the rest", async () => {
     const world = messageWorld();
-    depositLands(world);
+    world.sponsoredDepositLands(ATOMS);
     const outcome = await deposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "done", atoms: ATOMS, next: "syncView" });
     expect(world.payments.deposits).toBe(1);
-    expect(world.solana.sent).toHaveLength(1);
+    expect(world.solana.sent).toHaveLength(2);
     expect(world.rollup.sent).toHaveLength(1);
-    expect(world.signed).toHaveLength(2);
-    expect(world.signed[0].feePayer?.equals(world.relay.sponsor)).toBe(true);
-    expect(world.signed[1].feePayer?.equals(world.keypair.publicKey)).toBe(true);
+    expect(world.signed).toHaveLength(1);
+    expect(world.chains).toEqual(["solana:mainnet"]);
+    expect(world.signed[0].feePayer?.equals(world.depositSponsorSigner.publicKey)).toBe(true);
     expect(world.record()).toBeUndefined();
   });
 
-  it("asks for no SOL, and checks the relay fee as the gasless route does", async () => {
+  it("asks for no SOL, and checks the amount against the least both services take", async () => {
     const world = messageWorld();
     world.solana.lamports = 0;
-    depositLands(world);
+    world.sponsoredDepositLands(ATOMS);
     expect(await deposit(world.env, { amount: AMOUNT })).toMatchObject({ status: "done" });
     const small = messageWorld();
     expect(await deposit(small.env, { amount: "0.1" })).toMatchObject({
@@ -986,7 +965,7 @@ describe("a deployment that takes the owner's consent as a signed message", () =
     expect(small.events).toEqual([]);
   });
 
-  it("carries a sponsored record on to its seat deposit instead of stopping", async () => {
+  it("says a sponsored record of the earlier route can only be returned, and signs nothing", async () => {
     const world = messageWorld();
     await world.env.journal.record(world.owner, {
       id: "g",
@@ -1007,13 +986,13 @@ describe("a deployment that takes the owner's consent as a signed message", () =
     });
     world.solana.statuses.set("sigG", { err: null, confirmationStatus: "finalized" });
     world.delegate(ATOMS);
-    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
     const outcome = await deposit(world.env, {
       amount: AMOUNT,
       intent: { kind: "resume", id: "g", atoms: ATOMS.toString() },
     });
-    expect(outcome).toMatchObject({ status: "done", atoms: ATOMS });
-    expect(world.rollup.sent).toHaveLength(1);
+    expect(outcome).toMatchObject({ status: "refused", reason: "legacy-deposit" });
+    expect(world.rollup.sent).toEqual([]);
+    expect(world.events).toEqual(["journal:record"]);
   });
 
   it("still resumes a deposit-key record by the key route and asks nothing of the fee service", async () => {
@@ -1035,7 +1014,7 @@ describe("a deployment that takes the owner's consent as a signed message", () =
     expect(world.rollup.token(world.keyAccount)).toBe(0n);
   });
 
-  it("lets the wallet sign the pinned seat deposit and refuses every other wallet-signed rollup shape", async () => {
+  it("refuses every wallet-signed rollup shape, the seat deposit included", async () => {
     const world = messageWorld();
     const owner = world.keypair.publicKey;
     const txOf = (instructions: TransactionInstruction[]) =>
@@ -1044,18 +1023,7 @@ describe("a deployment that takes the owner's consent as a signed message", () =
         blockhash: PublicKey.default.toBase58(),
         lastValidBlockHeight: 1,
       }).add(...instructions);
-    const signed = await world.env.signChecked(txOf([depositInstruction(world.env, ATOMS)]), {
-      kind: "seat-deposit",
-      atoms: ATOMS,
-    });
-    expect(signed.signatures.some((entry) => entry.signature !== null)).toBe(true);
-    await expect(
-      world.env.signChecked(txOf([depositInstruction(world.env, ATOMS + 1n)]), {
-        kind: "seat-deposit",
-        atoms: ATOMS,
-      }),
-    ).rejects.toThrow(/Refusing to sign/);
-    const refused = /no wallet-signed rollup transaction other than the deposit/;
+    const refused = /takes no wallet-signed rollup transaction/;
     const withdrawal = txOf([withdrawInstruction(world.env, ATOMS, [0])]);
     const shapes: TransferShape[] = [
       { kind: "seat-withdraw", atoms: ATOMS, marketIds: [0] },

@@ -638,8 +638,7 @@ describe("sweeping the deposit key's spare SOL back to the owner", () => {
       err: null,
       confirmationStatus: "finalized",
     });
-    world.solana.script({ fate: "land", effect: world.sponsoredDepositEffect(ATOMS) });
-    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
+    world.sponsoredDepositLands(ATOMS);
     expect(
       await sponsoredDeposit(world.env, { amount: AMOUNT, intent: { kind: "new" } }),
     ).toMatchObject({ status: "done" });

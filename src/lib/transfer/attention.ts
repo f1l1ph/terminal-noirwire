@@ -1,4 +1,11 @@
-import { isKeySweep, isStaged, type OperationRecord } from "./journal";
+import {
+  isKeySweep,
+  isKeyUnwind,
+  isSponsored,
+  isSponsoredFund,
+  isStaged,
+  type OperationRecord,
+} from "./journal";
 
 /** What a rollup send stands at, as `rollupSendState` judges it from its signature's status. */
 export type SeatJudgement =
@@ -26,6 +33,10 @@ export interface Attention {
   keyed: boolean;
   /** Whether the program refused the deposit's last step for good, so its USDC waits in the deposit key's rollup balance and only the move into the rollup is left to settle. */
   stranded: boolean;
+  /** Whether the deposit was begun by the earlier gasless route, which put its USDC in the owner's own rollup balance: it can only be returned to the wallet. */
+  returnOnly: boolean;
+  /** Whether the deposit's payment to the deposit key was handed to the deposit service and no send of it is on record yet: it may or may not have been sent, and nothing but waiting is safe. */
+  awaitingAnswer: boolean;
 }
 
 /** Whether a deposit is between its first step and its last: its record is written before the first send and removed when it finishes. */
@@ -47,9 +58,12 @@ export const keySweepInProgress = (
  * unproven. Closing it needs no click.
  */
 export const awaitsFinality = (record: OperationRecord): boolean =>
-  record.kind === "deposit"
-    ? record.seat?.state === "landed" || record.stranded === true
-    : record.seat?.state !== "pending" && record.sends.some((send) => send.moved === record.atoms);
+  isKeyUnwind(record)
+    ? false
+    : record.kind === "deposit"
+      ? record.seat?.state === "landed" || record.stranded === true
+      : record.seat?.state !== "pending" &&
+        record.sends.some((send) => send.moved === record.atoms);
 
 /** The actions a record may offer. A resend is never one of them: resuming runs the flow, which judges every earlier send first. */
 export type RecordAction = "copy-signature" | "dismiss" | "resume" | "return";
@@ -80,14 +94,19 @@ export function attentionOf(
   moved = false,
 ): Attention {
   const operation = operationOf(record);
-  const behindReturn = all.some((other) => other.id === `${record.id}.return`);
+  const behindReturn = all.some(
+    (other) => other.id === `${record.id}.return` || other.id === `${record.id}.unwind`,
+  );
   const base = {
     id: record.id,
     operation,
     atoms: record.atoms,
     keyed: operation === "deposit" && record.depositKey !== undefined,
-    staged: operation === "deposit" && isStaged(record),
+    staged: operation === "deposit" && (isStaged(record) || isSponsoredFund(record)),
     stranded: record.stranded === true,
+    returnOnly: operation === "deposit" && isSponsored(record),
+    awaitingAnswer:
+      operation === "deposit" && record.pendingFund !== undefined && !isSponsoredFund(record),
   };
   if (operation === "sweep") {
     return {
@@ -127,10 +146,11 @@ export function attentionOf(
       settled &&
       operation === "deposit" &&
       !behindReturn &&
-      !moved &&
       record.seat?.state !== "landed" &&
-      (record.depositKey === undefined ||
-        (base.staged && record.seat === undefined && !base.stranded)),
+      (isSponsoredFund(record) ||
+        (!moved &&
+          (record.depositKey === undefined ||
+            (base.staged && record.seat === undefined && !base.stranded)))),
   };
 }
 

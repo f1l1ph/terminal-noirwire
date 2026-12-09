@@ -36,6 +36,8 @@ export interface WithdrawRequest {
   mint: PublicKey;
   validator: PublicKey;
   atoms: bigint;
+  /** Where the relay fee comes from: the wallet's USDC on Solana (the default), or, for an owner that holds nothing on Solana, out of the amount inside the rollup, so the owner receives the amount less the fee. */
+  feeBalance?: "base" | "ephemeral";
 }
 
 /** The service's answer: a transaction its sponsor has signed as fee payer and the owner has not. Nothing in it is trusted until `sponsoredRefusal` has judged it. */
@@ -205,7 +207,7 @@ export function createPaymentsApi(options: PaymentsApiOptions = {}): PaymentsApi
           mint: request.mint.toBase58(),
           validator: request.validator.toBase58(),
           amount: Number(request.atoms),
-          feeBalance: "base",
+          feeBalance: request.feeBalance ?? "base",
           initIfMissing: true,
           initAtasIfMissing: false,
         },

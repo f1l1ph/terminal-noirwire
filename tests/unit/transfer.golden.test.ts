@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { signableRefusal, type TransferShape } from "@/lib/transfer/guard";
 import {
   createAssociatedTokenAccountIdempotentIx,
-  depositInstruction,
+  keyDepositInstruction,
   walletAccount,
   withdrawInstruction,
 } from "@/lib/transfer/operation";
@@ -283,31 +283,38 @@ describe("golden transactions, written by hand", () => {
     expect(written(hand)).toEqual(written(built));
   });
 
-  it("seat-deposit: the order book's collateral deposit", async () => {
+  it("key-deposit: the order book's collateral deposit out of the deposit key's balance, crediting the owner", async () => {
     const world = makeWorld();
     const owner = world.keypair.publicKey;
+    const key = world.depositKey.publicKey;
     const program = world.pins.programId;
     const authority = pda([Buffer.from("custody"), u64(world.token.custodyNonce)], program);
     const hand = [
       instruction(
         program,
         [
-          signer(owner),
+          signer(key),
           readonly(pda([Buffer.from("exchange")], program)),
           writable(pda([Buffer.from("ledger-v2")], program)),
           writable(pda([Buffer.from("view"), owner.toBuffer()], program)),
           readonly(authority),
           writable(associated(authority, world.pins.mint)),
-          writable(walletAccount(world.env)),
+          writable(associated(key, world.pins.mint)),
           readonly(TOKEN),
         ],
         // The collateral asset kind is 0.
         Buffer.concat([anchorDiscriminator("deposit"), Buffer.from([0]), u64(ATOMS)]),
       ),
     ];
-    const shape = { kind: "seat-deposit", atoms: ATOMS } as const;
-    expect(await guardAccepts(world, hand, shape)).toBeNull();
-    expect(written(hand)).toEqual(written([depositInstruction(world.env, ATOMS)]));
+    const shape = { kind: "key-deposit", atoms: ATOMS, key } as const;
+    expect(
+      await signableRefusal(
+        { pins: world.pins, owner, token: world.token },
+        txOf(key, hand),
+        shape,
+      ),
+    ).toBeNull();
+    expect(written(hand)).toEqual(written([keyDepositInstruction(world.env, ATOMS)]));
   });
 
   it("seat-withdraw: the order book's collateral withdrawal naming every perp market", async () => {

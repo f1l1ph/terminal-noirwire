@@ -10,6 +10,7 @@ import {
   type TriggerState,
 } from "./sdk";
 import { UNCONFIRMED_OUTCOME_REASON } from "./outcome";
+import { isKeysRecovering, keysRecoveringText } from "./recovering";
 
 export const TRIGGERS_NOT_LIVE_REASON =
   "Take profit and stop loss are not available yet: the exchange is still being upgraded. Nothing was changed.";
@@ -62,6 +63,9 @@ export function triggerErrorToResult(error: unknown, expiresAtMs: number): Trigg
   }
   if (error instanceof Error && error.message === ALL_KEYS_BUSY_MESSAGE) {
     return { kind: "refused", reason: ALL_SLOTS_BUSY_REASON };
+  }
+  if (isKeysRecovering(error)) {
+    return { kind: "refused", reason: keysRecoveringText(error.readyAtMs, Date.now()) };
   }
   if (error instanceof TransactionFailed) {
     const reason =

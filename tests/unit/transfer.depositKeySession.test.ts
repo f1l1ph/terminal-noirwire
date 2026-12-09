@@ -39,6 +39,7 @@ describe("the rollup address the deposit key signs in at", () => {
       rollup: {} as never,
       rollupEndpoint: "https://session.example/rollup?token=secret",
       depositKey: key,
+      simUrl: "https://sim.invalid",
       accountOpen: async () => true,
       confirmSeat: async () => true,
       readExchange: async () => ({

@@ -13,6 +13,7 @@ import {
   WIRE_ERROR_OFFSET,
   type RefusalContext,
 } from "./refusals";
+import { isKeysRecovering, keysRecoveringText } from "./recovering";
 import type { MarketUnits } from "./units";
 import { lotsToSize } from "./units";
 import {
@@ -236,6 +237,16 @@ export function thrownToResult(
       reason: ALL_SLOTS_BUSY_REASON,
     };
   }
+  if (isKeysRecovering(error)) {
+    return {
+      orderId: "",
+      tag: "",
+      status: "rejected",
+      filledSize: "0",
+      remainingSize: "0",
+      reason: keysRecoveringText(error.readyAtMs, Date.now()),
+    };
+  }
   return null;
 }
 
@@ -422,6 +433,9 @@ export function cancelErrorToResult(error: unknown, expiresAtMs: number): Cancel
   if (isAllKeysBusy(error)) {
     return { cancelled: 0, reason: ALL_SLOTS_BUSY_REASON };
   }
+  if (isKeysRecovering(error)) {
+    return { cancelled: 0, reason: keysRecoveringText(error.readyAtMs, Date.now()) };
+  }
   if (error instanceof TransactionFailed) {
     const reason =
       error.code === null
@@ -454,6 +468,9 @@ export function transferErrorToResult(error: unknown, expiresAtMs: number): Tran
   }
   if (isAllKeysBusy(error)) {
     return { kind: "error", message: ALL_SLOTS_BUSY_REASON };
+  }
+  if (isKeysRecovering(error)) {
+    return { kind: "error", message: keysRecoveringText(error.readyAtMs, Date.now()) };
   }
   return null;
 }

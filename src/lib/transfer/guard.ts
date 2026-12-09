@@ -29,8 +29,10 @@ import {
 import {
   depositKeyAccount,
   fundKeyInstructions,
+  fundSponsoredInstructions,
   moveKeyInstructions,
   returnKeyInstructions,
+  returnSponsoredInstructions,
 } from "./depositKey";
 import { associatedTokenAddress, createAssociatedTokenAccountIdempotentIx } from "./tokenAccounts";
 
@@ -61,10 +63,41 @@ export type TransferShape =
   | { kind: "exit"; atoms: bigint }
   /** Making the owner's rollup token account. */
   | { kind: "setup" }
-  /** The order book's collateral deposit. */
-  | { kind: "seat-deposit"; atoms: bigint }
   /** The owner's tokens paid to the deposit key's token account, with `lamports` of SOL (none when 0) for the key's own fees and rent: the one transaction the wallet signs, with the owner its only signer. */
   | { kind: "key-fund"; atoms: bigint; key: PublicKey; decimals: number; lamports: number }
+  /**
+   * The wallet's one transaction of a deposit: the sponsor pays the network fee and makes the deposit key's token account, the owner pays that account `atoms` plus the relay fee and pays the sponsor its fee. The owner and the sponsor are its only signers, and the owner signs first.
+   */
+  | {
+      kind: "sponsored-fund";
+      atoms: bigint;
+      relayFeeAtoms: bigint;
+      /** Everything the sponsor is paid: its fee, and the account setup fee on top when `createAccount`. */
+      sponsorFeeAtoms: bigint;
+      /** Whether the sponsor makes the key's token account here, and is paid the setup fee for it; if not, the creation instruction is a no-op the owner pays for and no setup fee is taken. */
+      createAccount: boolean;
+      key: PublicKey;
+      sponsor: PublicKey;
+      decimals: number;
+      units: number;
+      /** The most a wallet may raise the compute unit limit to for the assertions it appends. */
+      maxUnits: number;
+      microLamports: number;
+    }
+  /** The deposit key's tokens paid back to the owner's token account, signed by the key and then by the sponsor as fee payer. */
+  | {
+      kind: "sponsored-return";
+      /** The key's whole balance. */
+      atoms: bigint;
+      /** Whether the owner's token account is made by this transaction, the key then paying `rentFeeAtoms` of `atoms` to the sponsor. */
+      createAccount: boolean;
+      rentFeeAtoms: bigint;
+      key: PublicKey;
+      sponsor: PublicKey;
+      decimals: number;
+      units: number;
+      microLamports: number;
+    }
   /** The deposit key's tokens moved into the rollup as the key's own balance, paid and signed by the key alone. */
   | { kind: "key-move"; atoms: bigint; sealed: boolean; key: PublicKey }
   /** The deposit key's tokens paid back to the owner's token account, signed by the key alone. */
@@ -156,8 +189,41 @@ async function expectedTransactions(
   const wallet = associatedTokenAddress(owner, pins.mint);
   const program = programInstructions(pins.programId);
   switch (shape.kind) {
-    case "seat-deposit":
-      return [[program.deposit(owner, wallet, token, owner, { collateral: true }, shape.atoms)]];
+    case "sponsored-fund":
+      return [
+        withComputeBudget(
+          fundSponsoredInstructions({
+            owner,
+            key: shape.key,
+            sponsor: shape.sponsor,
+            mint: pins.mint,
+            decimals: shape.decimals,
+            atoms: shape.atoms,
+            relayFeeAtoms: shape.relayFeeAtoms,
+            sponsorFeeAtoms: shape.sponsorFeeAtoms,
+            createAccount: shape.createAccount,
+          }),
+          shape.units,
+          shape.microLamports,
+        ),
+      ];
+    case "sponsored-return":
+      return [
+        withComputeBudget(
+          returnSponsoredInstructions({
+            owner,
+            key: shape.key,
+            sponsor: shape.sponsor,
+            mint: pins.mint,
+            decimals: shape.decimals,
+            atoms: shape.atoms,
+            createAccount: shape.createAccount,
+            rentFeeAtoms: shape.rentFeeAtoms,
+          }),
+          shape.units,
+          shape.microLamports,
+        ),
+      ];
     case "key-deposit":
       return [
         [
@@ -307,12 +373,21 @@ export async function signableRefusal(
     shape.kind === "key-move" ||
     shape.kind === "key-return" ||
     shape.kind === "key-sweep";
-  const payer = keyPays ? shape.key : context.owner;
+  const sponsored = shape.kind === "sponsored-fund" || shape.kind === "sponsored-return";
+  const payer = sponsored ? shape.sponsor : keyPays ? shape.key : context.owner;
   if (!transaction.feePayer?.equals(payer)) {
-    return keyPays ? "the deposit key is not the fee payer" : "the owner is not the fee payer";
+    return sponsored
+      ? "the deposit sponsor is not the fee payer"
+      : keyPays
+        ? "the deposit key is not the fee payer"
+        : "the owner is not the fee payer";
   }
   const candidates = await expectedTransactions(context, shape, shuttleIdOf(transaction));
-  return candidates.some((expected) => sameBudgeted(transaction.instructions, expected))
+  return candidates.some((expected) =>
+    sponsored
+      ? sameList(transaction.instructions, expected)
+      : sameBudgeted(transaction.instructions, expected),
+  )
     ? null
     : `the instructions are not the expected ${shape.kind} transaction`;
 }

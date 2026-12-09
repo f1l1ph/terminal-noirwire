@@ -1,0 +1,130 @@
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { describe, expect, it } from "vitest";
+import { DEPOSIT_SPONSOR_UNSET, MAINNET_DEPOSIT_SPONSOR } from "@/lib/rollup/pins";
+import {
+  DepositSponsorError,
+  createDepositSponsorApi,
+  mainnetSponsorPin,
+  sponsorPinRefusal,
+  termsRefusal,
+} from "@/lib/transfer/depositSponsor";
+
+const sponsor = Keypair.generate().publicKey;
+
+const reply = (status: number, body: unknown) =>
+  (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+
+const api = (fetchFn: typeof fetch) =>
+  createDepositSponsorApi({ baseUrl: "https://sim.test/", fetch: fetchFn });
+
+describe("the deposit service client", () => {
+  it("reads the terms", async () => {
+    const terms = await api(
+      reply(200, {
+        sponsor: sponsor.toBase58(),
+        feeAtoms: "100000",
+        rentFeeAtoms: "400000",
+        minAtoms: "1000000",
+        maxComputeUnits: 200000,
+        maxMicroLamportsPerCu: 1000000,
+      }),
+    ).terms();
+    expect(terms).toMatchObject({
+      feeAtoms: 100_000n,
+      rentFeeAtoms: 400_000n,
+      minAtoms: 1_000_000n,
+    });
+    expect(terms.sponsor.equals(sponsor)).toBe(true);
+  });
+
+  it("sends the owner, and for a return the key as well", async () => {
+    const calls: Array<{ url: string; body: unknown }> = [];
+    const spy = (async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(init.body as string) });
+      return new Response(JSON.stringify({ transaction: "AAAA" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const owner = Keypair.generate().publicKey;
+    const key = Keypair.generate().publicKey;
+    expect(await api(spy).sponsor(owner, "tx")).toBe("AAAA");
+    expect(await api(spy).sponsorReturn(owner, key, "tx")).toBe("AAAA");
+    expect(calls).toEqual([
+      {
+        url: "https://sim.test/v1/deposit/sponsor",
+        body: { owner: owner.toBase58(), transaction: "tx" },
+      },
+      {
+        url: "https://sim.test/v1/deposit/sponsor-return",
+        body: { key: key.toBase58(), owner: owner.toBase58(), transaction: "tx" },
+      },
+    ]);
+  });
+
+  it("turns each failure into plain words that say nothing was sent", async () => {
+    const refused = await api(reply(400, { error: "The amount is too small" }))
+      .sponsor(sponsor, "tx")
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(DepositSponsorError);
+    expect((refused as Error).message).toBe(
+      "The deposit service refused it: The amount is too small. Nothing was sent.",
+    );
+    for (const [status, code] of [
+      [429, "RATE_LIMITED"],
+      [503, "UNAVAILABLE"],
+    ] as const) {
+      const error = await api(reply(status, { error: "x" }))
+        .sponsor(sponsor, "tx")
+        .catch((caught: unknown) => caught);
+      expect((error as DepositSponsorError).code).toBe(code);
+      expect((error as Error).message).toMatch(/Nothing was sent/);
+    }
+    const down = (async () => {
+      throw new Error("offline");
+    }) as unknown as typeof fetch;
+    expect(
+      (
+        (await api(down)
+          .terms()
+          .catch((e: unknown) => e)) as DepositSponsorError
+      ).code,
+    ).toBe("UNREACHABLE");
+    const bad = await api(reply(200, { nonsense: true }))
+      .terms()
+      .catch((error: unknown) => error);
+    expect((bad as DepositSponsorError).code).toBe("BAD_ANSWER");
+  });
+});
+
+describe("the sponsor pin", () => {
+  it("pins the real mainnet sponsor with a fee cap of 0.25 USDC", () => {
+    expect(MAINNET_DEPOSIT_SPONSOR.sponsor).toBe("5cB71gGg37mwbznkGN8NMVDGuUdxAjCVggGLCWiywp9p");
+    expect(mainnetSponsorPin().maxFeeAtoms).toBe(250_000n);
+    expect(sponsorPinRefusal(mainnetSponsorPin())).toBeNull();
+  });
+
+  it("fails closed for a build that pins no sponsor", () => {
+    const unset = {
+      sponsor: new PublicKey(DEPOSIT_SPONSOR_UNSET),
+      maxFeeAtoms: 250_000n,
+      maxRentFeeAtoms: 1_000_000n,
+    };
+    expect(sponsorPinRefusal(unset)).toMatch(/not switched on yet/);
+  });
+
+  it("accepts terms within the pin and refuses another sponsor or a higher fee", () => {
+    const pin = { sponsor, maxFeeAtoms: 250_000n, maxRentFeeAtoms: 1_000_000n };
+    const terms = {
+      sponsor,
+      feeAtoms: 250_000n,
+      rentFeeAtoms: 1_000_000n,
+      minAtoms: 1n,
+      maxComputeUnits: 1,
+      maxMicroLamportsPerCu: 1,
+    };
+    expect(termsRefusal(pin, terms)).toBeNull();
+    expect(termsRefusal(pin, { ...terms, feeAtoms: 250_001n })).toMatch(/higher fee/);
+    expect(termsRefusal(pin, { ...terms, rentFeeAtoms: 1_000_001n })).toMatch(/account setup fee/);
+    expect(termsRefusal(pin, { ...terms, sponsor: Keypair.generate().publicKey })).toMatch(
+      /different sponsor/,
+    );
+  });
+});

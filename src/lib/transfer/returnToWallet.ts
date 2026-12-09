@@ -7,8 +7,15 @@ import {
   walletAccount,
   type TransferEnv,
 } from "./operation";
-import { isStaged } from "./journal";
-import { isKeyReturn, returnFromDepositKey, sendKeyReturn } from "./keyReturn";
+import { isKeyUnwind, isSponsorReturn, isSponsoredFund, isStaged } from "./journal";
+import {
+  isKeyReturn,
+  returnFromDepositKey,
+  returnFromKeyRollup,
+  returnSponsoredDeposit,
+  sendKeyReturn,
+  unwindDepositId,
+} from "./keyReturn";
 import { readTokenBalance } from "./solanaRpc";
 import { shuttleToWallet, type WithdrawOutcome } from "./withdraw";
 
@@ -44,8 +51,17 @@ export function returnToWallet(env: TransferEnv, input: ReturnInput = {}): Promi
         "This transfer already finished or changed, perhaps in another tab. Nothing was sent.",
       );
     }
-    if (current && isKeyReturn(current)) {
-      return sendKeyReturn(env, current.id, current.id.slice(0, -".return".length), input.answer);
+    if (current && isKeyUnwind(current)) {
+      return returnFromKeyRollup(env, current.id, unwindDepositId(current.id), input.answer);
+    }
+    if (current && (isKeyReturn(current) || isSponsorReturn(current))) {
+      return sendKeyReturn(
+        env,
+        current.id,
+        current.id.slice(0, -".return".length),
+        input.answer,
+        isSponsorReturn(current),
+      );
     }
     if (current?.step === "return") {
       return shuttleToWallet(
@@ -66,6 +82,7 @@ export function returnToWallet(env: TransferEnv, input: ReturnInput = {}): Promi
       );
     }
 
+    if (isSponsoredFund(current)) return returnSponsoredDeposit(env, current, input.answer);
     if (isStaged(current)) return returnFromDepositKey(env, current, input.answer);
 
     const atoms = BigInt(current.atoms);

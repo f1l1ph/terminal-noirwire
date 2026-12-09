@@ -1,4 +1,5 @@
 import { redactToken } from "./rollup/redact";
+import { isKeysRecovering, keysRecoveringText } from "./rollup/recovering";
 import { isWalletDecline } from "./wallet/declined";
 
 export interface UserMessage {
@@ -92,6 +93,9 @@ export function userMessage(error: unknown, options: Options = {}): UserMessage 
     detail: null,
     known: true,
   });
+  if (isKeysRecovering(error)) {
+    return { text: keysRecoveringText(error.readyAtMs, Date.now()), detail: null, known: true };
+  }
   if (name === "StaleSigner") return say(STALE_SIGNER_TEXT);
   if (name === "SessionRefused") return say(SESSION_REFUSED_TEXT);
   if (name === "NetworkRefused") return say(NETWORK_TEXT);

@@ -24,6 +24,7 @@ import {
   OrderInvalid as SdkOrderInvalid,
   OrderKeyManager,
   ORDER_TYPE,
+  REUSE_COOLDOWN_MS,
   OutcomeUnknown as SdkOutcomeUnknown,
   OWNER_TRANSACTION_ERROR,
   PROGRAM_ID,
@@ -38,6 +39,7 @@ import {
   decodeExchange,
   decodeMarket,
   deriveOrderKey as sdkDeriveOrderKey,
+  parseOrderKeyCheckpoint,
   positionOn as sdkPositionOn,
   ownerActionMessage as sdkOwnerActionMessage,
   ownerExpiry as sdkOwnerExpiry,
@@ -48,6 +50,7 @@ import {
   websocketUrl,
   type CustodyToken,
   type OrderKeyCheckpoint,
+  type OrderKeyOptions,
   type OrderResult,
   type OwnerMessageForm,
   type Placed,
@@ -60,6 +63,8 @@ import {
   type WithdrawalUndetermined,
   type Withdrawn,
 } from "@noirwire/orderbook";
+
+import { isKeysRecovering, RECOVERING_AUTO_WAIT_MS } from "./recovering";
 
 export type {
   TriggerState,
@@ -77,7 +82,8 @@ export type {
   WithdrawalUndetermined,
   Withdrawn,
 };
-export { randomSecret };
+export { randomSecret, parseOrderKeyCheckpoint, REUSE_COOLDOWN_MS };
+export { isKeysRecovering } from "./recovering";
 /** The program's owner-action errors as a failed transaction reports them (6151 to 6154). */
 export const OWNER_ERROR_CODE = OWNER_TRANSACTION_ERROR;
 export const WithdrawalUnknown = SdkWithdrawalUnknown;
@@ -254,22 +260,25 @@ export function freshOrderKeys(seed: Uint8Array): OrderKeyManager {
  * behind than its window, after trading from another device, or holding
  * indices that are not indices). Throws only when the view's keys do not
  * derive from `seed` within `searchLimit` indices (the package's own
- * default, 100,000, when omitted).
+ * default, 100,000, when omitted). A manager built by the search holds every
+ * other index cooling for one cooldown, so it grows the pool meanwhile.
+ * `options.nowMs` replaces the clock, for tests.
  */
 export function orderKeysFromCheckpoint(
   seed: Uint8Array,
   view: Pick<View, "orderKeys">,
   checkpoint: OrderKeyCheckpoint | null,
   searchLimit?: number,
+  options?: OrderKeyOptions,
 ): OrderKeyManager {
   if (checkpoint) {
     try {
-      return OrderKeyManager.restore(seed, view, checkpoint);
+      return OrderKeyManager.restore(seed, view, checkpoint, undefined, options);
     } catch {
       // Out of the checkpoint's reach: the full search below finds them.
     }
   }
-  return OrderKeyManager.fromView(seed, view, searchLimit);
+  return OrderKeyManager.fromView(seed, view, searchLimit, options);
 }
 
 /** How many order keys a manager holds at once, and so how many replacement keys can be out at once. */
@@ -318,6 +327,7 @@ export function orderKeyPublicKeys(keys: OrderKeyManager): string[] {
 
 export class TraderClient {
   private readonly inner: SdkTraderClient;
+  private readonly keys: OrderKeyManager;
 
   constructor(
     connection: Connection,
@@ -327,7 +337,27 @@ export class TraderClient {
     programId: PublicKey,
     options?: { push?: boolean },
   ) {
+    this.keys = keys;
     this.inner = new SdkTraderClient(connection, reader, owner, keys, programId, options);
+  }
+
+  /**
+   * Runs a keyed call. A manager that is still recovering throws
+   * `OrderKeysRecovering` from `take()` before anything is signed or sent, so
+   * a short remaining wait is sat out and the call made again, once. A longer
+   * one is rethrown for the caller to show (see `keysRecoveringText`), and the
+   * trader's next press goes through when it has passed.
+   */
+  private async afterRecovery<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (error) {
+      if (!isKeysRecovering(error) || error.readyAtMs - Date.now() > RECOVERING_AUTO_WAIT_MS) {
+        throw error;
+      }
+      await this.keys.waitUntilReady();
+      return call();
+    }
   }
 
   /**
@@ -367,7 +397,7 @@ export class TraderClient {
     },
     options: { expirySeconds?: number; pushWaitMs?: number } = {},
   ): Promise<Placed> {
-    return this.inner.placeOrder(marketId, order, options);
+    return this.afterRecovery(() => this.inner.placeOrder(marketId, order, options));
   }
 
   /** May throw `OutcomeUnknown` (carries `settled`) instead of returning, once the device gives up waiting before the outcome is certain. */
@@ -376,12 +406,12 @@ export class TraderClient {
     orderSeq: bigint,
     expirySeconds?: number,
   ): Promise<OrderResult & Timing> {
-    return this.inner.cancelOrder(marketId, orderSeq, expirySeconds);
+    return this.afterRecovery(() => this.inner.cancelOrder(marketId, orderSeq, expirySeconds));
   }
 
   /** May throw `OutcomeUnknown`; see `cancelOrder`. */
   cancelAll(marketId: number, expirySeconds?: number): Promise<OrderResult & Timing> {
-    return this.inner.cancelAll(marketId, undefined, expirySeconds);
+    return this.afterRecovery(() => this.inner.cancelAll(marketId, undefined, expirySeconds));
   }
 
   /**
@@ -401,7 +431,7 @@ export class TraderClient {
     },
     expirySeconds?: number,
   ): Promise<OrderResult & Timing & { secret: Uint8Array }> {
-    return this.inner.setTrigger(marketId, trigger, expirySeconds);
+    return this.afterRecovery(() => this.inner.setTrigger(marketId, trigger, expirySeconds));
   }
 
   /** Removes the take profit or stop loss `kind` names. May throw `OutcomeUnknown`; see `cancelOrder`. */
@@ -410,12 +440,12 @@ export class TraderClient {
     kind: number,
     expirySeconds?: number,
   ): Promise<OrderResult & Timing> {
-    return this.inner.cancelTrigger(marketId, kind, expirySeconds);
+    return this.afterRecovery(() => this.inner.cancelTrigger(marketId, kind, expirySeconds));
   }
 
   /** May throw `OutcomeUnknown`; see `cancelOrder`. */
   syncView(marketId: number, expirySeconds?: number): Promise<OrderResult & Timing> {
-    return this.inner.syncView(marketId, expirySeconds);
+    return this.afterRecovery(() => this.inner.syncView(marketId, expirySeconds));
   }
 
   /**
@@ -425,7 +455,7 @@ export class TraderClient {
    * `OutcomeUnknown`; see `cancelOrder`.
    */
   async confirmSeat(expirySeconds?: number): Promise<{ seated: boolean; view: View }> {
-    return this.inner.confirmSeat(expirySeconds);
+    return this.afterRecovery(() => this.inner.confirmSeat(expirySeconds));
   }
 
   /** May throw `OutcomeUnknown`; see `cancelOrder`. */
@@ -435,7 +465,9 @@ export class TraderClient {
     amount: bigint,
     expirySeconds?: number,
   ): Promise<OrderResult & Timing> {
-    return this.inner.transferBetweenBalances(toCollateral, spotToken, amount, expirySeconds);
+    return this.afterRecovery(() =>
+      this.inner.transferBetweenBalances(toCollateral, spotToken, amount, expirySeconds),
+    );
   }
 
   /**
@@ -444,7 +476,9 @@ export class TraderClient {
    * `WithdrawalUnknown` (sent, not seen; its `settled` says what became of it).
    */
   withdrawByKey(token: CustodyToken, amount: bigint, expirySeconds?: number): Promise<Withdrawn> {
-    return this.inner.withdrawByKey(token, { collateral: true }, amount, expirySeconds);
+    return this.afterRecovery(() =>
+      this.inner.withdrawByKey(token, { collateral: true }, amount, expirySeconds),
+    );
   }
 }
 

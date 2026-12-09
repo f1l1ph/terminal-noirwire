@@ -18,7 +18,15 @@ import {
   type AmountCheck,
 } from "@/lib/transfer/amount";
 import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
-import { depositKeyLeftover } from "@/lib/transfer/leftover";
+import { depositKeyLeftover, depositKeyOnSolana } from "@/lib/transfer/leftover";
+import {
+  createDepositSponsorApi,
+  mainnetSponsorPin,
+  sponsorPinRefusal,
+  termsRefusal,
+  type DepositTerms,
+} from "@/lib/transfer/depositSponsor";
+import { keyAccountMissing, minimumDepositAtoms } from "@/lib/transfer/sponsoredDeposit";
 import { loadOrCreateDepositKey } from "@/lib/transfer/depositKeyStore";
 import { dismissRollupSend } from "@/lib/transfer/dismiss";
 import { createJournal, indexedDbStorage } from "@/lib/transfer/journal";
@@ -41,7 +49,7 @@ import { returnToWallet } from "@/lib/transfer/returnToWallet";
 import { canStartTransfer, giveBack, resumeRecord } from "@/lib/transfer/resume";
 import { readTokenBalance } from "@/lib/transfer/solanaRpc";
 import { associatedTokenAddress } from "@/lib/transfer/tokenAccounts";
-import { movedDeposits } from "@/lib/transfer/keyReturn";
+import { movedDeposits, returnKeyLeftover } from "@/lib/transfer/keyReturn";
 import { sweepKeySol } from "@/lib/transfer/keySweep";
 import { finishCompleted, withdraw } from "@/lib/transfer/withdraw";
 import { QUOTE_DECIMALS } from "@/lib/rollup/markets";
@@ -59,6 +67,15 @@ const RELAY = mainnetRelayTerms();
 const SOL_DECIMALS = 9;
 const FEE_TEXT = tokenText(RELAY.feeAtoms, QUOTE_DECIMALS);
 const MINIMUM_TEXT = tokenText(RELAY.minAtoms, QUOTE_DECIMALS);
+const SPONSOR_PIN = mainnetSponsorPin();
+/** Whether this build pins no deposit sponsor, in which case no deposit starts. */
+const SPONSOR_UNPINNED = sponsorPinRefusal(SPONSOR_PIN) !== null;
+
+/** What the deposit service asks, as this page knows it: still loading, checked against the pins, or unusable with the words to show. */
+type DepositTermsState =
+  | { state: "loading" }
+  | { state: "ready"; terms: DepositTerms }
+  | { state: "unavailable"; text: string };
 
 /** Counts `event` the first time it mounts in this page load. */
 function CountOnce({ event }: { event: AnalyticsEvent }) {
@@ -166,6 +183,7 @@ export default function FundsSection({
         rollup,
         rollupEndpoint: rollup.rpcEndpoint,
         depositKey: await loadOrCreateDepositKey(signer.publicKey.toBase58()),
+        simUrl: env.simUrl,
         accountOpen: async () => accountOpenRef.current,
         confirmSeat,
         ownerAuth: auth,
@@ -229,11 +247,18 @@ export default function FundsSection({
               return outcomeLine(resumed, outcome, QUOTE_DECIMALS).text;
             },
             leftover: async () => depositKeyLeftover(await makeEnv(true)),
+            heldOnSolana: async () => depositKeyOnSolana(await makeEnv(true)),
             recover: async (report) => {
               const transfer = withProgress(await makeEnv(), (step) => report(PHASE_LINES[step]));
               const outcome = await recoverDepositKey(transfer);
               if (outcome.status === "done") latest.current.onSettled();
               return outcomeLine("deposit", outcome, QUOTE_DECIMALS).text;
+            },
+            returnLeftover: async (report) => {
+              const transfer = withProgress(await makeEnv(), (step) => report(PHASE_LINES[step]));
+              const outcome = await returnKeyLeftover(transfer);
+              if (outcome.status === "done") latest.current.onSettled();
+              return outcomeLine("withdraw", outcome, QUOTE_DECIMALS).text;
             },
             giveBack: async (attention, report) => {
               const transfer = withProgress(await makeEnv(), (step) => report(PHASE_LINES[step]));
@@ -260,6 +285,56 @@ export default function FundsSection({
   const [ackedBy, setAckedBy] = useState<string | null>(null);
   const [showAck, setShowAck] = useState(false);
   const [minSeatDeposit, setMinSeatDeposit] = useState<bigint | null>(null);
+  const [depositTerms, setDepositTerms] = useState<DepositTermsState>({ state: "loading" });
+  /** Whether the deposit key's token account does not exist yet, so the first deposit also pays to make it; null while unknown. */
+  const [keyMissing, setKeyMissing] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!open || kind !== "deposit" || !owner) return;
+    let active = true;
+    void loadOrCreateDepositKey(owner)
+      .then((key) => keyAccountMissing(solana, key.publicKey, mainnetTransferPins().mint))
+      .then(
+        (missing) => {
+          if (active) setKeyMissing(missing);
+        },
+        () => {
+          if (active) setKeyMissing(null);
+        },
+      );
+    return () => {
+      active = false;
+    };
+  }, [open, kind, owner, solana, refreshKey]);
+
+  useEffect(() => {
+    if (!open || kind !== "deposit") return;
+    if (SPONSOR_UNPINNED) return;
+    let active = true;
+    void createDepositSponsorApi({ baseUrl: env.simUrl })
+      .terms()
+      .then(
+        (terms) => {
+          if (!active) return;
+          setDepositTerms(
+            termsRefusal(SPONSOR_PIN, terms)
+              ? { state: "unavailable", text: "Deposits are not available right now." }
+              : { state: "ready", terms },
+          );
+        },
+        () => {
+          if (active) {
+            setDepositTerms({
+              state: "unavailable",
+              text: "Deposits are not available right now.",
+            });
+          }
+        },
+      );
+    return () => {
+      active = false;
+    };
+  }, [open, kind, refreshKey]);
 
   const readFunds = useCallback(async (): Promise<WalletFunds | null> => {
     if (!owner) return null;
@@ -324,12 +399,20 @@ export default function FundsSection({
 
   if (!owner || !signer) return null;
 
+  const sponsorTerms =
+    !SPONSOR_UNPINNED && depositTerms.state === "ready" && keyMissing !== null
+      ? depositTerms.terms
+      : null;
+  /** The one-time fee for making the deposit key's token account, owed only by the first deposit. */
+  const setupFee = sponsorTerms && keyMissing ? sponsorTerms.rentFeeAtoms : 0n;
+  const depositFees = sponsorTerms ? RELAY.feeAtoms + sponsorTerms.feeAtoms + setupFee : null;
+  const depositMinimum = sponsorTerms ? minimumDepositAtoms(RELAY, sponsorTerms) : RELAY.minAtoms;
   const limit =
     kind === "deposit"
-      ? funds.usdc === null
-        ? funds.usdc
-        : funds.usdc > RELAY.feeAtoms
-          ? funds.usdc - RELAY.feeAtoms
+      ? funds.usdc === null || depositFees === null
+        ? null
+        : funds.usdc > depositFees
+          ? funds.usdc - depositFees
           : 0n
       : freeCollateral;
   const typed = checkAmount(text, QUOTE_DECIMALS, limit);
@@ -339,9 +422,12 @@ export default function FundsSection({
       : null;
   const belowFirstMinimum =
     firstDeposit !== null && typed.ok && minSeatDeposit !== null && typed.atoms < minSeatDeposit;
-  const belowMinimum = typed.ok && typed.atoms < RELAY.minAtoms;
+  const belowMinimum =
+    typed.ok && typed.atoms < (kind === "deposit" ? depositMinimum : RELAY.minAtoms);
   const check: AmountCheck =
-    belowFirstMinimum || belowMinimum ? { ok: false, reason: "empty" } : typed;
+    belowFirstMinimum || belowMinimum || (kind === "deposit" && sponsorTerms === null)
+      ? { ok: false, reason: "empty" }
+      : typed;
   const busy = phase !== null;
   const lacksFee = kind === "withdraw" && funds.usdc !== null && funds.usdc < RELAY.feeAtoms;
   const exitNeedsSol = kind === "withdraw" && ownerDelegated === false;
@@ -372,7 +458,19 @@ export default function FundsSection({
       const amount = atomsText(check.atoms, QUOTE_DECIMALS);
       const outcome =
         kind === "deposit"
-          ? await deposit(transfer, { amount, intent: { kind: "new" } })
+          ? await deposit(transfer, {
+              amount,
+              intent: { kind: "new" },
+              ...(sponsorTerms && keyMissing !== null
+                ? {
+                    quote: {
+                      sponsorFeeAtoms: sponsorTerms.feeAtoms,
+                      setupFeeAtoms: setupFee,
+                      relayFeeAtoms: RELAY.feeAtoms,
+                    },
+                  }
+                : {}),
+            })
           : await withdraw(transfer, {
               amount,
               freeCollateral: freeCollateral ?? 0n,
@@ -505,9 +603,20 @@ export default function FundsSection({
                 {firstDeposit}
               </p>
             )}
+            {kind === "deposit" && (SPONSOR_UNPINNED || depositTerms.state === "unavailable") && (
+              <p role="alert" className="text-danger mt-1 text-[12px]">
+                {depositTerms.state === "unavailable"
+                  ? depositTerms.text
+                  : "Deposits are not available yet."}
+              </p>
+            )}
             {belowMinimum && (
               <p role="status" className="text-dim mt-1 text-[12px]">
-                The smallest amount is {MINIMUM_TEXT} USDC.
+                The smallest amount is{" "}
+                {kind === "deposit"
+                  ? tokenText(depositMinimum, QUOTE_DECIMALS)
+                  : tokenText(RELAY.minAtoms, QUOTE_DECIMALS)}{" "}
+                USDC.
               </p>
             )}
             {!check.ok && AMOUNT_MESSAGES[check.reason](kind) !== "" && (
@@ -525,14 +634,16 @@ export default function FundsSection({
                 </p>
                 <p className="text-faint mt-1 text-[11px]">
                   {kind === "deposit"
-                    ? `Your wallet will ask you to approve two transactions. A ${FEE_TEXT} USDC fee is taken from your wallet's USDC on top of the amount, and you need no SOL. It usually takes a minute or two; keep this page open.`
+                    ? sponsorTerms
+                      ? `Total from your wallet: ${tokenText(check.atoms + RELAY.feeAtoms + sponsorTerms.feeAtoms + setupFee, QUOTE_DECIMALS)} USDC. That is ${atomsText(check.atoms, QUOTE_DECIMALS)} USDC for your account, a ${tokenText(sponsorTerms.feeAtoms, QUOTE_DECIMALS)} USDC NoirWire deposit fee${setupFee > 0n ? `, a one-time ${tokenText(setupFee, QUOTE_DECIMALS)} USDC account setup fee` : ""} and a ${FEE_TEXT} USDC network relay fee. Your wallet will ask you to approve one transaction. It usually takes a minute or two; keep this page open.`
+                      : "Checking the deposit fees."
                     : `Your wallet will ask you to approve ${withdrawByKey ? "one or two" : "two or three"} transactions. A ${FEE_TEXT} USDC fee is taken from the USDC in your wallet. ${noSolNeeded ? "You need no SOL. " : exitNeedsSol ? `Your wallet has no balance account in the rollup yet, so this also needs about ${solText(OWNER_SETUP_LAMPORTS)} once to make one. ` : ""}The USDC can take a few minutes to reach your wallet after the last approval; keep this page open.`}
                 </p>
               </div>
             ) : (
               <p className="text-faint mt-1 text-[11px]">
                 {kind === "deposit"
-                  ? `Your wallet asks you to approve two transactions. The fee is ${FEE_TEXT} USDC and the smallest deposit is ${MINIMUM_TEXT} USDC.`
+                  ? `Your wallet asks you to approve one transaction. Two small fees are added to the amount, and the smallest deposit is ${tokenText(depositMinimum, QUOTE_DECIMALS)} USDC.`
                   : `Your wallet asks you to approve ${withdrawByKey ? "one or two" : "two or three"} transactions. The fee is ${FEE_TEXT} USDC and the smallest withdrawal is ${MINIMUM_TEXT} USDC. A withdrawal can wait a few minutes for fresh prices.`}
               </p>
             )}
@@ -556,7 +667,11 @@ export default function FundsSection({
                   !canStartTransfer({
                     running: busy,
                     blocked,
-                    amountOk: check.ok && !lacksFee && !lacksSol,
+                    amountOk:
+                      check.ok &&
+                      !lacksFee &&
+                      !lacksSol &&
+                      (kind !== "deposit" || sponsorTerms !== null),
                     accountOpen,
                     settingsKnown: ownerAuthKnown,
                   })

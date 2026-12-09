@@ -142,11 +142,10 @@ describe("a resume whose record is cleaned up on the way", () => {
   it("still lets a transfer with no resume intent start after the cleanup", async () => {
     const { world, signature } = await confirmedDeposit();
     world.rollup.statuses.set(signature, { err: null, confirmationStatus: "finalized" });
-    world.solana.script({ fate: "land", effect: world.sponsoredDepositEffect(ATOMS) });
-    world.rollup.script({ fate: "land", effect: world.ownerDepositEffect(ATOMS) });
+    world.sponsoredDepositLands(ATOMS);
     const outcome = await sponsoredDeposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "done" });
-    expect(world.solana.sent).toHaveLength(3);
+    expect(world.solana.sent).toHaveLength(4);
   });
 });
 

@@ -45,12 +45,12 @@ export interface SolanaRpc extends SolanaReader {
   getSignaturesForAddress(
     address: PublicKey,
     options: { limit: number; before?: string },
-    commitment: "confirmed",
-  ): Promise<Array<{ signature: string; err: unknown }>>;
+    commitment: "confirmed" | "finalized",
+  ): Promise<Array<{ signature: string; err: unknown; slot: number }>>;
   /** One transaction with its accounts, instructions and the token balances it changed, or null when the node does not have it. */
   getTransaction(
     signature: string,
-    options: { commitment: "confirmed"; maxSupportedTransactionVersion: 1 },
+    options: { commitment: "confirmed" | "finalized"; maxSupportedTransactionVersion: 1 },
   ): Promise<{
     transaction: {
       message: {
@@ -60,6 +60,8 @@ export interface SolanaRpc extends SolanaReader {
         /** Whether the account at `index` of the account list is writable in this transaction. */
         isAccountWritable(index: number): boolean;
         compiledInstructions: Array<{ programIdIndex: number; accountKeyIndexes: number[] }>;
+        /** The message's bytes, which a signed transaction's signatures are over. */
+        serialize(): Uint8Array;
       };
     };
     meta: {
