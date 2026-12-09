@@ -176,7 +176,7 @@ export interface RollupSession {
   /** Whether the session held the account's keys when it was built; false means trading was on another device then. A test fake may omit it, which counts as true. */
   heldAtBuild?: boolean;
   /** Installs four keys this device never handed out, with one owner signature, then makes them this session's live keys. A test fake may omit it. */
-  moveKeysHere?(): Promise<void>;
+  moveKeysHere?(onWait?: (secondsLeft: number) => void): Promise<void>;
   /** Ends the client's background subscription and refreshes (0.5.0+); a no-op for a test fake that omits `close`. */
   close(): void;
 }
@@ -186,6 +186,8 @@ export interface RollupSessionDeps {
   overrides?: DeploymentOverrides;
   fetchFn?: typeof fetch;
   now?: () => number;
+  /** The pause a move waits with before it installs keys; a real timer by default. For tests. */
+  sleep?: (ms: number) => Promise<void>;
   /** Where the per-device order seed is kept; this browser's own store by default. */
   seeds?: DeviceSeeds;
   /** Told how the order keys stand while the session is built (a new device reports that trading is elsewhere). */
@@ -401,15 +403,22 @@ async function derivedOrderKeys(
 
 /**
  * Whether the view holds a key this manager holds, or one it handed out as a
- * replacement and has not yet seen confirmed (the swap may have landed). The
- * handed-out keys sit in the last derivation indices before `nextIndex`, and
- * are derived only when no live key matches.
+ * replacement and has not yet seen confirmed (the swap may have landed). Keys
+ * are reused, so a handed-out replacement is the lowest ready index of the
+ * pool, not necessarily a recent one: the pool (every index below `nextIndex`,
+ * up to `POOL_SCAN_LIMIT`) is derived, and only when no live key matches.
  */
+const POOL_SCAN_LIMIT = 512;
+
 export function holdsKeysOf(keys: OrderKeyManager, view: Pick<View, "orderKeys">): boolean {
   const inView = new Set(view.orderKeys.map((key) => key.toBase58()));
   if (keys.publicKeys.some((key) => inView.has(key.toBase58()))) return true;
   const { nextIndex } = keys.checkpoint;
-  for (let index = Math.max(0, nextIndex - ORDER_KEY_SLOTS); index < nextIndex; index += 1) {
+  const poolEnd = Math.min(nextIndex, POOL_SCAN_LIMIT);
+  for (let index = 0; index < poolEnd; index += 1) {
+    if (inView.has(orderKeyAt(keys.seed, index).toBase58())) return true;
+  }
+  for (let index = Math.max(poolEnd, nextIndex - ORDER_KEY_SLOTS); index < nextIndex; index += 1) {
     if (inView.has(orderKeyAt(keys.seed, index).toBase58())) return true;
   }
   return false;
@@ -607,11 +616,15 @@ async function buildSession(
    * built with its manager at the saved checkpoint, so the manager's own next
    * index is already past everything this device signed with.
    */
-  const moveKeysHere = async (): Promise<void> => {
+  const moveKeysHere = async (onWait?: (secondsLeft: number) => void): Promise<void> => {
     await moveOrderKeysHere({
       keys,
       install: (replacement) => installOn(reader, replacement),
       readView: () => client.view(),
+      waitMs: device.moveWaitMs,
+      onWait,
+      now,
+      sleep: deps.sleep,
     });
     held = true;
     saveKeyCheckpoint();

@@ -1,13 +1,16 @@
 import { ownerDataKeys, type KeyValueStore } from "../wallet/index";
-import type { OrderKeyCheckpoint } from "./sdk";
+import { parseOrderKeyCheckpoint, type OrderKeyCheckpoint } from "./sdk";
 
 const keyFor = ownerDataKeys.keyCheckpoint;
 
 /**
- * Where the four live order keys sit in the derivation (indices and the
- * next index to derive - no secret, see `OrderKeyCheckpoint`), saved after
- * every confirmed keyed call so a reload recovers them in a handful of
- * derivations instead of `OrderKeyManager.fromView`'s full search.
+ * Where the four live order keys sit in the derivation (indices, the next
+ * index to derive, and which retired keys are still cooling before they may
+ * be reused - no secret, see `OrderKeyCheckpoint`), saved after every
+ * confirmed keyed call so a reload recovers them in a handful of
+ * derivations instead of `OrderKeyManager.fromView`'s full search, and a key
+ * retired just before the reload is not handed out again early. A checkpoint
+ * saved without the cooling fields still loads.
  */
 export function loadCheckpoint(
   storage: KeyValueStore,
@@ -16,9 +19,7 @@ export function loadCheckpoint(
   const raw = storage.getItem(keyFor(ownerAddress));
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as OrderKeyCheckpoint;
-    if (!Array.isArray(parsed.indices) || typeof parsed.nextIndex !== "number") return null;
-    return parsed;
+    return parseOrderKeyCheckpoint(JSON.parse(raw));
   } catch {
     return null;
   }

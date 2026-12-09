@@ -7,6 +7,7 @@ import {
   isKeysNotFromSeed,
   orderKeysFromCheckpoint,
   orderKeysFromIndex,
+  REUSE_COOLDOWN_MS,
   type OrderKeyCheckpoint,
   type OrderKeyManager,
   type View,
@@ -26,8 +27,8 @@ export type OrderKeyStatus =
   | { stage: "elsewhere"; cancelsStops: boolean }
   /** Another device took over while this session was live. */
   | { stage: "moved"; cancelsStops: boolean }
-  /** The owner pressed Move trading here: the wallet is asked, then the view is checked. */
-  | { stage: "installing" }
+  /** The owner pressed Move trading here: the wallet is asked, then the view is checked. `waitSecondsLeft` is set while the device waits out the cooldown before it asks. */
+  | { stage: "installing"; waitSecondsLeft?: number }
   | { stage: "ready" }
   /** Setting up the keys did not finish; `reason` is plain text for the trader. Building the session again retries. */
   | { stage: "failed"; reason: string; failure?: FailureReason };
@@ -72,6 +73,14 @@ export interface DeviceKeyDeps {
 export interface DeviceOrderKeys {
   keys: OrderKeyManager;
   held: boolean;
+  /**
+   * How long a move must wait before it installs keys: one reuse cooldown
+   * whenever this device's seed already existed, since a key it signed with
+   * moments ago could otherwise be made live again inside that instruction's
+   * expiry, and a saved checkpoint may be behind if a write failed. 0 for a
+   * seed made just now, which has signed nothing.
+   */
+  moveWaitMs?: number;
 }
 
 /**
@@ -147,7 +156,11 @@ async function setUpDeviceOrderKeys(deps: DeviceKeyDeps): Promise<DeviceOrderKey
   }
 
   deps.report({ stage: "elsewhere", cancelsStops: cancelsStops(view) });
-  return { keys: keysWhenNotHeld(seed, deps.checkpoint), held: false };
+  return {
+    keys: keysWhenNotHeld(seed, deps.checkpoint),
+    held: false,
+    moveWaitMs: existing ? REUSE_COOLDOWN_MS : 0,
+  };
 }
 
 /**
@@ -172,6 +185,25 @@ export interface MoveKeysDeps {
   install(replacement: OrderKeyManager): Promise<void>;
   /** The owner's view as it stands after the install. */
   readView(): Promise<View>;
+  /** How long to wait before installing (see `DeviceOrderKeys.moveWaitMs`); none when omitted. */
+  waitMs?: number;
+  /** Told the whole seconds left, once a second, while waiting. */
+  onWait?(secondsLeft: number): void;
+  /** The clock and the pause, for tests. */
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function waitOutCooldown(deps: MoveKeysDeps): Promise<void> {
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? pause;
+  const until = now() + (deps.waitMs ?? 0);
+  for (let left = until - now(); left > 0; left = until - now()) {
+    deps.onWait?.(Math.ceil(left / 1000));
+    await sleep(Math.min(1000, left));
+  }
 }
 
 /**
@@ -190,6 +222,7 @@ export interface MoveKeysDeps {
  */
 export async function moveOrderKeysHere(deps: MoveKeysDeps): Promise<void> {
   const { keys } = deps;
+  await waitOutCooldown(deps);
   await deps.install(orderKeysFromIndex(keys.seed, keys.checkpoint.nextIndex));
   keys.resync(await deps.readView());
 }

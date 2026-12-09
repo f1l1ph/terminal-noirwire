@@ -179,7 +179,7 @@ export const SWITCH_DEVICE_WARNING = `${CANCELS_STOPS_NOTE} Set them again there
 export type KeysNotice =
   | { kind: "elsewhere"; cancelsStops: boolean }
   | { kind: "moved"; cancelsStops: boolean }
-  | { kind: "installing" }
+  | { kind: "installing"; waitSecondsLeft?: number }
   | { kind: "failed"; reason: string };
 
 /** What to show while this device's order keys are not ready, or null once they are ready (or not yet known). */
@@ -191,7 +191,9 @@ export function keysNotice(keys: OrderKeyState | null): KeysNotice | null {
     case "moved":
       return { kind: "moved", cancelsStops: keys.cancelsStops };
     case "installing":
-      return { kind: "installing" };
+      return keys.waitSecondsLeft === undefined
+        ? { kind: "installing" }
+        : { kind: "installing", waitSecondsLeft: keys.waitSecondsLeft };
     case "failed":
       return { kind: "failed", reason: keys.reason };
     case "ready":

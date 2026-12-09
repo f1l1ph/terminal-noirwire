@@ -204,7 +204,11 @@ export function AccountSetup({
         {keyStep.kind === "installing" ? (
           <div role="status">
             <h2 className="text-ink-strong text-[13px] font-medium">Moving trading here</h2>
-            <p className="text-dim mt-0.5 text-[12px]">Approve in your wallet.</p>
+            <p className="text-dim mt-0.5 text-[12px]">
+              {keyStep.waitSecondsLeft === undefined
+                ? "Approve in your wallet."
+                : `Moving trading to this device. About ${keyStep.waitSecondsLeft} ${keyStep.waitSecondsLeft === 1 ? "second" : "seconds"} left.`}
+            </p>
           </div>
         ) : (
           <>

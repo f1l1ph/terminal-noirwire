@@ -517,7 +517,9 @@ export class RollupTradingClient implements TradingClient {
     this.emitOrderKeys(address, { stage: "installing" });
     let thrown: unknown = null;
     try {
-      await session.moveKeysHere();
+      await session.moveKeysHere((waitSecondsLeft) =>
+        this.emitOrderKeys(address, { stage: "installing", waitSecondsLeft }),
+      );
     } catch (error) {
       if (isWalletDecline(error)) {
         this.emitAway(session, fresh);
