@@ -38,6 +38,10 @@ export interface RecordsEngine {
   leftover(): Promise<bigint | null>;
   /** Puts what the deposit key holds into the account and says in plain words how it ended. */
   recover(report: (line: string) => void): Promise<string>;
+  /** What the deposit key's token account holds on Solana with no record open, read without the wallet; null when nothing. */
+  heldOnSolana(): Promise<bigint | null>;
+  /** Sends what the deposit key holds in the rollup back to the wallet, when no record is open, and says in plain words how it ended. */
+  returnLeftover(report: (line: string) => void): Promise<string>;
   /** Closes the records that are complete and only waiting for finality, sending nothing. */
   settle(): Promise<void>;
   /** Sends the deposit key's spare SOL back to the wallet when no transfer is open, with the key alone; best effort. */
@@ -62,6 +66,9 @@ const KIND_COPY: Record<Exclude<Attention["kind"], "not-landed">, string> = {
 
 /** What a row says about its state; a deposit that did not go through already took the USDC out of the wallet, so it is not "nothing moved". */
 function kindCopy(item: Attention): string {
+  if (item.awaitingAnswer) {
+    return "Your payment to the deposit key was handed to the deposit service and no answer came back, so it is not known whether it was sent. It is checked again here. Do not deposit again until this finishes or is closed as never sent.";
+  }
   if (item.stranded && item.kind === "waiting") {
     return "The exchange did not accept the last step of this deposit. Your USDC left your wallet and is safe, held by this browser's deposit key. The move into the rollup is still settling; do not start another transfer until it has.";
   }
@@ -103,6 +110,7 @@ export function TransferRecords({
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
   const [waiting, setWaiting] = useState<bigint | null>(null);
+  const [heldOnSolana, setHeldOnSolana] = useState<bigint | null>(null);
   const autoTried = useRef<string | null>(null);
   const autoRecover = useRef<() => void>(() => {});
   const runningNow = useRef(running);
@@ -137,14 +145,23 @@ export function TransferRecords({
           engine && records.length === 0 && lookForLeftover
             ? await engine.leftover().catch(() => null)
             : null;
+        const onSolana =
+          engine && records.length === 0 && lookForLeftover && leftover === null
+            ? await engine.heldOnSolana().catch(() => null)
+            : null;
         if (!active) return;
         setItems(
           openTransfers(records).map((record) =>
             attentionOf(record, judged[record.id] ?? null, records, moved.has(record.id)),
           ),
         );
-        if (records.length > 0) setWaiting(null);
-        else if (lookForLeftover) setWaiting(leftover);
+        if (records.length > 0) {
+          setWaiting(null);
+          setHeldOnSolana(null);
+        } else if (lookForLeftover) {
+          setWaiting(leftover);
+          setHeldOnSolana(onSolana);
+        }
         if (leftover !== null && accountKnown && autoTried.current !== owner) {
           autoTried.current = owner;
           autoRecover.current();
@@ -216,6 +233,20 @@ export function TransferRecords({
     }
   }, [engine]);
 
+  const returnLeftover = useCallback(async () => {
+    if (!engine) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      setNote(await engine.returnLeftover(setNote));
+    } catch (error) {
+      setNote(`The transfer stopped. ${userMessageLine(error)} Nothing is sent again.`);
+    } finally {
+      setBusy(false);
+      setReload((count) => count + 1);
+    }
+  }, [engine]);
+
   useEffect(() => {
     autoRecover.current = () => void recover();
   }, [recover]);
@@ -229,7 +260,7 @@ export function TransferRecords({
       </p>
     );
   }
-  if (items.length === 0 && !note && waiting === null) return null;
+  if (items.length === 0 && !note && waiting === null && heldOnSolana === null) return null;
   return (
     <section className="border-line-subtle border-b p-3" aria-label="Transfers that need attention">
       <p className={sectionLabel}>Transfers that need attention</p>
@@ -251,6 +282,36 @@ export function TransferRecords({
             >
               {busy ? "Working..." : "Put it in my account"}
             </button>
+            <button
+              type="button"
+              className={`${btnGhost} px-2 text-[11px]`}
+              disabled={busy}
+              onClick={() => void returnLeftover()}
+            >
+              Return to wallet
+            </button>
+          </div>
+        </div>
+      )}
+      {engine && heldOnSolana !== null && waiting === null && items.length === 0 && (
+        <div className="border-line-subtle rounded-tile mt-2 border p-2">
+          <p className="text-ink text-[13px]">
+            {atomsText(heldOnSolana, QUOTE_DECIMALS)} USDC is held by this browser&apos;s deposit
+            key
+          </p>
+          <p className="text-dim mt-1 text-[12px]">
+            It reached the deposit key with no deposit open for it. Returning it to your wallet asks
+            nothing of your wallet and costs no SOL.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={`${btnGhost} px-2 text-[11px]`}
+              disabled={busy}
+              onClick={() => void returnLeftover()}
+            >
+              {busy ? "Working..." : "Return to wallet"}
+            </button>
           </div>
         </div>
       )}
@@ -269,20 +330,31 @@ export function TransferRecords({
               sent.
             </p>
           )}
-          {engine && item.returnable && !item.staged && (
+          {engine && item.returnOnly && (
+            <p className="text-dim mt-1 text-[12px]">
+              This deposit was started by an earlier version of the app. It can only be returned to
+              your wallet: &quot;Return to wallet&quot; sends it back. &quot;Try the deposit
+              again&quot; cannot finish it.
+            </p>
+          )}
+          {engine && item.returnable && !item.staged && !item.returnOnly && (
             <p className="text-dim mt-1 text-[12px]">
               If your USDC already moved into the rollup, &quot;Try the deposit again&quot; puts it
               in your account, and &quot;Return to wallet&quot; sends it back to your wallet. Either
               one sends nothing that was already sent.
             </p>
           )}
-          {engine && item.keyed && item.resumable && !(item.staged && item.returnable) && (
-            <p className="text-dim mt-1 text-[12px]">
-              If your USDC already moved into the rollup, it is held by this browser&apos;s deposit
-              key. &quot;Try the deposit again&quot; puts it in your account and asks nothing of
-              your wallet.
-            </p>
-          )}
+          {engine &&
+            item.keyed &&
+            item.resumable &&
+            !item.awaitingAnswer &&
+            !(item.staged && item.returnable) && (
+              <p className="text-dim mt-1 text-[12px]">
+                If your USDC already moved into the rollup, it is held by this browser&apos;s
+                deposit key. &quot;Try the deposit again&quot; puts it in your account and asks
+                nothing of your wallet.
+              </p>
+            )}
           {!engine && (
             <p className="text-faint mt-1 text-[11px]">
               Transfers are switched off in this build, so nothing more can be done here.

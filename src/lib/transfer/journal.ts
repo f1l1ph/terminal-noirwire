@@ -11,11 +11,29 @@ const STRENGTH: Record<SeenStatus, number> = { processed: 1, confirmed: 2, final
  * move of them into the rollup, `return` the key's payment of its tokens back
  * to the wallet, `sweep` the key's payment of its spare SOL to the owner after
  * the deposit; `sponsored` is the wallet's gasless move of the tokens into its
- * own rollup balance, paid for by the fee service. A send without one is the
- * single wallet-and-key transaction
+ * own rollup balance, paid for by the fee service (a route an earlier version
+ * of the app took). A send without one is the single wallet-and-key transaction
  * of an earlier version of the app, or a withdrawal's.
+ *
+ * The sponsored route: `sponsor-fund` is the wallet's one transaction, which
+ * pays the deposit key and is sponsored by the deposit sponsor; `key-relay` is
+ * the key's own gasless move of those tokens into its rollup balance, signed by
+ * the key alone; `key-withdraw` is the key's gasless move of its rollup balance
+ * back out to its own token account on Solana (the relay fee comes out of the
+ * amount, so the key needs nothing on Solana), signed by the key alone;
+ * `sponsor-return` is the key's payment of its tokens back to the wallet,
+ * sponsored by the deposit sponsor.
  */
-export type SendLeg = "fund" | "move" | "return" | "sweep" | "sponsored";
+export type SendLeg =
+  | "fund"
+  | "move"
+  | "return"
+  | "sweep"
+  | "sponsored"
+  | "sponsor-fund"
+  | "key-relay"
+  | "key-withdraw"
+  | "sponsor-return";
 
 /** Why a record needs a person's look. */
 export type NeedsCheck = "settlement-unverified" | "payout-unscannable" | "payout-missing";
@@ -38,6 +56,28 @@ export interface JournalSend {
   payout?: string;
 }
 
+/** The wallet-signed message of a sponsored deposit's payment, as it was handed to the deposit service. */
+export interface PendingFund {
+  /** The message bytes the wallet signed, base64: what a transaction found on chain is compared with. */
+  message: string;
+  /** The blockhash in the message, and the last block height it is valid at from our own node. */
+  blockhash: string;
+  lastValidBlockHeight: number;
+  /** A slot at or before the first one the payment could land in: the finalized slot read when it was built. The search of the key's history stops at signatures older than this. */
+  startSlot: number;
+  /**
+   * Where a search made after the payment could no longer land got to: the last
+   * signature of the key's history, newest first, that was read in full. The
+   * next check goes on from here, so the work survives a reload and adds up
+   * however much later traffic buries the payment.
+   */
+  cursor?: string;
+  /** How many checks in a row the cursor gave no usable page (an error, or nothing past it): a cursor the node no longer knows is dropped on the second. */
+  cursorMisses?: number;
+  /** When a complete scan of the finalized history, made after the payment could no longer land, first found nothing. The payment is closed as never sent only if a second complete scan, begun at least a minute later, agrees. */
+  absentSince?: number;
+}
+
 export interface OperationRecord {
   id: string;
   kind: "deposit" | "withdraw";
@@ -51,6 +91,14 @@ export interface OperationRecord {
   rollupBefore?: string;
   /** A deposit's deposit key, as a public key: the tokens went into the rollup as that key's balance, and the same key credits them to the account. */
   depositKey?: string;
+  /**
+   * A sponsored deposit's wallet-signed payment, written down before it is
+   * handed to the deposit service: the service holds the missing fee payer
+   * signature, so from that moment it could send the payment without ever
+   * answering. It stays until the payment is journaled as a send, or until the
+   * chain shows it can no longer land and was never sent.
+   */
+  pendingFund?: PendingFund;
   /** A deposit whose last step the program refused for good: its tokens wait in the deposit key's rollup balance, and the record is kept only until every earlier send is final. */
   stranded?: true;
   /**
@@ -69,6 +117,18 @@ export const isStaged = (record: Pick<OperationRecord, "sends">): boolean =>
 export const isSponsored = (record: Pick<OperationRecord, "sends">): boolean =>
   record.sends.some((send) => send.leg === "sponsored");
 
+/** Whether a deposit began with the wallet's one sponsored transaction that pays the deposit key, after which the key alone moves the tokens into the rollup and credits them to the account. */
+export const isSponsoredFund = (record: Pick<OperationRecord, "sends">): boolean =>
+  record.sends.some((send) => send.leg === "sponsor-fund");
+
+/** Whether a record is the deposit key's payment of its tokens back to the wallet through the deposit sponsor. */
+export const isSponsorReturn = (record: Pick<OperationRecord, "step" | "sends">): boolean =>
+  record.step === "return" && record.sends.some((send) => send.leg === "sponsor-return");
+
+/** Whether a record is the first leg of returning the deposit key's rollup balance to the wallet: its withdrawal to the key's own token account on Solana. The second leg is the sponsored return, a record of its own. */
+export const isKeyUnwind = (record: Pick<OperationRecord, "step" | "sends">): boolean =>
+  record.step === "return" && record.sends.some((send) => send.leg === "key-withdraw");
+
 /** Whether a record is a payment of the deposit key's spare SOL to the owner. */
 export const isKeySweep = (record: Pick<OperationRecord, "step">): boolean =>
   record.step === "sweep";
@@ -80,6 +140,7 @@ export const legSends = (record: Pick<OperationRecord, "sends">, leg: SendLeg): 
 export type OperationInput = Pick<OperationRecord, "id" | "kind" | "atoms" | "step"> & {
   rollupBefore?: string;
   depositKey?: string;
+  pendingFund?: PendingFund;
   /** A recovery's seat step, written with its record because it has no Solana send to write first. */
   seat?: SeatSend;
   sends: Array<
@@ -147,6 +208,14 @@ export interface Journal {
   markPayout(owner: string, id: string, signature: string, payout: string): Promise<void>;
   /** Marks the record as needing a person's look, or clears it with `null`. */
   markNeedsCheck(owner: string, id: string, reason: NeedsCheck | null): Promise<void>;
+  /** Drops the written-down payment of a sponsored deposit once it is on record as a send. */
+  clearPendingFund(owner: string, id: string): Promise<void>;
+  /** Writes down how the search for a pending payment in the key's history stands; a field given as `undefined` is removed. */
+  patchPendingFund(
+    owner: string,
+    id: string,
+    patch: Partial<Pick<PendingFund, "cursor" | "cursorMisses" | "absentSince">>,
+  ): Promise<void>;
   /** Drops a seat send the chain refused outright (it moved nothing). */
   clearSeatSend(owner: string, id: string): Promise<void>;
 }
@@ -204,6 +273,7 @@ export function createJournal(storage: JournalStorage, now: () => number = Date.
           step: op.step,
           rollupBefore: existing?.rollupBefore ?? op.rollupBefore,
           depositKey: existing?.depositKey ?? op.depositKey,
+          pendingFund: existing?.pendingFund ?? op.pendingFund,
           seat: existing?.seat ?? op.seat,
           sends,
           createdAt: existing?.createdAt ?? now(),
@@ -312,6 +382,26 @@ export function createJournal(storage: JournalStorage, now: () => number = Date.
         if (reason === null) delete next.needsCheck;
         else next.needsCheck = reason;
         return next;
+      });
+    },
+
+    async patchPendingFund(owner, id, patch) {
+      await storage.update(owner, id, (existing) => {
+        if (!existing?.pendingFund) throw new Error(`No pending payment for operation ${id}`);
+        const pendingFund = { ...existing.pendingFund, ...patch };
+        for (const name of Object.keys(patch) as Array<keyof typeof patch>) {
+          if (patch[name] === undefined) delete pendingFund[name];
+        }
+        return { ...existing, pendingFund, updatedAt: now() };
+      });
+    },
+
+    async clearPendingFund(owner, id) {
+      await storage.update(owner, id, (existing) => {
+        if (!existing) throw new Error(`No recorded operation ${id}`);
+        const cleared = { ...existing, updatedAt: now() };
+        delete cleared.pendingFund;
+        return cleared;
       });
     },
 

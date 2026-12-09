@@ -26,6 +26,7 @@ import { associatedTokenAddress, createAssociatedTokenAccountIdempotentIx } from
 import type { OwnerLock } from "./lock";
 import { judgeSend, recordThenBroadcast, signatureOf } from "./send";
 import { PaymentsError, type PaymentsApi, type RelayTerms, mainnetRelayTerms } from "./payments";
+import { mainnetSponsorPin, type DepositSponsorApi, type SponsorPin } from "./depositSponsor";
 import {
   signedSponsoredRefusal,
   sponsoredRefusal,
@@ -122,6 +123,10 @@ export interface TransferEnv {
   payments: PaymentsApi;
   /** What is pinned about that service: its sponsor, the relay fee and its account, and the smallest transfer. */
   relay: RelayTerms;
+  /** The deposit service, whose sponsor pays the network fees of a deposit's one wallet-signed transaction. What it returns is trusted only after `cosignedRefusal`. */
+  depositSponsor: DepositSponsorApi;
+  /** Who that sponsor must be and the most it may charge, pinned in the build. */
+  sponsorPin: SponsorPin;
   /** The owner's signature on a transaction the fee service built and `sponsoredRefusal` accepted: refused unless the wallet returns the very message that was judged with the sponsor's signature untouched. */
   signSponsored(verified: VerifiedSponsored): Promise<Transaction>;
   clock: Clock;
@@ -136,12 +141,19 @@ export interface TransferEnv {
 export function createTransferEnv(
   parts: Omit<
     TransferEnv,
-    "pins" | "mint" | "validator" | "signChecked" | "signSponsored" | "relay"
+    "pins" | "mint" | "validator" | "signChecked" | "signSponsored" | "relay" | "sponsorPin"
   > & {
     pins: TransferPins;
     /** Defaults to the pinned terms of the mainnet service. */
     relay?: RelayTerms;
-    signChecked(transaction: Transaction, chain?: MainnetChain): Promise<Transaction>;
+    /** Defaults to the pinned deposit sponsor of the mainnet build. */
+    sponsorPin?: SponsorPin;
+    signChecked(
+      transaction: Transaction,
+      chain?: MainnetChain,
+      /** The most a wallet may raise the transaction's compute unit limit to. */
+      unitCap?: number,
+    ): Promise<Transaction>;
   },
 ): TransferEnv {
   const pins = validatedPins(parts.pins);
@@ -155,6 +167,7 @@ export function createTransferEnv(
     mint: pins.mint,
     validator: pins.validator,
     relay,
+    sponsorPin: parts.sponsorPin ?? mainnetSponsorPin(),
     signSponsored: async (verified) => {
       const signed = await parts.signChecked(verified.transaction, "solana:mainnet");
       const why = signedSponsoredRefusal(verified, signed, parts.owner, relay.sponsor);
@@ -162,13 +175,9 @@ export function createTransferEnv(
       return signed;
     },
     signChecked: async (transaction, shape, chain) => {
-      if (
-        !chain &&
-        shape.kind !== "seat-deposit" &&
-        (parts.withdrawByKey || parts.ownerAuth === "message")
-      ) {
+      if (!chain && (parts.withdrawByKey || parts.ownerAuth === "message")) {
         throw new Error(
-          "Refusing to sign: this deployment takes no wallet-signed rollup transaction other than the deposit",
+          "Refusing to sign: this deployment takes no wallet-signed rollup transaction",
         );
       }
       const why = await signableRefusal(
@@ -177,7 +186,11 @@ export function createTransferEnv(
         shape,
       );
       if (why) throw new Error(`Refusing to sign: ${why}`);
-      return parts.signChecked(transaction, chain);
+      return parts.signChecked(
+        transaction,
+        chain,
+        shape.kind === "sponsored-fund" ? shape.maxUnits : undefined,
+      );
     },
   };
 }
@@ -200,6 +213,8 @@ export type Refusal =
   | "insufficient-sol"
   | "below-minimum"
   | "relay-unavailable"
+  | "sponsor-unavailable"
+  | "quote-changed"
   | "above-free-collateral"
   | "nothing-in-account"
   | "sealed-balance-missing"
@@ -220,6 +235,7 @@ export type Refusal =
   | "key-empty"
   | "key-short"
   | "key-needs-sol"
+  | "key-return-stopped"
   | "rollup-short"
   | "nothing-to-dismiss"
   | "not-dismissable"
@@ -287,17 +303,6 @@ export { associatedTokenAddress, createAssociatedTokenAccountIdempotentIx };
 
 export const walletAccount = (env: TransferEnv) => associatedTokenAddress(env.owner, env.mint);
 export const balanceAccount = (env: TransferEnv) => deriveEphemeralAta(env.owner, env.mint)[0];
-
-/** The order book's collateral deposit of the owner's own tokens in the rollup. */
-export const depositInstruction = (env: TransferEnv, atoms: bigint) =>
-  programInstructions(env.pins.programId).deposit(
-    env.owner,
-    walletAccount(env),
-    env.exchange.token,
-    env.owner,
-    { collateral: true },
-    atoms,
-  );
 
 /** The order book's collateral deposit out of the deposit key's balance in the rollup, crediting the owner's account; the key signs it and pays for it. */
 export const keyDepositInstruction = (env: TransferEnv, atoms: bigint) =>
@@ -392,6 +397,7 @@ export const asExitOperation = (owner: string, record: OperationRecord): ExitOpe
   method: record.step,
   seat: record.seat,
   solana: record.sends.map(toSolanaSend),
+  pendingPayment: record.pendingFund !== undefined,
 });
 
 /** The unfinished operation to carry on: a return to the wallet first, else the oldest. */
@@ -666,7 +672,14 @@ export async function sendJournaled(
 
 /** The deposit key's own steps, the only legs that carry its public key on the record. */
 const isKeyLeg = (leg: SendLeg | undefined) =>
-  leg === "fund" || leg === "move" || leg === "return" || leg === "sweep";
+  leg === "fund" ||
+  leg === "move" ||
+  leg === "return" ||
+  leg === "sweep" ||
+  leg === "sponsor-fund" ||
+  leg === "key-relay" ||
+  leg === "key-withdraw" ||
+  leg === "sponsor-return";
 
 /**
  * Writes the signed send to the journal and only then broadcasts it, and waits
@@ -674,7 +687,7 @@ const isKeyLeg = (leg: SendLeg | undefined) =>
  * and in no other place, so the route a sponsored transaction takes can change
  * in one spot.
  */
-async function recordAndBroadcast(
+export async function recordAndBroadcast(
   env: TransferEnv,
   plan: {
     id: string;
@@ -731,12 +744,17 @@ async function recordAndBroadcast(
 async function buildSponsored(
   env: TransferEnv,
   request: SponsoredPlan,
+  owner: PublicKey,
 ): Promise<Refused | Awaited<ReturnType<PaymentsApi["deposit"]>>> {
   try {
-    const common = { owner: env.owner, mint: env.mint, validator: env.validator };
+    const common = { owner, mint: env.mint, validator: env.validator };
     return request.kind === "deposit"
       ? await env.payments.deposit({ ...common, atoms: request.atoms })
-      : await env.payments.withdraw({ ...common, atoms: request.atoms });
+      : await env.payments.withdraw({
+          ...common,
+          atoms: request.atoms,
+          ...(request.feeBalance ? { feeBalance: request.feeBalance } : {}),
+        });
   } catch (error) {
     if (error instanceof PaymentsError) return refuse("relay-unavailable", error.message);
     throw error;
@@ -764,12 +782,15 @@ export async function sendSponsored(
     leg?: SendLeg;
     before: bigint;
     moved: bigint;
+    /** The deposit key, when it and not the wallet is the one transferring: its signature alone completes the transaction and the wallet is never asked. */
+    by?: Keypair;
   },
 ): Promise<Refused | { signature: string; broadcastError: string | null }> {
-  const built = await buildSponsored(env, plan.request);
+  const payer = plan.by?.publicKey ?? env.owner;
+  const built = await buildSponsored(env, plan.request, payer);
   if ("status" in built) return built;
   const judged = await sponsoredRefusal(
-    { owner: env.owner, mint: env.mint, validator: env.validator, relay: env.relay },
+    { owner: payer, mint: env.mint, validator: env.validator, relay: env.relay },
     built,
     plan.request,
   );
@@ -800,12 +821,28 @@ export async function sendSponsored(
       `Solana could not be asked to simulate the transaction (${(error as Error).message.split("\n")[0]}), so it is not sent. Nothing was sent.`,
     );
   }
-  const signed = await env.signSponsored(verified);
+  const signed = plan.by
+    ? signedByKey(verified, plan.by, env.relay.sponsor)
+    : await env.signSponsored(verified);
   const raw = signed.serialize();
   return recordAndBroadcast(env, plan, raw, await ownBoundOf(env), {
     blockhash: verified.blockhash,
     shuttle: verified.shuttle.toBase58(),
   });
+}
+
+/**
+ * The deposit key's signature on a transaction the fee service built and
+ * `sponsoredRefusal` accepted, added here and nowhere else: the transaction
+ * never goes to the wallet. It is refused unless the message is still the judged
+ * one with the sponsor's signature untouched.
+ */
+function signedByKey(verified: VerifiedSponsored, key: Keypair, sponsor: PublicKey): Transaction {
+  const transaction = verified.transaction;
+  transaction.partialSign(key);
+  const why = signedSponsoredRefusal(verified, transaction, key.publicKey, sponsor);
+  if (why) throw new Error(`Refusing to send: ${why}.`);
+  return transaction;
 }
 
 /**

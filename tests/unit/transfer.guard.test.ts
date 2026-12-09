@@ -44,7 +44,6 @@ import {
 import {
   createAssociatedTokenAccountIdempotentIx,
   createTransferEnv,
-  depositInstruction,
   keyDepositInstruction,
   walletAccount,
   withdrawInstruction,
@@ -55,6 +54,7 @@ import { makeWorld, type World } from "./transferWorld";
 
 const ATOMS = 2_500_000n;
 const MARKETS = [0, 1];
+const SEAT_WITHDRAW = { kind: "seat-withdraw", atoms: ATOMS, marketIds: MARKETS } as const;
 
 const txOf = (payer: PublicKey, instructions: TransactionInstruction[]) =>
   new Transaction({
@@ -127,12 +127,6 @@ describe("exactly what may be signed", () => {
     ]);
     expect(await refusalOf(world, setup, { kind: "setup" })).toBeNull();
     expect(
-      await refusalOf(world, [depositInstruction(world.env, ATOMS)], {
-        kind: "seat-deposit",
-        atoms: ATOMS,
-      }),
-    ).toBeNull();
-    expect(
       await refusalOf(world, [withdrawInstruction(world.env, ATOMS, MARKETS)], {
         kind: "seat-withdraw",
         atoms: ATOMS,
@@ -194,33 +188,25 @@ describe("exactly what may be signed", () => {
 
   it("refuses an extra order book instruction", async () => {
     const world = makeWorld();
-    const one = depositInstruction(world.env, ATOMS);
+    const one = withdrawInstruction(world.env, ATOMS, MARKETS);
     expect(
-      await refusalOf(world, [one, depositInstruction(world.env, ATOMS)], {
-        kind: "seat-deposit",
-        atoms: ATOMS,
-      }),
-    ).toMatch(/expected seat-deposit/);
+      await refusalOf(world, [one, withdrawInstruction(world.env, ATOMS, MARKETS)], SEAT_WITHDRAW),
+    ).toMatch(/expected seat-withdraw/);
   });
 
   it("refuses an order book instruction with a flipped writable flag", async () => {
     const world = makeWorld();
-    const one = depositInstruction(world.env, ATOMS);
+    const one = withdrawInstruction(world.env, ATOMS, MARKETS);
     const at = one.keys.findIndex((key) => key.isWritable && !key.isSigner);
     one.keys[at] = { ...one.keys[at], isWritable: false };
-    expect(await refusalOf(world, [one], { kind: "seat-deposit", atoms: ATOMS })).toMatch(
-      /expected seat-deposit/,
-    );
+    expect(await refusalOf(world, [one], SEAT_WITHDRAW)).toMatch(/expected seat-withdraw/);
   });
 
   it("refuses a wrong amount", async () => {
     const world = makeWorld();
     expect(
-      await refusalOf(world, [depositInstruction(world.env, ATOMS + 1n)], {
-        kind: "seat-deposit",
-        atoms: ATOMS,
-      }),
-    ).toMatch(/expected seat-deposit/);
+      await refusalOf(world, [withdrawInstruction(world.env, ATOMS + 1n, MARKETS)], SEAT_WITHDRAW),
+    ).toMatch(/expected seat-withdraw/);
     const move = await moveOf(world);
     expect(
       await refusalOf(world, move, { kind: "move", atoms: ATOMS + 1n, sealed: false }),
@@ -373,12 +359,11 @@ describe("exactly what may be signed", () => {
       expect(
         await refusalOf(world, move.slice(2), { kind: "move", atoms: ATOMS, sealed: false }),
       ).toMatch(/expected move/);
-      const seat = depositInstruction(world.env, ATOMS);
-      const shape = { kind: "seat-deposit", atoms: ATOMS } as const;
-      expect(await refusalOf(world, withComputeBudget([seat]), shape)).toMatch(
-        /expected seat-deposit/,
+      const seat = withdrawInstruction(world.env, ATOMS, MARKETS);
+      expect(await refusalOf(world, withComputeBudget([seat]), SEAT_WITHDRAW)).toMatch(
+        /expected seat-withdraw/,
       );
-      expect(await refusalOf(world, [seat], shape)).toBeNull();
+      expect(await refusalOf(world, [seat], SEAT_WITHDRAW)).toBeNull();
     });
   });
 
@@ -428,22 +413,16 @@ describe("exactly what may be signed", () => {
       toPubkey: PublicKey.unique(),
       lamports: 1,
     });
-    const shape = { kind: "seat-deposit", atoms: ATOMS } as const;
-    expect(await refusalOf(world, [foreign], shape)).toMatch(/expected/);
-    expect(await refusalOf(world, [drain], shape)).toMatch(/expected/);
+    expect(await refusalOf(world, [foreign], SEAT_WITHDRAW)).toMatch(/expected/);
+    expect(await refusalOf(world, [drain], SEAT_WITHDRAW)).toMatch(/expected/);
   });
 
   it("refuses a transaction the owner does not pay for", async () => {
     const world = makeWorld();
-    const one = depositInstruction(world.env, ATOMS);
-    expect(
-      await refusalOf(
-        world,
-        [one],
-        { kind: "seat-deposit", atoms: ATOMS },
-        Keypair.generate().publicKey,
-      ),
-    ).toMatch(/fee payer/);
+    const one = withdrawInstruction(world.env, ATOMS, MARKETS);
+    expect(await refusalOf(world, [one], SEAT_WITHDRAW, Keypair.generate().publicKey)).toMatch(
+      /fee payer/,
+    );
   });
 });
 
@@ -470,10 +449,7 @@ describe("the env", () => {
       data: Buffer.alloc(1),
     });
     await expect(
-      world.env.signChecked(txOf(world.keypair.publicKey, [foreign]), {
-        kind: "seat-deposit",
-        atoms: ATOMS,
-      }),
+      world.env.signChecked(txOf(world.keypair.publicKey, [foreign]), SEAT_WITHDRAW),
     ).rejects.toThrow(/Refusing to sign/);
     expect(world.events).toEqual([]);
   });
@@ -481,14 +457,12 @@ describe("the env", () => {
   it("deposits through a sealed custody and into an existing balance", async () => {
     const sealed = makeWorld();
     sealed.env.sealed = true;
-    sealed.solana.script({ fate: "land", effect: sealed.sponsoredDepositEffect(ATOMS) });
-    sealed.rollup.script({ fate: "land", effect: sealed.ownerDepositEffect(ATOMS) });
+    sealed.sponsoredDepositLands(ATOMS);
     expect(await deposit(sealed.env, { amount: "2.5" })).toMatchObject({ status: "done" });
 
     const existing = makeWorld();
-    existing.delegate(USDC_TEN);
-    existing.solana.script({ fate: "land", effect: existing.sponsoredDepositEffect(ATOMS) });
-    existing.rollup.script({ fate: "land", effect: existing.ownerDepositEffect(ATOMS) });
+    existing.delegateKey(USDC_TEN);
+    existing.sponsoredDepositLands(ATOMS);
     expect(await deposit(existing.env, { amount: "2.5" })).toMatchObject({ status: "done" });
   });
 

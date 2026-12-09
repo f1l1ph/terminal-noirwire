@@ -3,7 +3,6 @@ import { WALLET_ASSERTION_PROGRAM } from "@/lib/rollup/signedCheck";
 import { describe, expect, it, vi } from "vitest";
 import { MAINNET_PINS } from "@/lib/rollup/pins";
 import { mainnetOwnerSigner } from "@/lib/rollup/mainnetOwner";
-import { programInstructions } from "@/lib/rollup/sdk";
 import { keypairOwnerSigner, type OwnerSigner } from "@/lib/wallet/ownerSigner";
 import {
   createMainnetTransferEnv,
@@ -12,13 +11,11 @@ import {
 } from "@/lib/transfer/mainnetEnv";
 import { withComputeBudget } from "@/lib/transfer/computeBudget";
 import { fundKeyInstructions } from "@/lib/transfer/depositKey";
-import { associatedTokenAddress } from "@/lib/transfer/tokenAccounts";
 import type { Journal } from "@/lib/transfer/journal";
 import type { SolanaRpc } from "@/lib/transfer/solanaRpc";
 
 const ATOMS = 2_500_000n;
 const mint = new PublicKey(MAINNET_PINS.usdcMint);
-const programId = new PublicKey(MAINNET_PINS.programId);
 
 const exchange = (overrides: Partial<ExchangeFacts> = {}): ExchangeFacts => ({
   paused: false,
@@ -48,6 +45,7 @@ const parts = (signer: OwnerSigner, facts: ExchangeFacts = exchange()) => ({
   rollup: rpc,
   rollupEndpoint: "https://rollup.invalid/path?token=secret",
   depositKey: Keypair.generate(),
+  simUrl: "https://sim.invalid",
   accountOpen: async () => true,
   confirmSeat: async () => true,
   readExchange: async () => facts,
@@ -55,24 +53,30 @@ const parts = (signer: OwnerSigner, facts: ExchangeFacts = exchange()) => ({
   ownerAuth: "transaction" as "message" | "transaction" | "unknown",
 });
 
-/** The collateral deposit the flows build, for the owner and amount. */
-function seatDeposit(owner: PublicKey) {
-  const transaction = new Transaction({
+const FUND_KEY = Keypair.generate();
+
+/** A payment of the owner's tokens to a deposit key, the shape the owner's wallet signs on Solana. */
+function fundTransfer(owner: PublicKey) {
+  return new Transaction({
     feePayer: owner,
     blockhash: PublicKey.unique().toBase58(),
     lastValidBlockHeight: 100,
-  });
-  return transaction.add(
-    programInstructions(programId).deposit(
-      owner,
-      associatedTokenAddress(owner, mint),
-      { mint, custodyNonce: 7n },
-      owner,
-      { collateral: true },
-      ATOMS,
+  }).add(
+    ...withComputeBudget(
+      fundKeyInstructions({
+        owner,
+        key: FUND_KEY.publicKey,
+        mint,
+        decimals: 6,
+        atoms: ATOMS,
+        lamports: 0,
+      }),
     ),
   );
 }
+
+const fundShape = (atoms = ATOMS) =>
+  ({ kind: "key-fund", atoms, key: FUND_KEY.publicKey, decimals: 6, lamports: 0 }) as const;
 
 describe("the mainnet transfer env", () => {
   it("is made from the pins: program, USDC mint, validator and six decimals", async () => {
@@ -117,20 +121,31 @@ describe("the mainnet transfer env", () => {
     const signTransaction = vi.spyOn(guarded, "signTransaction");
     const env = await createMainnetTransferEnv(parts(guarded));
     const owner = keypair.publicKey;
-    const wrongAmount = seatDeposit(owner);
+    const wrongAmount = fundTransfer(owner);
     await expect(
-      env.signChecked(wrongAmount, { kind: "seat-deposit", atoms: ATOMS + 1n }),
+      env.signChecked(wrongAmount, fundShape(ATOMS + 1n), "solana:mainnet"),
     ).rejects.toThrow(/Refusing to sign/);
+    expect(signTransaction).not.toHaveBeenCalled();
+  });
+
+  it("signs no rollup transaction at all where the deployment takes the owner's consent as a message, whatever the shape", async () => {
+    const { guarded, keypair } = setup();
+    const signTransaction = vi.spyOn(guarded, "signTransaction");
+    const env = await createMainnetTransferEnv({ ...parts(guarded), ownerAuth: "message" });
+    await expect(env.signChecked(fundTransfer(keypair.publicKey), fundShape())).rejects.toThrow(
+      /takes no wallet-signed rollup transaction/,
+    );
     expect(signTransaction).not.toHaveBeenCalled();
   });
 
   it("signs the expected transaction and checks what the wallet returns", async () => {
     const { guarded, keypair } = setup();
     const env = await createMainnetTransferEnv(parts(guarded));
-    const signed = await env.signChecked(seatDeposit(keypair.publicKey), {
-      kind: "seat-deposit",
-      atoms: ATOMS,
-    });
+    const signed = await env.signChecked(
+      fundTransfer(keypair.publicKey),
+      fundShape(),
+      "solana:mainnet",
+    );
     expect(signed.signatures.some((entry) => entry.signature !== null)).toBe(true);
   });
 
@@ -145,7 +160,7 @@ describe("the mainnet transfer env", () => {
     }));
     const env = await createMainnetTransferEnv(parts(guarded));
     await expect(
-      env.signChecked(seatDeposit(keypair.publicKey), { kind: "seat-deposit", atoms: ATOMS }),
+      env.signChecked(fundTransfer(keypair.publicKey), fundShape(), "solana:mainnet"),
     ).rejects.toThrow(/Nothing was sent/);
   });
 
@@ -169,10 +184,11 @@ describe("the mainnet transfer env", () => {
       },
     }));
     const env = await createMainnetTransferEnv(parts(guarded));
-    const shape = { kind: "seat-deposit", atoms: ATOMS } as const;
-    const signed = await env.signChecked(seatDeposit(keypair.publicKey), shape, "solana:mainnet");
-    expect(signed.instructions).toHaveLength(2);
-    await expect(env.signChecked(seatDeposit(keypair.publicKey), shape)).rejects.toThrow(
+    const shape = fundShape();
+    const built = fundTransfer(keypair.publicKey);
+    const signed = await env.signChecked(built, shape, "solana:mainnet");
+    expect(signed.instructions).toHaveLength(built.instructions.length + 1);
+    await expect(env.signChecked(fundTransfer(keypair.publicKey), shape)).rejects.toThrow(
       /it added 1 instruction.*Nothing was sent/,
     );
   });
@@ -192,7 +208,7 @@ describe("the mainnet transfer env", () => {
     }));
     const env = await createMainnetTransferEnv(parts(guarded));
     await expect(
-      env.signChecked(seatDeposit(keypair.publicKey), { kind: "seat-deposit", atoms: ATOMS }),
+      env.signChecked(fundTransfer(keypair.publicKey), fundShape(), "solana:mainnet"),
     ).rejects.toThrow(/changed the transaction/);
   });
 });

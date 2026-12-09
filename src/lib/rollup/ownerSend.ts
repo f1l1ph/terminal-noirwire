@@ -27,6 +27,8 @@ export async function signChecked(
   signer: OwnerSigner,
   built: Transaction,
   chain?: MainnetChain,
+  /** The most compute units a wallet may raise the transaction's limit to, when the sponsor of the transaction allows less than the default allowance. */
+  unitCap?: number,
 ): Promise<Transaction> {
   const builtMessage = built.serializeMessage();
   const signed = await (chain
@@ -38,6 +40,7 @@ export async function signChecked(
     signed,
     signer.publicKey,
     chain === "solana:mainnet",
+    unitCap,
   );
   if (reason) {
     if (chain === "solana:mainnet" || process.env.NODE_ENV !== "production") {

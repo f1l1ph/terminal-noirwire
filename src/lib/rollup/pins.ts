@@ -60,6 +60,35 @@ export const MAINNET_RELAY: Readonly<RelayPins> = Object.freeze({
   minAtoms: 500_000n,
 });
 
+/**
+ * The address a build carries when it pins no deposit sponsor. It is the system
+ * program, which can never be the sponsor, so a build that carries it refuses
+ * every deposit with a plain message instead of trusting whatever key the
+ * deposit service names.
+ */
+export const DEPOSIT_SPONSOR_UNSET = "11111111111111111111111111111111";
+
+/**
+ * Who pays the network fees of a deposit's first transaction, fixed in code.
+ * The deposit service must name exactly this key and ask no more than the
+ * pinned fee, or no deposit starts. The wallet signs that transaction first and
+ * the sponsor adds its own signature as fee payer afterwards.
+ */
+export interface DepositSponsorPins {
+  /** The account that pays the fees of the deposit's first transaction and is paid its fee. */
+  sponsor: string;
+  /** The most the sponsor may charge for a deposit, in atoms of the USDC mint. */
+  maxFeeAtoms: bigint;
+  /** The most the sponsor may charge once for making a token account it pays the rent of, in atoms of the USDC mint. */
+  maxRentFeeAtoms: bigint;
+}
+
+export const MAINNET_DEPOSIT_SPONSOR: Readonly<DepositSponsorPins> = Object.freeze({
+  sponsor: "5cB71gGg37mwbznkGN8NMVDGuUdxAjCVggGLCWiywp9p",
+  maxFeeAtoms: 250_000n,
+  maxRentFeeAtoms: 1_000_000n,
+});
+
 interface DeploymentFacts {
   network: string;
   programId: string;

@@ -20,6 +20,7 @@ import { createJournal, indexedDbStorage, type Journal } from "./journal";
 import { tryLockOwner } from "./lock";
 import { createTransferEnv, type ExchangePort, type TransferEnv } from "./operation";
 import { createPaymentsApi, mainnetRelayTerms, type PaymentsApi } from "./payments";
+import { createDepositSponsorApi, type DepositSponsorApi } from "./depositSponsor";
 
 export { mainnetRelayTerms };
 import type { Clock, SolanaRpc } from "./solanaRpc";
@@ -86,6 +87,10 @@ export interface MainnetTransferParts {
   readExchange?: () => Promise<ExchangeFacts>;
   /** The fee-sponsoring service; by default the pinned mainnet one. Tests pass their own. */
   payments?: PaymentsApi;
+  /** The deposit service whose sponsor pays the network fees of a deposit's one wallet-signed transaction; by default the one at `simUrl`. Tests pass their own. */
+  depositSponsor?: DepositSponsorApi;
+  /** Where the deposit service answers, the simulation service's address. Needed unless `depositSponsor` is given. */
+  simUrl?: string;
   journal?: Journal;
   clock?: Clock;
   newId?: () => string;
@@ -146,6 +151,11 @@ export async function createMainnetTransferEnv(parts: MainnetTransferParts): Pro
     );
   }
   const ownerAuth = parts.ownerAuth;
+  if (!parts.depositSponsor && !parts.simUrl) {
+    throw new Error("The deposit service's address is not known, so no transfer is started.");
+  }
+  const depositSponsor =
+    parts.depositSponsor ?? createDepositSponsorApi({ baseUrl: parts.simUrl as string });
   const pins = mainnetTransferPins();
   const readFresh = parts.readExchange ?? (() => readExchange(parts.rollup));
   const exchange = await readFresh();
@@ -173,9 +183,11 @@ export async function createMainnetTransferEnv(parts: MainnetTransferParts): Pro
     withdrawByKey: parts.withdrawByKey,
     ownerAuth,
     payments: parts.payments ?? createPaymentsApi(),
+    depositSponsor,
     journal: parts.journal ?? createJournal(indexedDbStorage()),
     lock: (owner) => tryLockOwner(owner),
-    signChecked: (transaction, chain) => signChecked(parts.signer, transaction, chain),
+    signChecked: (transaction, chain, unitCap) =>
+      signChecked(parts.signer, transaction, chain, unitCap),
     clock: parts.clock ?? browserClock,
     newId: parts.newId ?? (() => crypto.randomUUID()),
   });

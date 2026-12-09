@@ -73,6 +73,8 @@ export interface ExitOperation {
   method: string;
   seat?: SeatSend;
   solana: SolanaSend[];
+  /** A payment handed to a service that may send it without ever answering: it counts as sent. */
+  pendingPayment?: boolean;
 }
 
 export type SolanaVerdict = "landed" | "failed" | "safe" | "wait";
@@ -168,7 +170,7 @@ async function finalizedVerdict(
 }
 
 const sentSomething = (operation: ExitOperation) =>
-  operation.seat !== undefined || operation.solana.length > 0;
+  operation.seat !== undefined || operation.solana.length > 0 || operation.pendingPayment === true;
 
 /**
  * The operation to carry on: the one recorded for this owner when it asked for

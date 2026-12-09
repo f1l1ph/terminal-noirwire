@@ -22,12 +22,15 @@ const REFUSALS: Record<Refusal, string> = {
   "exchange-paused": "The exchange is paused and takes no transfers right now. Nothing moved.",
   "below-seat-minimum":
     "Your first deposit opens your trading account and has to meet the exchange's minimum. Nothing moved.",
-  "insufficient-usdc":
-    "Your wallet does not hold that much USDC plus the 0.2 USDC fee. Nothing moved.",
+  "insufficient-usdc": "Your wallet does not hold that much USDC plus the fees. Nothing moved.",
   "insufficient-sol": "Your wallet needs some SOL for network fees. Nothing moved.",
   "below-minimum": "That is less than the 0.5 USDC minimum. Nothing moved.",
   "relay-unavailable":
     "The fee service that pays your network fees is not available right now. Try again in a moment. Nothing moved.",
+  "sponsor-unavailable":
+    "Deposits are not available right now. Try again in a moment. Nothing moved.",
+  "quote-changed":
+    "The fees changed since you looked. Check the new total and press Deposit again. Nothing moved.",
   "above-free-collateral":
     "That is more than your free collateral. Close a position or lower the amount. Nothing moved.",
   "nothing-in-account":
@@ -50,7 +53,7 @@ const REFUSALS: Record<Refusal, string> = {
   "nothing-to-return": "There is no unfinished deposit to return. Nothing was sent.",
   "nothing-to-recover": "Nothing is waiting in the rollup to be put in your account.",
   "legacy-deposit":
-    "This deposit was begun by an earlier version of the app. Return it to your wallet under transfers that need attention, then deposit again. Nothing was sent.",
+    "This deposit was begun by an earlier version of the app and can only be returned to your wallet. Press Return to wallet under transfers that need attention, then deposit again. Nothing was sent.",
   "deposit-key-missing":
     "The key that finishes this deposit is no longer stored in this browser, so it cannot be finished from here. Do not deposit again. Contact support and give them the transfer id. Nothing new was sent.",
   "deposit-landed": "The deposit already went through. Nothing was sent.",
@@ -62,6 +65,8 @@ const REFUSALS: Record<Refusal, string> = {
     "The deposit key holds less USDC on Solana than the deposit, so it is not sent back. Nothing was sent.",
   "key-needs-sol":
     "The deposit key needs more SOL for network fees. Return to wallet under transfers that need attention sends your USDC back. Nothing was sent.",
+  "key-return-stopped":
+    "The return to your wallet stopped. Your USDC is safe in the deposit key. Press Return to wallet under transfers that need attention to try again.",
   "rollup-short": "Your rollup balance holds less than that. Nothing was sent.",
   "nothing-to-dismiss": "No transfer is waiting to be dismissed.",
   "not-dismissable": "That transfer cannot be dismissed yet. Nothing was changed.",
@@ -117,6 +122,7 @@ function refusedText(outcome: Refused): string {
   if (
     outcome.reason === "key-short" ||
     outcome.reason === "key-needs-sol" ||
+    outcome.reason === "key-return-stopped" ||
     outcome.reason === "upgrade-under-way"
   ) {
     return outcome.message;
@@ -128,6 +134,8 @@ function refusedText(outcome: Refused): string {
     outcome.reason === "below-seat-minimum" ||
     outcome.reason === "below-minimum" ||
     outcome.reason === "relay-unavailable" ||
+    outcome.reason === "sponsor-unavailable" ||
+    outcome.reason === "quote-changed" ||
     outcome.reason === "insufficient-usdc"
     ? outcome.message
     : REFUSALS[outcome.reason];

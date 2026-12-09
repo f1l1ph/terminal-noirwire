@@ -58,7 +58,11 @@ function raisedUnitLimit(
  *   accounts: it cannot use their signer status to move funds, and that
  *   status is unchanged.
  */
-function onlyWalletAssertionsAdded(builtMessage: Uint8Array, signedMessage: Uint8Array): boolean {
+function onlyWalletAssertionsAdded(
+  builtMessage: Uint8Array,
+  signedMessage: Uint8Array,
+  maxUnits?: number,
+): boolean {
   let before: Message;
   let after: Message;
   try {
@@ -90,9 +94,10 @@ function onlyWalletAssertionsAdded(builtMessage: Uint8Array, signedMessage: Uint
   const mine = before.instructions.map((instruction) => listed(before, instruction));
   const ourInstructions = Transaction.populate(before).instructions;
   const theirInstructions = Transaction.populate(after).instructions;
-  const unitCap = computeUnitsFor(
+  const allowance = computeUnitsFor(
     ourInstructions.filter((each) => !each.programId.equals(ComputeBudgetProgram.programId)).length,
   );
+  const unitCap = maxUnits === undefined ? allowance : Math.min(allowance, maxUnits);
   let next = 0;
   let assertions = 0;
   let raised = false;
@@ -178,7 +183,8 @@ function describeChange(built: Transaction, signed: Transaction): string {
  * mainnet, where a wallet may append instructions of its assertion program
  * (`onlyWalletAssertionsAdded` says exactly what is tolerated). It is false
  * for the rollup, where that program does not exist and the instructions
- * would fail the transaction.
+ * would fail the transaction. `maxUnits`, when given, lowers the most a wallet
+ * may raise the compute unit limit to.
  */
 export function signedDiffers(
   built: Transaction,
@@ -186,6 +192,7 @@ export function signedDiffers(
   signed: Transaction,
   owner: PublicKey,
   allowWalletAssertions: boolean,
+  maxUnits?: number,
 ): string | null {
   if (signed === built) return "the signer returned the very transaction it was given";
   if (!built.feePayer || !signed.feePayer?.equals(built.feePayer)) {
@@ -196,7 +203,7 @@ export function signedDiffers(
     message = signed.serializeMessage();
     if (
       !sameBytes(message, builtMessage) &&
-      !(allowWalletAssertions && onlyWalletAssertionsAdded(builtMessage, message))
+      !(allowWalletAssertions && onlyWalletAssertionsAdded(builtMessage, message, maxUnits))
     ) {
       return `your wallet changed the transaction (${describeChange(built, signed)})`;
     }
