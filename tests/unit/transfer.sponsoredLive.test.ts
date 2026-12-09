@@ -24,6 +24,19 @@ const DEPOSIT: BuiltTransaction = {
   validator: "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo",
 };
 
+/** The real service's answer on 2026-12-09 for the same owner and amount, asked for a public balance. */
+const PUBLIC_DEPOSIT: BuiltTransaction = {
+  kind: "deposit",
+  version: "legacy",
+  transactionBase64:
+    "AhzR0VlAqUlPxhdkdg/KXnxfem0eas0f9ed9KrhAfMSCaicxa/e7Shq7RNUk0Hb0BU4PE1UGSUDjJW7DrlZFJQwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgEHF7AkOI5TF9Os7Kc3l7SUh/PxsgMdICUS/qrzBMKMlq+UNfggyHSMc8XU8kJv4Jib7hrHWsXx4TS95vM/G/hB4HAhQs23/PV/sOdhceNJN3S8v4PIswJxPvq7w53MCtnK2yzUans+gz++2Ce9GGAUACd94amD9LPhPOobvHmYoH80MsGnmjVW5B25eaynm3xSqnMQlR90q4FgfHcc+sxQSv8y9aI+V3FbQZk7ccNwaBkFGvsk9m+OoD+238YXpOMMZWkRskLkqJWd1LD5PODrkniJNSSA11112LlWhj12YEN1blTGxjsX5SDggFHwlGhPZZFf/Q88g/LvsR80SyGIAYJ8Y/WOl5NV6OgfOTUOxgW7h+ol3Gm1a/rz6RwKx2UUPIwLBgPC5BSpE6Ftdv50iwgXHtL836Xv7+1R8QFBEO0+ndydvTjjV1DbpX6Wc987l6YN2IVCcxNrUcPdPgkoJ3ar/WUksXU4gdaN3Lb5wmYRoWBVkVowIr6ezxJk1OvRSarFEy3z1fNQfALtLldFwj+3873KeHVcpiEDNZJ1UB9ZwBQAjbW40ILt0Avsaeo/cIhLBf0TAZYWp2atS/T0Mm7LRJJTPfp54cfe05CP+2R7NQPSjv46ZU39xtr8wggsHO1zqKQRvgAK0KUfV1WGyhkagWytWF++umnvtmh2FhFSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABGIt60I003Q7VjPDXbunpgiCkNSeBmibSKKe6HqtjUOoyXJY9OJInxuz0QKRSODYMLWhOZ2v8QhASOe9jb6fhZtbcA4fJXOsDMBiIBNErPl7g1BuuM5RmYzGJ+GJOApz7G+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYQaAyOpzyqzhHfDBuMDlL60R6ixsAMKAfeDvBuWHx19HBt324ddloZPZy+FGzut5rBy0he1fWzeROoz1hX7/AKkalB03+Iriluov1vBU5gVyun6EY86vlqXYnNK9B9UjzwQWAwwNAQkDQA0DAAAAAAAVBQQAARQQAQAVCAAEFQkHBhMQIQQFPUcahZ5zLmgLyVj4QQcrjz+8GXOb5pfExoESb4wfdBUTAAUCCgsBFQ8IAxMSEAwUFhEMDi0YlL4qRKAlJgAAAAAABT1HGoWecy5oC8lY+EEHK48/vBlzm+aXxMaBEm+MH3Q=",
+  sendTo: "base",
+  recentBlockhash: "2nkbPy2iekjbLGGXvErnLEjW991UgsmrEUWQNyn2tZan",
+  lastValidBlockHeight: 457474471,
+  requiredSigners: ["CrankS2fXgMGvQJ3VBrZmRfGrfogDY6pq5YcgkPEpSNf", OWNER],
+  validator: "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo",
+};
+
 const WITHDRAW: BuiltTransaction = {
   kind: "withdraw",
   version: "legacy",
@@ -44,9 +57,15 @@ const context: SponsoredContext = {
 };
 
 describe("what the real service built, judged by the pinned mainnet terms", () => {
-  it("accepts the real deposit, byte for byte, its sponsor signature valid", async () => {
+  it("refuses the real deposit the service built as a private one, which names a private balance", async () => {
     expect(
       await sponsoredRefusal(context, DEPOSIT, { kind: "deposit", atoms: ATOMS }),
+    ).toHaveProperty("refusal");
+  });
+
+  it("accepts the real public deposit, byte for byte, its sponsor signature valid", async () => {
+    expect(
+      await sponsoredRefusal(context, PUBLIC_DEPOSIT, { kind: "deposit", atoms: ATOMS }),
     ).toHaveProperty("verified");
   });
 

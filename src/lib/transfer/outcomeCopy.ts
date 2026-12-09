@@ -12,6 +12,10 @@ export interface OutcomeLine {
   signature?: string;
 }
 
+/** Why nothing moves while the deposit key holds a private balance, and the way out. */
+export const KEY_BALANCE_PRIVATE =
+  "An earlier deposit left USDC in a private balance that the rollup will not credit to your account. Press Return to wallet under transfers that need attention to send it back to your wallet first, then deposit again. Nothing was sent.";
+
 const REFUSALS: Record<Refusal, string> = {
   "transaction-not-allowed":
     "The transaction was not the transfer this app means to make, so it was not sent. Nothing moved.",
@@ -65,6 +69,7 @@ const REFUSALS: Record<Refusal, string> = {
     "The deposit key holds less USDC on Solana than the deposit, so it is not sent back. Nothing was sent.",
   "key-needs-sol":
     "The deposit key needs more SOL for network fees. Return to wallet under transfers that need attention sends your USDC back. Nothing was sent.",
+  "key-balance-private": KEY_BALANCE_PRIVATE,
   "key-return-stopped":
     "The return to your wallet stopped. Your USDC is safe in the deposit key. Press Return to wallet under transfers that need attention to try again.",
   "rollup-short": "Your rollup balance holds less than that. Nothing was sent.",
@@ -122,6 +127,7 @@ function refusedText(outcome: Refused): string {
   if (
     outcome.reason === "key-short" ||
     outcome.reason === "key-needs-sol" ||
+    outcome.reason === "key-balance-private" ||
     outcome.reason === "key-return-stopped" ||
     outcome.reason === "upgrade-under-way"
   ) {

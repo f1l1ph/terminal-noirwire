@@ -106,7 +106,7 @@ export class FakePayments implements PaymentsApi {
             validator,
             payer: payer.publicKey,
             idempotent: true,
-            private: true,
+            private: false,
             shuttleId,
           })
         : await withdrawSpl(owner, mint, atoms, {

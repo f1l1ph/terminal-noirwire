@@ -22,6 +22,7 @@ import {
   withComputeBudget,
 } from "./computeBudget";
 import { signableRefusal, type TransferShape } from "./guard";
+import { privateKeyRefusal } from "./keyPrivacy";
 import {
   POLL_MS,
   delegatedTo,
@@ -150,6 +151,8 @@ export async function beginSponsoredDeposit(
   if (key.equals(env.owner) || key.equals(terms.sponsor) || env.owner.equals(terms.sponsor)) {
     return notAllowed("the owner, the deposit key and the sponsor are not three different keys");
   }
+  const privateKey = await privateKeyRefusal(env);
+  if (privateKey) return privateKey;
   const delegated = await delegatedTo(env, depositKeyBalance(key, env.mint));
   if (delegated && !delegated.equals(env.validator)) {
     return refuse(

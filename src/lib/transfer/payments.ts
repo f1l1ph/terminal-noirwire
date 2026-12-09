@@ -192,7 +192,7 @@ export function createPaymentsApi(options: PaymentsApiOptions = {}): PaymentsApi
           mint: request.mint.toBase58(),
           validator: request.validator.toBase58(),
           amount: Number(request.atoms),
-          private: true,
+          private: false,
           initIfMissing: true,
           initVaultIfMissing: false,
           initAtasIfMissing: false,

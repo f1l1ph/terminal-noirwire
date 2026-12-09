@@ -235,6 +235,7 @@ export type Refusal =
   | "key-empty"
   | "key-short"
   | "key-needs-sol"
+  | "key-balance-private"
   | "key-return-stopped"
   | "rollup-short"
   | "nothing-to-dismiss"

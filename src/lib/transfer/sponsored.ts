@@ -145,7 +145,7 @@ async function expectedTransactions(
           validator,
           payer: relay.sponsor,
           idempotent: true,
-          private: true,
+          private: false,
           shuttleId,
         })
       : await withdrawSpl(owner, mint, plan.atoms, {

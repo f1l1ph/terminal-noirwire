@@ -265,6 +265,7 @@ describe("no path offers a resend", () => {
         "depositSponsor",
         "dismiss",
         "journal",
+        "keyPrivacy",
         "keyReturn",
         "keySweep",
         "keyedWithdrawal",
