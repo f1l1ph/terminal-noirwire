@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Transaction } from "@solana/web3.js";
+import { PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM } from "@/lib/transfer/tokenAccounts";
 import { actionsOf, attentionOf, awaitsFinality } from "@/lib/transfer/attention";
 import { deposit } from "@/lib/transfer/deposit";
@@ -229,7 +229,35 @@ describe("the key's withdrawal with the fee inside the rollup", () => {
   };
   const ephemeral = { kind: "withdraw", atoms: ATOMS, feeBalance: "ephemeral" } as const;
 
-  it("accepts the shuttle withdrawal that nothing leads, with no payment on Solana", async () => {
+  it("refuses the fee sent to any other queue, or a fee other than the pinned one", async () => {
+    const world = makeWorld();
+    const feeTaking = (instruction: TransactionInstruction) => instruction.data[0] === 37;
+    world.payments.change = (instructions) =>
+      instructions.map((instruction) =>
+        feeTaking(instruction)
+          ? new TransactionInstruction({
+              ...instruction,
+              keys: [
+                ...instruction.keys.slice(0, -1),
+                { pubkey: PublicKey.unique(), isSigner: false, isWritable: false },
+              ],
+            })
+          : instruction,
+      );
+    expect(await judged(world, ephemeral)).toHaveProperty("refusal");
+    world.payments.change = (instructions) =>
+      instructions.map((instruction) => {
+        if (!feeTaking(instruction)) return instruction;
+        const data = Buffer.from(instruction.data);
+        data.writeBigUInt64LE(RELAY_FEE * 2n, data.length - 8);
+        return new TransactionInstruction({ ...instruction, data });
+      });
+    expect(await judged(world, ephemeral)).toHaveProperty("refusal");
+    world.payments.change = null;
+    expect(await judged(world, ephemeral)).toHaveProperty("verified");
+  });
+
+  it("accepts the fee-taking shuttle withdrawal, with no payment on Solana", async () => {
     const world = makeWorld();
     const result = await judged(world, ephemeral);
     expect(result).toHaveProperty("verified");

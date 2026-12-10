@@ -49,6 +49,21 @@ const WITHDRAW: BuiltTransaction = {
   validator: "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo",
 };
 
+const KEY = "BKhBpuwWwLydbH12iWYD36Y5gfUtWvNE5Qpu7TQ2rBwG";
+const KEY_ATOMS = 10_000_000n;
+
+const ROLLUP_FEE_WITHDRAW: BuiltTransaction = {
+  kind: "withdraw",
+  version: "legacy",
+  transactionBase64:
+    "AvogFGLpYpjTn4+zLFa/U8rlLUmZrS8XiiCfHKUxCkqgwxFql3hUWf8JTjguTbvy07Wz4J3l37SukqMh/kqrxQsAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgEHFbAkOI5TF9Os7Kc3l7SUh/PxsgMdICUS/qrzBMKMlq+UmV7DVZAoaxkWjA0IMFShbKUh4ly+O9oHeNzqnMCS90sh7uNx2wUJ3ml0bg+gGk7G8ZZjui0yRwrkKboMjrkz5zc3fRrlV5DOi05Jf7lIsBaN/R5kPgk/aN1tEjXzSyr2MrfTxaRPHDVtyekbtmhPGdvShZjuF7XiFDQzZdftdgwy9aI+V3FbQZk7ccNwaBkFGvsk9m+OoD+238YXpOMMZWR72w8HLSijWzW68BbIxP+qeij77UGNEf840gentcd2b+XAXWSZtJUF12WYNtTAZqyPnvsjtch7cj3ozdPgoL6InlTymY/TJSIST9tc3cy+fwOGOsTZPXTXGLc7LkzEN5SW2R6nSZWhW6K/NeZ1m0NfZoxCNH9N0oMowlW2rivxlw4SHRgPjNQsCILDFBq/FuNAQqRuQJiaH3lQQr+5hw2ZuKeom5xCNiTcnLerq3GUrHgyPDCmKB7LvXm1kIcnJePWZdpLRzsm/J0kmWVdrbPFHlqvkTZOtn0+6SZmvc9y7RDXJOURkTaXkj6Hm17bcGwiR2AQPHxsfmvsPzD9rL8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIyXJY9OJInxuz0QKRSODYMLWhOZ2v8QhASOe9jb6fhZtbcA4fJXOsDMBiIBNErPl7g1BuuM5RmYzGJ+GJOApz7G+nrzvtutOj1l82qryXQxsbvkwtL24OR8pgIDRS9dYfQ5wkVn0rmDYsUb8YW59AOf7jqp34tfvw7C4x0HxbmCBoDI6nPKrOEd8MG4wOUvrRHqLGwAwoB94O8G5YfHX0cG3fbh12Whk9nL4UbO63msHLSF7V9bN5E6jPWFfv8AqUqwgEll3gpYKGf/bNJc5r/cJ9lH+aGsnBRF8VXYA8QYBA8GAAMBEQ4UAQETBQkAAREOAQATCAAJEwoHAhAOIQQFPUcahZ5zLmgLyVj4QQcrjz+8GXOb5pfExoESb4wfdBMRAAUGBAgBEw0LDBAPDgMRFBI1JdT76nKAlpgAAAAAAAU9RxqFnnMuaAvJWPhBByuPP7wZc5vml8TGgRJvjB90QA0DAAAAAAA=",
+  sendTo: "base",
+  recentBlockhash: "62ZGYxM9SWtfq2m4axQ2ZRVezsHkeDd4mZ8FKMH2oi5m",
+  lastValidBlockHeight: 457600000,
+  requiredSigners: ["CrankS2fXgMGvQJ3VBrZmRfGrfogDY6pq5YcgkPEpSNf", KEY],
+  validator: "MTEWGuqxUpYZGFJQcp8tLN7x5v9BSeoFHYWQQ3n3xzo",
+};
+
 const context: SponsoredContext = {
   owner: new PublicKey(OWNER),
   mint: new PublicKey(MAINNET_PINS.usdcMint),
@@ -67,6 +82,40 @@ describe("what the real service built, judged by the pinned mainnet terms", () =
     expect(
       await sponsoredRefusal(context, PUBLIC_DEPOSIT, { kind: "deposit", atoms: ATOMS }),
     ).toHaveProperty("verified");
+  });
+
+  it("accepts the real withdrawal whose fee comes out of the rollup, byte for byte", async () => {
+    expect(
+      await sponsoredRefusal({ ...context, owner: new PublicKey(KEY) }, ROLLUP_FEE_WITHDRAW, {
+        kind: "withdraw",
+        atoms: KEY_ATOMS,
+        feeBalance: "ephemeral",
+      }),
+    ).toHaveProperty("verified");
+  });
+
+  it("refuses the rollup-fee withdrawal for another amount, fee or way of paying it", async () => {
+    const keyContext = { ...context, owner: new PublicKey(KEY) };
+    const rollupFee = { kind: "withdraw", feeBalance: "ephemeral" } as const;
+    expect(
+      await sponsoredRefusal(keyContext, ROLLUP_FEE_WITHDRAW, {
+        ...rollupFee,
+        atoms: KEY_ATOMS + 1n,
+      }),
+    ).toHaveProperty("refusal");
+    expect(
+      await sponsoredRefusal(
+        { ...keyContext, relay: { ...keyContext.relay, feeAtoms: 300_000n } },
+        ROLLUP_FEE_WITHDRAW,
+        { ...rollupFee, atoms: KEY_ATOMS },
+      ),
+    ).toHaveProperty("refusal");
+    expect(
+      await sponsoredRefusal(keyContext, ROLLUP_FEE_WITHDRAW, {
+        kind: "withdraw",
+        atoms: KEY_ATOMS,
+      }),
+    ).toHaveProperty("refusal");
   });
 
   it("accepts the real withdrawal, byte for byte, its sponsor signature valid", async () => {
