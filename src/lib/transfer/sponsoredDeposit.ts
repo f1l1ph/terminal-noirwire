@@ -1,10 +1,12 @@
 import "../bufferBigInt";
 import { tokenText } from "./amount";
+import { PAYMENT_MAY_LAND } from "./outcomeCopy";
 import { associatedTokenAddress } from "./tokenAccounts";
 import { PACKET_DATA_SIZE, Transaction, type PublicKey } from "@solana/web3.js";
 import {
   DepositSponsorError,
   cosignedRefusal,
+  declinedUnsigned,
   sponsorPinRefusal,
   termsRefusal,
   type DepositTerms,
@@ -119,10 +121,7 @@ const sponsorRefusal = (error: unknown): Refused => {
  * no longer land.
  */
 const unanswered = (id: string, why: string): Stopped =>
-  waiting(
-    id,
-    `${why.replace(/ Nothing was sent\.$/, "")} The payment may still go through, so do not deposit again: it is checked again when you come back, and nothing is sent twice.`,
-  );
+  waiting(id, `${why.replace(/ Nothing was sent\.$/, "")} ${PAYMENT_MAY_LAND}`);
 
 /**
  * Step 1, the wallet's one signature: a plain Solana transaction nobody has
@@ -265,8 +264,10 @@ export async function beginSponsoredDeposit(
   try {
     answer = await env.depositSponsor.sponsor(env.owner, posted);
   } catch (error) {
-    if (error instanceof DepositSponsorError) return unanswered(id, error.message);
-    throw error;
+    if (!(error instanceof DepositSponsorError)) throw error;
+    if (!declinedUnsigned(error)) return unanswered(id, error.message);
+    await env.journal.finish(env.owner.toBase58(), id);
+    return refuse("sponsor-unavailable", error.message);
   }
   let returned: Transaction;
   try {

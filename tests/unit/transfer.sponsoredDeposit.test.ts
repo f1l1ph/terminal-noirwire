@@ -250,17 +250,44 @@ describe("a sponsored deposit", () => {
     });
     expect(down.events).toEqual([]);
     expect(down.rows.size).toBe(0);
+  });
 
-    const limited = makeWorld();
-    limited.depositSponsor.sponsor = async () => {
-      throw new DepositSponsorError("RATE_LIMITED", "Too many deposits. Nothing was sent.");
+  it("shows the service's refusal after the wallet signed, and leaves no open deposit behind", async () => {
+    for (const code of ["REFUSED", "RATE_LIMITED", "PAUSED"] as const) {
+      const world = makeWorld();
+      const reason = `The deposit service refused it: Solana would refuse this transaction (${code}). Nothing was sent.`;
+      world.depositSponsor.sponsor = async () => {
+        throw new DepositSponsorError(code, reason);
+      };
+      const outcome = await deposit(world.env, { amount: AMOUNT });
+      expect(outcome, code).toEqual({
+        status: "refused",
+        reason: "sponsor-unavailable",
+        message: reason,
+      });
+      expect(outcomeLine("deposit", outcome, 6), code).toEqual({ tone: "error", text: reason });
+      expect(world.solana.sent, code).toEqual([]);
+      expect(world.record(), code).toBeUndefined();
+      expect(world.events.slice(0, 2), code).toEqual(["sign", "journal:record"]);
+    }
+  });
+
+  it("keeps checking a payment the service may have signed when no answer came back", async () => {
+    const world = makeWorld();
+    world.depositSponsor.sponsor = async () => {
+      throw new DepositSponsorError(
+        "UNREACHABLE",
+        "The deposit service is not answering right now.",
+      );
     };
-    const outcome = await deposit(limited.env, { amount: AMOUNT });
+    const outcome = await deposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "waiting" });
-    expect((outcome as { message: string }).message).toMatch(/do not deposit again/);
-    expect(limited.solana.sent).toEqual([]);
-    expect(limited.record()?.pendingFund).toBeDefined();
-    expect(limited.events).toEqual(["sign", "journal:record"]);
+    expect(outcomeLine("deposit", outcome, 6)).toEqual({
+      tone: "warn",
+      text: "The deposit service is not answering right now. The payment may still go through, so do not deposit again: it is checked again when you come back, and nothing is sent twice.",
+    });
+    expect(world.solana.sent).toEqual([]);
+    expect(world.record()?.pendingFund).toBeDefined();
   });
 
   it("fails closed while the build pins no real sponsor: nothing is asked of the service or the wallet", async () => {

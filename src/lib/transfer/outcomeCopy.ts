@@ -79,6 +79,10 @@ const REFUSALS: Record<Refusal, string> = {
     "This transfer already finished or changed, perhaps in another tab. Nothing was sent.",
 };
 
+/** How a sponsored deposit's payment ends when the deposit service gave no answer, so whether it was sent is not known. */
+export const PAYMENT_MAY_LAND =
+  "The payment may still go through, so do not deposit again: it is checked again when you come back, and nothing is sent twice.";
+
 /** How a withdrawal that was sent but whose USDC has not reached the wallet yet begins. */
 export const ON_ITS_WAY = "The withdrawal was sent and is on its way to your wallet";
 
@@ -183,6 +187,9 @@ export function outcomeLine(
           outcome.message.startsWith(ARRIVAL_MANUAL) ||
           outcome.message.startsWith(ARRIVAL_MISSING))
       ) {
+        return { tone: "warn", text: outcome.message };
+      }
+      if (kind === "deposit" && outcome.message.endsWith(PAYMENT_MAY_LAND)) {
         return { tone: "warn", text: outcome.message };
       }
       return {

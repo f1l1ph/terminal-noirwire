@@ -34,7 +34,7 @@ export interface DepositTerms {
 }
 
 export type DepositSponsorErrorCode =
-  "UNREACHABLE" | "BAD_ANSWER" | "REFUSED" | "RATE_LIMITED" | "UNAVAILABLE";
+  "UNREACHABLE" | "BAD_ANSWER" | "REFUSED" | "RATE_LIMITED" | "PAUSED" | "UNAVAILABLE";
 
 /** The deposit service could not do what was asked. `message` is plain text safe to show, and says nothing was sent. */
 export class DepositSponsorError extends Error {
@@ -46,6 +46,14 @@ export class DepositSponsorError extends Error {
     this.code = code;
   }
 }
+
+/**
+ * Whether the service answered and did not sign: its refusals, rate limits and
+ * pauses are all given before it signs, so the transaction it was handed lacks
+ * the sponsor's signature as fee payer and can never land.
+ */
+export const declinedUnsigned = (error: DepositSponsorError) =>
+  error.code === "REFUSED" || error.code === "RATE_LIMITED" || error.code === "PAUSED";
 
 /** The deposit service as the transfers see it, so a test can fake it. */
 export interface DepositSponsorApi {
@@ -116,6 +124,7 @@ export function createDepositSponsorApi(options: DepositSponsorOptions): Deposit
     } catch {
       throw new DepositSponsorError("UNREACHABLE", UNREACHABLE);
     }
+    if (response.status === 429) throw new DepositSponsorError("RATE_LIMITED", RATE_LIMITED);
     let answer: unknown;
     try {
       answer = await response.json();
@@ -130,7 +139,8 @@ export function createDepositSponsorApi(options: DepositSponsorOptions): Deposit
         `The deposit service refused it: ${plainReason(reason.data.error)} Nothing was sent.`,
       );
     }
-    if (response.status === 429) throw new DepositSponsorError("RATE_LIMITED", RATE_LIMITED);
+    if (response.status === 503 && reason.success)
+      throw new DepositSponsorError("PAUSED", UNAVAILABLE);
     throw new DepositSponsorError("UNAVAILABLE", UNAVAILABLE);
   }
 
