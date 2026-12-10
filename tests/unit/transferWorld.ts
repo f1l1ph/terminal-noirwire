@@ -3,6 +3,7 @@ import {
   EPHEMERAL_SPL_TOKEN_PROGRAM_ID,
   delegateSpl,
   deriveShuttleWalletAta,
+  deriveTransferQueue,
   delegationRecordPdaFromDelegatedAccount,
   deriveVault,
   withdrawSpl,
@@ -62,6 +63,27 @@ export const USDC = 1_000_000n;
 /** The relay fee the fake service charges, 0.2 USDC. */
 export const RELAY_FEE = 200_000n;
 
+/** The program's instruction 37, as its IDL describes it: instruction 26's accounts and data, then the transfer queue of the mint and validator, and the fee. */
+function feeTakingWithdraw(
+  withdraw: TransactionInstruction,
+  mint: PublicKey,
+  validator: PublicKey,
+  feeAtoms: bigint,
+): TransactionInstruction {
+  const data = Buffer.alloc(withdraw.data.length + 8);
+  withdraw.data.copy(data);
+  data[0] = 37;
+  data.writeBigUInt64LE(feeAtoms, withdraw.data.length);
+  return new TransactionInstruction({
+    programId: withdraw.programId,
+    keys: [
+      ...withdraw.keys,
+      { pubkey: deriveTransferQueue(mint, validator)[0], isSigner: false, isWritable: false },
+    ],
+    data,
+  });
+}
+
 /**
  * A fake of the fee-sponsoring service that builds the real transactions with
  * the SDK, the sponsor paying and signing first. A test bends what it hands
@@ -113,24 +135,28 @@ export class FakePayments implements PaymentsApi {
             validator,
             payer: payer.publicKey,
             idempotent: true,
+            initAtasIfMissing:
+              kind === "withdraw" && (request as WithdrawRequest).feeBalance === "ephemeral",
             shuttleId,
           });
     const terms = this.terms();
     const ephemeralFee =
       kind === "withdraw" && (request as WithdrawRequest).feeBalance === "ephemeral";
-    let instructions = [
-      ...(ephemeralFee
-        ? []
-        : [
-            relayFeeInstruction(
-              associatedTokenAddress(owner, mint),
-              terms.feeAccount,
-              owner,
-              terms.feeAtoms,
-            ),
-          ]),
-      ...body,
-    ];
+    let instructions = ephemeralFee
+      ? body.map((instruction) =>
+          instruction.programId.equals(EPHEMERAL_SPL_TOKEN_PROGRAM_ID) && instruction.data[0] === 26
+            ? feeTakingWithdraw(instruction, mint, validator, terms.feeAtoms)
+            : instruction,
+        )
+      : [
+          relayFeeInstruction(
+            associatedTokenAddress(owner, mint),
+            terms.feeAccount,
+            owner,
+            terms.feeAtoms,
+          ),
+          ...body,
+        ];
     if (this.change) instructions = this.change(instructions);
     const blockhash = PublicKey.unique().toBase58();
     const lastValidBlockHeight = this.chain.height() + this.heightOffset + 150;
@@ -924,8 +950,8 @@ export function makeWorld(
       const instruction = Transaction.from(raw).instructions.find(
         (each) =>
           each.programId.equals(EPHEMERAL_SPL_TOKEN_PROGRAM_ID) &&
-          each.data.length === 45 &&
-          (each.data[0] === 24 || each.data[0] === 26),
+          ((each.data.length === 45 && (each.data[0] === 24 || each.data[0] === 26)) ||
+            (each.data.length === 53 && each.data[0] === 37)),
       );
       if (!instruction) throw new Error("the latest send has no shuttle");
       return shuttleAddress(depositKey.publicKey, pins.mint, instruction.data.readUInt32LE(1));

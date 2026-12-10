@@ -3,6 +3,7 @@ import {
   DELEGATION_PROGRAM_ID,
   EPHEMERAL_SPL_TOKEN_PROGRAM_ID,
   delegateSpl,
+  deriveTransferQueue,
   withdrawSpl,
 } from "@magicblock-labs/ephemeral-rollups-sdk";
 import {
@@ -27,8 +28,9 @@ export type SponsoredPlan =
   /**
    * The owner's balance in the rollup out to the wallet on Solana. With
    * `feeBalance` of `ephemeral` the relay fee comes out of the amount inside the
-   * rollup, so the transaction carries no payment of it on Solana: it is the
-   * same shuttle withdrawal and nothing leads it.
+   * rollup, so the transaction carries no payment of it on Solana: the shuttle
+   * withdrawal is the program's fee-taking form, which moves the pinned fee to
+   * the pinned validator's transfer queue and withdraws the rest.
    */
   | { kind: "withdraw"; atoms: bigint; feeBalance?: "base" | "ephemeral" };
 
@@ -61,6 +63,8 @@ const TOKEN_TRANSFER = 3;
 const SHUTTLE_SETUP = { discriminator: 24, length: 45 } as const;
 /** The same program's withdrawal through a shuttle. */
 const SHUTTLE_WITHDRAW = { discriminator: 26, length: 45 } as const;
+/** The same withdrawal followed by a fee the program pays out of the rollup balance into the transfer queue. */
+const SHUTTLE_WITHDRAW_WITH_FEE = { discriminator: 37, length: 53 } as const;
 const SIGNATURE_BYTES = 64;
 
 const sameBytes = (a: Uint8Array, b: Uint8Array) =>
@@ -101,13 +105,45 @@ function shuttleIdOf(
   return carrying.length === 1 ? carrying[0].data.readUInt32LE(1) : null;
 }
 
-/** The ephemeral token program's account setup instructions, the only ones the service may leave out when the account they make already exists. */
+/** The ephemeral token program's account setup instructions, the only ones the service may leave out when the account they make already exists, with the associated token program's create-if-missing of the owner's own token account. */
 const SETUP_INITIALIZE = 0;
 const SETUP_DELEGATE = 4;
+const CREATE_IDEMPOTENT = 1;
 
 const isSetup = (instruction: TransactionInstruction) =>
+  (instruction.programId.equals(EPHEMERAL_SPL_TOKEN_PROGRAM_ID) &&
+    (instruction.data[0] === SETUP_INITIALIZE || instruction.data[0] === SETUP_DELEGATE)) ||
+  (instruction.programId.equals(ASSOCIATED_TOKEN_PROGRAM) &&
+    instruction.data.length === 1 &&
+    instruction.data[0] === CREATE_IDEMPOTENT);
+
+const isShuttleWithdraw = (instruction: TransactionInstruction) =>
   instruction.programId.equals(EPHEMERAL_SPL_TOKEN_PROGRAM_ID) &&
-  (instruction.data[0] === SETUP_INITIALIZE || instruction.data[0] === SETUP_DELEGATE);
+  instruction.data.length === SHUTTLE_WITHDRAW.length &&
+  instruction.data[0] === SHUTTLE_WITHDRAW.discriminator;
+
+/**
+ * The SDK's shuttle withdrawal in the program's fee-taking form: the same
+ * accounts and data, then the transfer queue of the pinned mint and validator,
+ * which is where the program sends the fee, and the fee itself.
+ */
+function withRollupFee(
+  withdraw: TransactionInstruction,
+  mint: PublicKey,
+  validator: PublicKey,
+  feeAtoms: bigint,
+): TransactionInstruction {
+  const fee = Buffer.alloc(8);
+  fee.writeBigUInt64LE(feeAtoms);
+  const data = Buffer.concat([withdraw.data, fee]);
+  data[0] = SHUTTLE_WITHDRAW_WITH_FEE.discriminator;
+  const [queue] = deriveTransferQueue(mint, validator);
+  return new TransactionInstruction({
+    programId: withdraw.programId,
+    keys: [...withdraw.keys, { pubkey: queue, isSigner: false, isWritable: false }],
+    data,
+  });
+}
 
 /** `body` and every form of it with some of its setup instructions left out, each a whole list to be matched exactly. */
 function withSetupOmissions(body: TransactionInstruction[]): TransactionInstruction[][] {
@@ -152,10 +188,18 @@ async function expectedTransactions(
           validator,
           payer: relay.sponsor,
           idempotent: true,
+          initAtasIfMissing: plan.feeBalance === "ephemeral",
           shuttleId,
         });
-  const ephemeralFee = plan.kind === "withdraw" && plan.feeBalance === "ephemeral";
-  return withSetupOmissions(body).map((variant) => (ephemeralFee ? variant : [fee, ...variant]));
+  if (plan.kind === "withdraw" && plan.feeBalance === "ephemeral") {
+    const feeInRollup = body.map((instruction) =>
+      isShuttleWithdraw(instruction)
+        ? withRollupFee(instruction, mint, validator, relay.feeAtoms)
+        : instruction,
+    );
+    return withSetupOmissions(feeInRollup);
+  }
+  return withSetupOmissions(body).map((variant) => [fee, ...variant]);
 }
 
 const allowedPrograms = (): PublicKey[] => [
@@ -235,7 +279,10 @@ export function signedSponsoredRefusal(
  * - name the pinned validator (and, when it names one, the pinned rollup
  *   endpoint);
  * - lead with the one transfer the owner authorises directly, exactly the
- *   relay fee to the pinned fee account out of the owner's own token account;
+ *   relay fee to the pinned fee account out of the owner's own token account,
+ *   or, for a withdrawal whose fee comes out of the rollup, take no payment on
+ *   Solana and carry exactly the pinned fee to the pinned validator's transfer
+ *   queue inside the withdrawal itself;
  * - and equal, byte for byte, the message this build makes from the pinned
  *   program inputs, the owner, the mint, the validator and the amount, with
  *   the service's blockhash and shuttle number (the shuttle's accounts are
@@ -324,7 +371,11 @@ export async function sponsoredRefusal(
   }
   const shuttleId = shuttleIdOf(
     transaction.instructions,
-    plan.kind === "deposit" ? SHUTTLE_SETUP : SHUTTLE_WITHDRAW,
+    plan.kind === "deposit"
+      ? SHUTTLE_SETUP
+      : plan.feeBalance === "ephemeral"
+        ? SHUTTLE_WITHDRAW_WITH_FEE
+        : SHUTTLE_WITHDRAW,
   );
   if (shuttleId === null) return refuse("it names no single shuttle for the transfer");
   const candidates = await expectedTransactions(context, plan, shuttleId);
