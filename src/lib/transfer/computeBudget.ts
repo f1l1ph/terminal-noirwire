@@ -11,11 +11,13 @@ export const UNITS_PER_INSTRUCTION = 200_000;
 export const SPONSOR_MAX_COMPUTE_UNITS = 50_000;
 /**
  * The compute unit limit the sponsored transactions are built with. Measured
- * by simulation on mainnet, the wallet's payment uses 13,878 to 15,378 units and
- * the return 13,773, so this leaves room for a wallet to raise it into, up to
- * `SPONSOR_MAX_COMPUTE_UNITS`, for the assertions it appends.
+ * by simulation on mainnet, the wallet's payment to a new deposit key uses
+ * 20,026 units, and 30,978 once Phantom appends its Lighthouse assertion, while
+ * Phantom raises the limit by only about 1,000 to pay for it. The return uses
+ * 13,773. So the payment carries the assertion's room itself, and a wallet's
+ * own raise still stays under `SPONSOR_MAX_COMPUTE_UNITS`.
  */
-export const SPONSORED_COMPUTE_UNITS = 25_000;
+export const SPONSORED_COMPUTE_UNITS = 40_000;
 /** The most compute units a transaction may ask for. */
 export const MAX_COMPUTE_UNITS = 1_400_000;
 /** What the owner pays per compute unit, in micro-lamports, on top of the base fee: the least a transfer pays, and the price used when the recent fees cannot be read. */

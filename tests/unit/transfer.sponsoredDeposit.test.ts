@@ -49,7 +49,7 @@ const fundShape = (world: World, over: Partial<TransferShape> = {}): TransferSha
     key: world.depositKey.publicKey,
     sponsor: sponsorKey(world),
     decimals: 6,
-    units: 25_000,
+    units: 40_000,
     maxUnits: 50_000,
     microLamports: 50_000,
     ...over,
@@ -72,7 +72,7 @@ const fundInstructions = (
     ...over,
   });
 
-const budget = (units = 25_000, price = 50_000) => [
+const budget = (units = 40_000, price = 50_000) => [
   ComputeBudgetProgram.setComputeUnitLimit({ units }),
   ComputeBudgetProgram.setComputeUnitPrice({ microLamports: price }),
 ];
@@ -450,7 +450,7 @@ describe("the wallet's transaction", () => {
     });
     const limit = Buffer.alloc(5);
     limit[0] = 2;
-    limit.writeUInt32LE(25_000, 1);
+    limit.writeUInt32LE(40_000, 1);
     const price = Buffer.alloc(9);
     price[0] = 3;
     price.writeBigUInt64LE(50_000n, 1);
@@ -546,7 +546,7 @@ describe("the wallet's transaction", () => {
       reordered: [...budget(), good[0], good[2], good[1]],
       redirected: [...budget(), ...fundInstructions(world, { key: Keypair.generate().publicKey })],
       "higher limit": [...budget(200_000), ...good],
-      "higher price": [...budget(25_000, 60_000), ...good],
+      "higher price": [...budget(40_000, 60_000), ...good],
       "no budget": good,
     };
     for (const [name, instructions] of Object.entries(cases)) {
