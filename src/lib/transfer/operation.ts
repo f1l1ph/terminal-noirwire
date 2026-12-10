@@ -795,7 +795,13 @@ export async function sendSponsored(
     built,
     plan.request,
   );
-  if ("refusal" in judged) return notAllowed(judged.refusal);
+  if ("refusal" in judged) {
+    console.warn(
+      `The fee service built a ${built.kind} this app does not sign (${judged.refusal}), bound for ${built.sendTo}:`,
+      built.transactionBase64,
+    );
+    return notAllowed(judged.refusal);
+  }
   const { verified } = judged;
   if (!(await env.solana.isBlockhashValid(verified.blockhash, { commitment: "confirmed" })).value) {
     return refuse(
