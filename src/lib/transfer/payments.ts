@@ -1,5 +1,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { MAINNET_PINS, MAINNET_RELAY } from "../rollup/pins";
+import { rememberToken } from "../rollup/redact";
+import { base58Of } from "./send";
 
 /** What the app pins about the fee-sponsoring service, as keys: who pays and signs first, who is paid the relay fee, and what that fee and the smallest transfer are. */
 export interface RelayTerms {
@@ -91,13 +93,63 @@ export interface PaymentsApiOptions {
   cluster?: string;
   timeoutMs?: number;
   /**
-   * The bearer token for reads the service makes of the private rollup, when
-   * the request needs one. The launch routes (a gasless deposit, and a
-   * withdrawal whose fee is paid on Solana) build without it; it is kept in
-   * one place so a route that reads the rollup can supply it later without
-   * touching the calls.
+   * The service's login token for `owner`, sent with a withdrawal whose fee
+   * comes out of the rollup: the service reads the owner's rollup balance to
+   * build it, and on the private rollup that read needs the owner's own login,
+   * so without it every balance reads as zero. A deposit, and a withdrawal
+   * whose fee is paid on Solana, build without it.
    */
-  authorization?: () => Promise<string | undefined>;
+  authorization?: (owner: PublicKey) => Promise<string | undefined>;
+}
+
+/** Signs the service's login challenge for one key, refusing anything that is not one. */
+export type LoginSigner = (challenge: Uint8Array) => Promise<Uint8Array>;
+
+/**
+ * Logs `key` in to the service and returns its token: the service's challenge
+ * is signed by `sign`, which checks it is a sign-in naming this key and
+ * nothing else, and the signature is sent back in base58.
+ */
+export async function paymentsLogin(
+  key: PublicKey,
+  sign: LoginSigner,
+  options: Pick<PaymentsApiOptions, "fetch" | "baseUrl" | "cluster" | "timeoutMs"> = {},
+): Promise<string> {
+  const send = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const baseUrl = (options.baseUrl ?? MAINNET_RELAY.apiUrl).replace(/\/+$/, "");
+  const cluster = options.cluster ?? MAINNET_RELAY.cluster;
+  const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
+  const pubkey = key.toBase58();
+  const ask = async (url: string, init: RequestInit = {}): Promise<unknown> => {
+    try {
+      const response = await send(url, {
+        ...init,
+        signal: AbortSignal.timeout(timeoutMs),
+        credentials: "omit",
+      });
+      return response.ok ? await response.json() : null;
+    } catch {
+      throw new PaymentsError("UNREACHABLE", UNAVAILABLE);
+    }
+  };
+  const asked = await ask(
+    `${baseUrl}/v1/spl/challenge?${new URLSearchParams({ pubkey, cluster })}`,
+  );
+  if (!isRecord(asked) || typeof asked.challenge !== "string") {
+    throw new PaymentsError("LOGIN_FAILED", UNAVAILABLE);
+  }
+  const { challenge } = asked;
+  const signature = base58Of(await sign(new TextEncoder().encode(challenge)));
+  const answer = await ask(`${baseUrl}/v1/spl/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pubkey, challenge, signature, cluster }),
+  });
+  if (!isRecord(answer) || typeof answer.token !== "string" || answer.token === "") {
+    throw new PaymentsError("LOGIN_FAILED", UNAVAILABLE);
+  }
+  rememberToken(answer.token);
+  return answer.token;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -143,12 +195,17 @@ export function createPaymentsApi(options: PaymentsApiOptions = {}): PaymentsApi
   const cluster = options.cluster ?? MAINNET_RELAY.cluster;
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
 
-  async function build(path: string, body: Record<string, unknown>, atoms: bigint) {
+  async function build(
+    path: string,
+    body: Record<string, unknown>,
+    atoms: bigint,
+    loggedInAs?: PublicKey,
+  ) {
     if (atoms > BigInt(Number.MAX_SAFE_INTEGER)) {
       throw new PaymentsError("AMOUNT_TOO_LARGE", "That amount is too large. Nothing was sent.");
     }
     const headers: Record<string, string> = { "content-type": "application/json" };
-    const token = await options.authorization?.();
+    const token = loggedInAs ? await options.authorization?.(loggedInAs) : undefined;
     if (token) headers.authorization = `Bearer ${token}`;
     let response: Response;
     try {
@@ -212,6 +269,7 @@ export function createPaymentsApi(options: PaymentsApiOptions = {}): PaymentsApi
           initAtasIfMissing: false,
         },
         request.atoms,
+        request.feeBalance === "ephemeral" ? request.owner : undefined,
       ),
   };
 }
