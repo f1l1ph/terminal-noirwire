@@ -19,7 +19,14 @@ import type { TransferPins } from "./guard";
 import { createJournal, indexedDbStorage, type Journal } from "./journal";
 import { tryLockOwner } from "./lock";
 import { createTransferEnv, type ExchangePort, type TransferEnv } from "./operation";
-import { createPaymentsApi, mainnetRelayTerms, type PaymentsApi } from "./payments";
+import {
+  PaymentsError,
+  createPaymentsApi,
+  mainnetRelayTerms,
+  paymentsLogin,
+  type PaymentsApi,
+  type PaymentsApiOptions,
+} from "./payments";
 import { createDepositSponsorApi, type DepositSponsorApi } from "./depositSponsor";
 
 export { mainnetRelayTerms };
@@ -126,6 +133,34 @@ export function signedInAsKey(key: Keypair, rollupRpcUrl: string): () => Promise
     }));
 }
 
+/**
+ * The fee service's login for the deposit key and for no other owner, so the
+ * service can read the key's rollup balance when the key withdraws it. The
+ * key signs only a sign-in challenge naming itself, the same check its rollup
+ * sign-in makes; the wallet is never asked.
+ */
+export function depositKeyLogin(
+  key: Keypair,
+  options: Pick<PaymentsApiOptions, "fetch" | "baseUrl" | "cluster" | "timeoutMs"> = {},
+): (owner: PublicKey) => Promise<string | undefined> {
+  return async (owner) => {
+    if (!owner.equals(key.publicKey)) return undefined;
+    return paymentsLogin(
+      key.publicKey,
+      async (challenge) => {
+        if (!isSignInChallenge(challenge, key.publicKey)) {
+          throw new PaymentsError(
+            "NOT_A_SIGN_IN",
+            "The fee service asked the deposit key to sign something that is not a sign-in, so nothing was signed. Nothing was sent.",
+          );
+        }
+        return nacl.sign.detached(challenge, key.secretKey);
+      },
+      options,
+    );
+  };
+}
+
 const browserClock: Clock = {
   now: () => Date.now(),
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -182,7 +217,8 @@ export async function createMainnetTransferEnv(parts: MainnetTransferParts): Pro
     exchange: port,
     withdrawByKey: parts.withdrawByKey,
     ownerAuth,
-    payments: parts.payments ?? createPaymentsApi(),
+    payments:
+      parts.payments ?? createPaymentsApi({ authorization: depositKeyLogin(parts.depositKey) }),
     depositSponsor,
     journal: parts.journal ?? createJournal(indexedDbStorage()),
     lock: (owner) => tryLockOwner(owner),

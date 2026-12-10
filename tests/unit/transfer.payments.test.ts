@@ -70,16 +70,26 @@ describe("the fee service client", () => {
     });
   });
 
-  it("sends a bearer token only when it is given one", async () => {
-    const without = answering(200, built);
-    await createPaymentsApi({ fetch: without.fetcher }).deposit(request);
-    expect(without.calls[0].init.headers).not.toHaveProperty("authorization");
-    const withToken = answering(200, built);
-    await createPaymentsApi({
-      fetch: withToken.fetcher,
-      authorization: async () => "owner.token",
-    }).deposit(request);
-    expect(withToken.calls[0].init.headers).toMatchObject({ authorization: "Bearer owner.token" });
+  it("sends the owner's login token only with a withdrawal whose fee comes out of the rollup", async () => {
+    const asked: string[] = [];
+    const authorization = async (who: PublicKey) => {
+      asked.push(who.toBase58());
+      return "owner.token";
+    };
+    const deposit = answering(200, built);
+    await createPaymentsApi({ fetch: deposit.fetcher, authorization }).deposit(request);
+    expect(deposit.calls[0].init.headers).not.toHaveProperty("authorization");
+    const onSolana = answering(200, { ...built, kind: "withdraw" });
+    await createPaymentsApi({ fetch: onSolana.fetcher, authorization }).withdraw(request);
+    expect(onSolana.calls[0].init.headers).not.toHaveProperty("authorization");
+    expect(asked).toEqual([]);
+    const inRollup = answering(200, { ...built, kind: "withdraw" });
+    await createPaymentsApi({ fetch: inRollup.fetcher, authorization }).withdraw({
+      ...request,
+      feeBalance: "ephemeral",
+    });
+    expect(inRollup.calls[0].init.headers).toMatchObject({ authorization: "Bearer owner.token" });
+    expect(asked).toEqual([owner.toBase58()]);
   });
 
   it("gives every failure as a PaymentsError with plain words and no address", async () => {
