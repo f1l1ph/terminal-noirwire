@@ -67,16 +67,24 @@ describe("the deposit service client", () => {
     expect((refused as Error).message).toBe(
       "The deposit service refused it: The amount is too small. Nothing was sent.",
     );
-    for (const [status, code] of [
-      [429, "RATE_LIMITED"],
-      [503, "UNAVAILABLE"],
+    for (const [status, body, code] of [
+      [429, { error: "x" }, "RATE_LIMITED"],
+      [503, { error: "x" }, "PAUSED"],
+      [503, {}, "UNAVAILABLE"],
+      [502, { error: "x" }, "UNAVAILABLE"],
     ] as const) {
-      const error = await api(reply(status, { error: "x" }))
+      const error = await api(reply(status, body))
         .sponsor(sponsor, "tx")
         .catch((caught: unknown) => caught);
       expect((error as DepositSponsorError).code).toBe(code);
       expect((error as Error).message).toMatch(/Nothing was sent/);
     }
+    const htmlLimited = (async () =>
+      new Response("<html>slow down</html>", { status: 429 })) as unknown as typeof fetch;
+    const limited = await api(htmlLimited)
+      .sponsor(sponsor, "tx")
+      .catch((caught: unknown) => caught);
+    expect((limited as DepositSponsorError).code).toBe("RATE_LIMITED");
     const down = (async () => {
       throw new Error("offline");
     }) as unknown as typeof fetch;
