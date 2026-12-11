@@ -1,6 +1,7 @@
 import "../bufferBigInt";
 import {
   EPHEMERAL_SPL_TOKEN_PROGRAM_ID,
+  createClosePermissionInstruction,
   delegateEataPermissionIx,
   delegateEphemeralAtaIx,
   delegateSpl,
@@ -63,6 +64,8 @@ export type TransferShape =
   | { kind: "exit"; atoms: bigint }
   /** Making the owner's rollup token account. */
   | { kind: "setup" }
+  /** The owner closing the permission account of their own rollup balance, which makes the balance public: no token account is named and no USDC moves. */
+  | { kind: "balance-public" }
   /** The owner's tokens paid to the deposit key's token account, with `lamports` of SOL (none when 0) for the key's own fees and rent: the one transaction the wallet signs, with the owner its only signer. */
   | { kind: "key-fund"; atoms: bigint; key: PublicKey; decimals: number; lamports: number }
   /**
@@ -325,6 +328,16 @@ async function expectedTransactions(
           delegateEphemeralAtaIx(owner, balance, pins.validator),
         ]),
         withComputeBudget([delegateEphemeralAtaIx(owner, balance, pins.validator)]),
+      ];
+    case "balance-public":
+      return [
+        withComputeBudget([
+          createClosePermissionInstruction({
+            payer: owner,
+            authority: [owner, true],
+            permissionedAccount: [balance, false],
+          }),
+        ]),
       ];
     case "move": {
       const variants = [false, true].flatMap((vault) => [

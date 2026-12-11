@@ -47,6 +47,9 @@ const EXIT_INSTRUCTIONS = 4;
 /** The most a key-signed transaction of up to two instructions of its own (the payment back to the wallet, with the making of the wallet's token account) costs in fees at the dearest priority: what the deposit key keeps for a later payment back to the wallet, and more than a sweep of its SOL costs. */
 export const MAX_KEY_TRANSFER_FEE_LAMPORTS =
   BASE_FEE_LAMPORTS + priorityLamportsFor(computeUnitsFor(2));
+/** The most the owner's closing of their balance's permission account costs in fees, in lamports, at the dearest priority: one instruction of its own, with the rent it frees paid back to the owner. */
+export const CLOSE_PERMISSION_FEE_LAMPORTS =
+  BASE_FEE_LAMPORTS + priorityLamportsFor(computeUnitsFor(1));
 /** The least SOL worth a transaction to send the owner back from the deposit key. */
 export const SWEEP_MIN_LAMPORTS = 100_000;
 
