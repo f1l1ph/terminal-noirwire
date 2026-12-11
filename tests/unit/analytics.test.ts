@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildVersion,
+  classifyUncaughtError,
   EVENT_SCHEMA,
   resetAppErrors,
   resetTrackOnce,
@@ -89,6 +90,17 @@ describe("sanitizeEventData", () => {
       reason: "other",
       v: "dev",
     });
+  });
+
+  it("counts where the deposit form was opened from, and nothing else about it", () => {
+    expect(sanitizeEventData("deposit_opened", { from: "ticket" }, "dev")).toEqual({
+      from: "ticket",
+      v: "dev",
+    });
+    expect(
+      sanitizeEventData("deposit_opened", { from: "https://x.test", amount: "25" }, "dev"),
+    ).toEqual({ from: "other", v: "dev" });
+    expect(Object.keys(EVENT_SCHEMA.deposit_opened)).toEqual(["from"]);
   });
 
   it("drops an unknown key and leaves an omitted one out", () => {
@@ -192,6 +204,65 @@ describe("whenTrackerReady", () => {
     page.umami = { track: vi.fn() };
     vi.advanceTimersByTime(5_000);
     expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("classifyUncaughtError", () => {
+  const PAGE = "https://terminal.example";
+
+  it("calls a ResizeObserver notice a resize loop whatever file it names", () => {
+    expect(
+      classifyUncaughtError(
+        "ResizeObserver loop completed with undelivered notifications.",
+        `${PAGE}/_next/a.js`,
+        PAGE,
+      ),
+    ).toBe("resize_loop");
+  });
+
+  it("recognises each extension protocol", () => {
+    for (const protocol of [
+      "chrome-extension",
+      "moz-extension",
+      "safari-extension",
+      "safari-web-extension",
+    ]) {
+      expect(classifyUncaughtError("boom", `${protocol}://abc/inject.js`, PAGE)).toBe("extension");
+    }
+  });
+
+  it("calls a hidden error opaque: the browser's placeholder message or no file", () => {
+    expect(classifyUncaughtError("Script error.", "", PAGE)).toBe("opaque");
+    expect(classifyUncaughtError("Script error.", "https://cdn.test/x.js", PAGE)).toBe("opaque");
+    expect(classifyUncaughtError("boom", "", PAGE)).toBe("opaque");
+    expect(classifyUncaughtError("boom", "not a url", PAGE)).toBe("opaque");
+  });
+
+  it("tells this page's own files from another origin's", () => {
+    expect(classifyUncaughtError("boom", `${PAGE}/_next/a.js`, PAGE)).toBe("own_code");
+    expect(classifyUncaughtError("boom", "https://cdn.test/x.js", PAGE)).toBe("cross_origin");
+    expect(classifyUncaughtError("boom", "http://terminal.example/a.js", PAGE)).toBe(
+      "cross_origin",
+    );
+  });
+});
+
+describe("the source of an uncaught error", () => {
+  it("is sent with an uncaught error, and never with another kind", () => {
+    const umamiTrack = vi.fn();
+    vi.stubGlobal("window", { umami: { track: umamiTrack } });
+    trackAppError("uncaught", "extension");
+    trackAppError("rejection", "own_code");
+    expect(umamiTrack.mock.calls).toEqual([
+      ["app_error", { kind: "uncaught", source: "extension", v: "dev" }],
+      ["app_error", { kind: "rejection", v: "dev" }],
+    ]);
+  });
+
+  it("is turned into other when it is not on the list", () => {
+    expect(
+      sanitizeEventData("app_error", { kind: "uncaught", source: "https://x.test/a.js" }, "dev"),
+    ).toEqual({ kind: "uncaught", source: "other", v: "dev" });
   });
 });
 

@@ -6,7 +6,6 @@ export const HEALTH_POLL_MS = 15_000;
 const HEALTH_MAX_DELAY_MS = 120_000;
 const HEALTH_TIMEOUT_MS = 8_000;
 const SERVICE_NOT_READY = 503;
-const MAX_REASON_LENGTH = 200;
 
 /** Shown beside the order ticket while the market maker has no quotes up. */
 export const TRADING_PAUSED_NOTICE =
@@ -36,24 +35,10 @@ export const CLOSING_WHILE_PAUSED_NOTE =
 export const NON_RESTING_ORDERS_PAUSED_REASON =
   "This order fills now or cancels, and nothing can fill while trading is paused.";
 
-/** The market maker has no quotes up. `reason` is the service's own words, kept only when they read as plain text. */
-export interface TradingPause {
-  reason: string | null;
-}
-
-const PLAIN_TEXT = /^[A-Za-z0-9 .,:;'()%/_+-]+$/;
-
-/** The service's reason when it reads as a plain sentence, null for anything else (markup, braces, a stack trace, an empty or very long text). */
-export function plainHealthReason(reason: string | undefined): string | null {
-  const text = reason?.trim();
-  if (!text || text.length > MAX_REASON_LENGTH || !PLAIN_TEXT.test(text)) return null;
-  return text;
-}
-
 /**
- * Asks the public health route whether the market maker has quotes up. Null
+ * Asks the public health route whether the market maker has quotes up. False
  * when it does, or when the service says nothing about it (it is asleep, or
- * not a service that reports it); a pause otherwise. Throws when the service
+ * not a service that reports it); true otherwise. Throws when the service
  * cannot be reached or answers something unexpected, so the caller can wait
  * longer before asking again. The route answers 503 with the same body while
  * the service is starting up, which still carries what we read.
@@ -61,7 +46,7 @@ export function plainHealthReason(reason: string | undefined): string | null {
 export async function fetchTradingPause(
   baseUrl: string,
   fetchFn: typeof fetch = (input, init) => fetch(input, init),
-): Promise<TradingPause | null> {
+): Promise<boolean> {
   const response = await fetchFn(`${baseUrl}/v1/health`, {
     headers: { accept: "application/json" },
     signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
@@ -70,8 +55,7 @@ export async function fetchTradingPause(
     throw new Error(`health answered ${response.status}`);
   }
   const { trading } = healthResponseSchema.parse(await response.json());
-  if (!trading || trading.ready) return null;
-  return { reason: plainHealthReason(trading.reason) };
+  return trading !== undefined && !trading.ready;
 }
 
 /** How long to wait before the next ask: the poll gap, doubled for each answer in a row that failed, up to a ceiling. */

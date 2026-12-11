@@ -4,7 +4,6 @@ import {
   healthPollDelayMs,
   HEALTH_POLL_MS,
   pauseStopsOrder,
-  plainHealthReason,
 } from "@/lib/trading/tradingHealth";
 
 function answering(status: number, body: unknown): typeof fetch {
@@ -17,33 +16,24 @@ function answering(status: number, body: unknown): typeof fetch {
 const BASE = { ok: true, venue: "rollup", network: "mainnet" };
 
 describe("fetchTradingPause", () => {
-  it("is null while the market maker has quotes up", async () => {
+  it("is false while the market maker has quotes up", async () => {
     const answer = await fetchTradingPause(
       "http://sim.test",
       answering(200, { ...BASE, trading: { ready: true } }),
     );
-    expect(answer).toBeNull();
+    expect(answer).toBe(false);
   });
 
-  it("is null when the service reports nothing about trading, as when it is asleep", async () => {
-    expect(await fetchTradingPause("http://sim.test", answering(200, BASE))).toBeNull();
+  it("is false when the service reports nothing about trading, as when it is asleep", async () => {
+    expect(await fetchTradingPause("http://sim.test", answering(200, BASE))).toBe(false);
   });
 
-  it("is a pause with the service's reason when that reads as plain text", async () => {
-    const reason = "NSOL-PERP maker has had no quotes resting for 761 s: its last quotes expired";
+  it("is true when the market maker has no quotes up, whatever reason the service gives", async () => {
     const answer = await fetchTradingPause(
       "http://sim.test",
-      answering(200, { ...BASE, trading: { ready: false, reason } }),
+      answering(200, { ...BASE, trading: { ready: false, reason: "keeper says no" } }),
     );
-    expect(answer).toEqual({ reason });
-  });
-
-  it("is a pause without a reason when the reason is not plain text", async () => {
-    const answer = await fetchTradingPause(
-      "http://sim.test",
-      answering(200, { ...BASE, trading: { ready: false, reason: 'Error: {"code":-32000}' } }),
-    );
-    expect(answer).toEqual({ reason: null });
+    expect(answer).toBe(true);
   });
 
   it("reads the body of a 503, which the route sends while the service is not fully ready", async () => {
@@ -51,7 +41,7 @@ describe("fetchTradingPause", () => {
       "http://sim.test",
       answering(503, { ...BASE, ok: false, trading: { ready: false } }),
     );
-    expect(answer).toEqual({ reason: null });
+    expect(answer).toBe(true);
   });
 
   it("asks the public health route", async () => {
@@ -74,24 +64,6 @@ describe("fetchTradingPause", () => {
         throw new TypeError("network");
       }) as unknown as typeof fetch),
     ).rejects.toThrow();
-  });
-});
-
-describe("plainHealthReason", () => {
-  it("keeps a plain sentence", () => {
-    expect(plainHealthReason("maker stopped: daily loss limit reached")).toBe(
-      "maker stopped: daily loss limit reached",
-    );
-  });
-
-  it("drops anything that is empty, long, or carries markup or structure", () => {
-    expect(plainHealthReason(undefined)).toBeNull();
-    expect(plainHealthReason("   ")).toBeNull();
-    expect(plainHealthReason("a".repeat(201))).toBeNull();
-    expect(plainHealthReason("<b>stopped</b>")).toBeNull();
-    expect(plainHealthReason('{"reason":"stopped"}')).toBeNull();
-    expect(plainHealthReason("line one\nline two")).toBeNull();
-    expect(plainHealthReason("see `logs` at https://x.test/a?b=c")).toBeNull();
   });
 });
 

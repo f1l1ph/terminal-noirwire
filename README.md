@@ -136,6 +136,7 @@ prices, sizes, order side, positions, invite codes or error text.
 | `account_funded`        |                                                                         | setup step done, once per page load                                      |
 | `invite_asked`          |                                                                         | the gate asked for an invite code, once per page load                    |
 | `account_open_result`   | `result`: `opened`, `alreadyOpen`, `refused`, `notSent`, `notAvailable` | an open-account attempt came back                                        |
+| `deposit_opened`        | `from`: `ticket`, `account`                                             | the deposit form was opened                                              |
 | `deposit_submitted`     |                                                                         | a deposit started                                                        |
 | `deposit_result`        | `result`: a transfer status, `storage_refused` or `error`               | a deposit ended                                                          |
 | `deposit_below_minimum` |                                                                         | the typed amount was under the first-deposit minimum, once per page load |

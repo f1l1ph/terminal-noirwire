@@ -27,6 +27,7 @@ import {
 } from "@/lib/market-data/reference-history";
 import { useReferenceHistory } from "@/lib/market-data/useReferenceHistory";
 import type { Candle, MarketInfo, PublicFill } from "@/lib/market-data/types";
+import { observeResizeNextFrame } from "@/lib/resizeFrame";
 import type { LimitLine } from "@/lib/trading/limitLine";
 import { tripwireLine } from "@/lib/trading/tripwire";
 import { useTripwireMood } from "@/components/TripwireContext";
@@ -213,15 +214,14 @@ export function MarketChart({
     areaRef.current = area;
     candleRef.current = candleSeries;
 
-    const resizeObserver = new ResizeObserver((entries) => {
+    const stopResizing = observeResizeNextFrame([container], (entries) => {
       const entry = entries[0];
       if (!entry) return;
       chart.resize(entry.contentRect.width, entry.contentRect.height);
     });
-    resizeObserver.observe(container);
 
     return () => {
-      resizeObserver.disconnect();
+      stopResizing();
       chart.remove();
       chartRef.current = null;
       areaRef.current = null;
@@ -415,7 +415,7 @@ export function MarketChart({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 px-1 pb-1">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pb-1 sm:flex-nowrap">
         <div className="flex gap-1" role="group" aria-label="Chart period">
           {HISTORY_RANGES.map((option) => (
             <button
@@ -429,7 +429,10 @@ export function MarketChart({
             </button>
           ))}
         </div>
-        <span className="text-faint min-w-0 truncate pl-1 text-[11px]" title={caption}>
+        <span
+          className="text-faint order-last min-w-0 basis-full pl-1 text-[11px] sm:order-none sm:basis-auto sm:truncate"
+          title={caption}
+        >
           {caption}
         </span>
         <div className="ml-auto flex shrink-0 gap-1" role="group" aria-label="Chart style">

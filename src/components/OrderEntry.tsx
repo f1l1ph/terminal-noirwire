@@ -3,7 +3,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { track, trackOnce, type OrderBlockReason } from "@/lib/analytics";
 import { failureReasonOf } from "@/lib/failureReason";
-import { formatDecimal, formatMoney, formatRelativeAge, UNAVAILABLE } from "@/lib/format";
+import {
+  formatDecimal,
+  formatFee,
+  formatMoney,
+  formatRelativeAge,
+  UNAVAILABLE,
+} from "@/lib/format";
 import { ageMs, isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
 import { priceDecimalsOf, sizeDecimalsOf } from "@/lib/market-data/precision";
 import type { MarketInfo } from "@/lib/market-data/types";
@@ -59,7 +65,6 @@ import {
   NON_RESTING_ORDERS_PAUSED_REASON,
   pauseStopsOrder,
   TRADING_PAUSED_NOTICE,
-  type TradingPause,
 } from "@/lib/trading/tradingHealth";
 import type { PlacedOrderOutcome } from "@/lib/trading/useTrading";
 import type { UnknownHold } from "@/lib/rollup/accountMemory";
@@ -186,9 +191,12 @@ export function OrderEntry({
   limits,
   limitsState = "ready",
   exposureUnreadable = false,
-  tradingPause = null,
+  tradingPaused = false,
   onLimitLineChange,
+  onRequestDeposit = null,
 }: {
+  /** Given only where deposits are open: with no funds on mainnet the primary button then opens the deposit form. */
+  onRequestDeposit?: (() => void) | null;
   /** Told the draft limit price and side while the form is a limit order with a valid price, null otherwise; the chart draws it. */
   onLimitLineChange?: (line: LimitLine | null) => void;
   market: MarketInfo | undefined;
@@ -265,7 +273,7 @@ export function OrderEntry({
   /** The account holds exposure in a market this terminal cannot read: orders that could add risk are off. */
   exposureUnreadable?: boolean;
   /** The market maker has no quotes up: only an order that can rest is accepted, and the ticket says so. Null when trading is not known to be paused. */
-  tradingPause?: TradingPause | null;
+  tradingPaused?: boolean;
 }) {
   const mainnet = isMainnetBuild();
   const testCopy = mainnet ? null : TEST_ONLY_COPY;
@@ -485,7 +493,7 @@ export function OrderEntry({
   const reduceOnlyLimit = orderType === "limit" && isPerp && reduceOnly;
   const canRest = orderCanRest(orderType, makersListed, isPerp && reduceOnly);
   const closing = isPerp && reduceOnly;
-  const pausedBlock = pauseStopsOrder(tradingPause !== null, { canRest, reduceOnly: closing });
+  const pausedBlock = pauseStopsOrder(tradingPaused, { canRest, reduceOnly: closing });
   const pausedReason =
     orderType === "market" ? MARKET_ORDERS_PAUSED_REASON : NON_RESTING_ORDERS_PAUSED_REASON;
   const draft: NewOrderInput | null = market
@@ -602,6 +610,7 @@ export function OrderEntry({
     Number.isFinite(priceNumber) &&
     (side === "buy" ? priceNumber < markNumber : priceNumber > markNumber);
 
+  const unroundedFee = estimate ? fromFixedPoint(estimate.fee, 9) : "0";
   const summaryRows: SummaryRow[] | null = estimateDisplay
     ? [
         {
@@ -611,7 +620,7 @@ export function OrderEntry({
         ...(isPerp
           ? [
               {
-                label: "Margin used",
+                label: "Margin held",
                 value: money(
                   funds ? fromFixedPoint(funds.marginQuote, 2) : estimateDisplay.initialMargin,
                 ),
@@ -620,7 +629,7 @@ export function OrderEntry({
           : []),
         {
           label: "Fee",
-          value: restsPassively ? "None while it rests" : money(estimateDisplay.fee),
+          value: restsPassively ? "None while it rests" : formatFee(unroundedFee, quoteUnit),
         },
         ...(orderType === "market" && priceText
           ? [
@@ -689,6 +698,7 @@ export function OrderEntry({
     Number(availableQuote) <= 0 &&
     !(isSpotSell && Number(availableBase) > 0) &&
     !closesOpenPosition;
+  const depositOffered = noFunds && !testCopy && onRequestDeposit !== null;
 
   // Spot buy, this browser's spot quote balance is empty, but there is
   // collateral to move: the primary action becomes "Move funds to spot"
@@ -773,7 +783,9 @@ export function OrderEntry({
     if (noFunds) {
       if (!testCopy) {
         return {
-          text: `Deposit ${quoteUnit || "funds"} to trade`,
+          text: depositOffered
+            ? `Add ${quoteUnit || "USDC"} to place an order`
+            : `Deposit ${quoteUnit || "funds"} to trade`,
           tone: "neutral",
           code: "no_funds",
         };
@@ -1057,6 +1069,10 @@ export function OrderEntry({
       setShowTransfer(true);
       return;
     }
+    if (depositOffered) {
+      onRequestDeposit?.();
+      return;
+    }
     if (noFunds && !grantAlreadyUsed && !noFaucet && offersTestFunds(mainnet)) {
       setFunding(true);
       setFundMessage(null);
@@ -1178,6 +1194,10 @@ export function OrderEntry({
     primaryLabel = "Confirming on chain…";
     primaryClass = btnGhost;
     primaryDisabled = true;
+  } else if (depositOffered) {
+    primaryLabel = "Deposit USDC";
+    primaryClass = btnPrimary;
+    primaryDisabled = false;
   } else if (noFunds && (grantAlreadyUsed || !testCopy)) {
     // Nowhere left to ask for funds: the reason line under the button says
     // so, and the action stays the ordinary, disabled order button.
@@ -1228,17 +1248,16 @@ export function OrderEntry({
           value={orderType}
           onChange={(event) => setOrderType(event.target.value as "market" | "limit")}
         >
-          <option value="market" disabled={tradingPause !== null && !closing}>
+          <option value="market" disabled={tradingPaused && !closing}>
             Market
           </option>
           <option value="limit">Limit</option>
         </select>
       </div>
 
-      {tradingPause && (
+      {tradingPaused && (
         <div role="status" className="text-warning bg-surface-raised rounded-tile p-2 text-[12px]">
           <p>{TRADING_PAUSED_NOTICE}</p>
-          {tradingPause.reason && <p className="text-dim mt-1">{tradingPause.reason}</p>}
           {closing && <p className="mt-1">{CLOSING_WHILE_PAUSED_NOTE}</p>}
         </div>
       )}
@@ -1469,7 +1488,7 @@ export function OrderEntry({
 
       <OrderSummary rows={summaryRows} />
 
-      <div className="bg-surface sticky bottom-0 z-10 -mx-3 mt-auto -mb-3 flex flex-col gap-2 px-3 pt-2 pb-3">
+      <div className="bg-surface max-[899px]:border-line-subtle max-[899px]:before:from-surface sticky bottom-0 z-10 -mx-3 mt-auto -mb-3 flex flex-col gap-2 px-3 pt-2 pb-3 max-[899px]:border-t max-[899px]:before:pointer-events-none max-[899px]:before:absolute max-[899px]:before:inset-x-0 max-[899px]:before:bottom-full max-[899px]:before:h-6 max-[899px]:before:bg-linear-to-t max-[899px]:before:to-transparent">
         <button
           type="button"
           className={`${primaryClass} h-12 w-full text-[14px]`}

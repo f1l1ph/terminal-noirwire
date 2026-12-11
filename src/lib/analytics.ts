@@ -55,6 +55,43 @@ export const STOP_ANSWERS = [
 ] as const;
 export type StopAnswer = (typeof STOP_ANSWERS)[number];
 
+export const ERROR_SOURCES = [
+  "resize_loop",
+  "extension",
+  "opaque",
+  "cross_origin",
+  "own_code",
+] as const;
+export type ErrorSource = (typeof ERROR_SOURCES)[number];
+
+const EXTENSION_PROTOCOLS = [
+  "chrome-extension:",
+  "moz-extension:",
+  "safari-extension:",
+  "safari-web-extension:",
+];
+
+/** Where an uncaught error came from, from the error event's message and file and the page's own origin; nothing else about it is kept. */
+export function classifyUncaughtError(
+  message: string,
+  filename: string,
+  pageOrigin: string,
+): ErrorSource {
+  if (message.startsWith("ResizeObserver loop")) return "resize_loop";
+  let url: URL | null = null;
+  try {
+    url = filename === "" ? null : new URL(filename);
+  } catch {
+    url = null;
+  }
+  if (url && EXTENSION_PROTOCOLS.includes(url.protocol)) return "extension";
+  if (message === "Script error." || url === null) return "opaque";
+  return url.origin === pageOrigin ? "own_code" : "cross_origin";
+}
+
+export const DEPOSIT_SOURCES = ["ticket", "account"] as const;
+export type DepositSource = (typeof DEPOSIT_SOURCES)[number];
+
 export const APP_ERROR_KINDS = ["route_boundary", "uncaught", "rejection"] as const;
 export type AppErrorKind = (typeof APP_ERROR_KINDS)[number];
 
@@ -96,6 +133,7 @@ export const EVENT_SCHEMA = {
   account_funded: {},
   invite_asked: {},
   account_open_result: { result: OPEN_RESULTS },
+  deposit_opened: { from: DEPOSIT_SOURCES },
   deposit_submitted: {},
   deposit_result: { result: DEPOSIT_RESULTS, reason: FAILURE_REASONS },
   deposit_below_minimum: {},
@@ -111,7 +149,7 @@ export const EVENT_SCHEMA = {
   setup_step_done: { step: SETUP_STEPS, how: STEP_HOW },
   setup_action: { step: SETUP_STEPS },
   setup_failed: { step: SETUP_STEPS, reason: FAILURE_REASONS, took: TOOK_BUCKETS },
-  app_error: { kind: APP_ERROR_KINDS },
+  app_error: { kind: APP_ERROR_KINDS, source: ERROR_SOURCES },
 } as const satisfies Record<string, Record<string, readonly string[]>>;
 
 export type AnalyticsEvent = keyof typeof EVENT_SCHEMA;
@@ -212,11 +250,11 @@ export function resetTrackOnce(): void {
 const MAX_APP_ERRORS_PER_LOAD = 3;
 let appErrorsSent = 0;
 
-/** Counts an app error by kind only, at most three per page load, so a loop of errors cannot flood the counts. */
-export function trackAppError(kind: AppErrorKind): void {
+/** Counts an app error by kind only (and, for an uncaught one, where it came from), at most three per page load, so a loop of errors cannot flood the counts. */
+export function trackAppError(kind: AppErrorKind, source?: ErrorSource): void {
   if (appErrorsSent >= MAX_APP_ERRORS_PER_LOAD) return;
   appErrorsSent += 1;
-  track("app_error", { kind });
+  track("app_error", kind === "uncaught" && source ? { kind, source } : { kind });
 }
 
 /** Forgets the app errors counted so far. Tests only. */

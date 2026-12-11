@@ -21,7 +21,7 @@ test.describe("First minute: wallet, funds, a filled market long", () => {
     await shot(page, "03-funded");
 
     await page.getByLabel("Amount (nUSD)").fill("200");
-    await expect(page.getByRole("term").filter({ hasText: "Margin used" })).toBeVisible();
+    await expect(page.getByRole("term").filter({ hasText: "Margin held" })).toBeVisible();
 
     await page.getByRole("button", { name: "Place test long", exact: true }).first().click();
     const dialog = page.getByRole("dialog", { name: "Confirm order" });

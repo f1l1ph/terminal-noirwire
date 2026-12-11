@@ -37,6 +37,13 @@ export function formatMoney(value: string | number, quoteSymbol: string, decimal
   return quoteSymbol ? `${formatted} ${quoteSymbol}` : formatted;
 }
 
+/** A fee in the quote token; a real fee under one cent reads "Under 0.01", never as zero. Pass it unrounded. */
+export function formatFee(value: string | number, quoteSymbol: string): string {
+  const num = toNumber(value);
+  if (num > 0 && num < 0.01) return quoteSymbol ? `Under 0.01 ${quoteSymbol}` : "Under 0.01";
+  return formatMoney(value, quoteSymbol);
+}
+
 /** Below 1 s in whole milliseconds, at or above 1 s in seconds to two decimals. */
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return UNAVAILABLE;

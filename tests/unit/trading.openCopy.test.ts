@@ -310,8 +310,8 @@ describe("gate refusals", () => {
 });
 
 describe("depositHelp", () => {
-  it("points to the Funds section only when deposits are open", () => {
-    expect(depositHelp(true)).toContain("Funds section");
+  it("asks for USDC only when deposits are open", () => {
+    expect(depositHelp(true)).toContain("Deposit USDC");
   });
 
   it("makes no claim about fees or SOL, which depend on the deployment and the wallet's account", () => {
@@ -370,8 +370,7 @@ describe("the invite code", () => {
 });
 
 describe("the deposit step on both layouts", () => {
-  it("names the Funds section of the account panel, not a place below the chart", () => {
-    expect(depositHelp(true)).toContain("in the Funds section of your account panel");
-    expect(depositHelp(true)).not.toContain("below the chart");
+  it("sends the visitor to no place the layout may not have", () => {
+    expect(depositHelp(true)).not.toMatch(/below the chart|Funds section|account panel/);
   });
 });

@@ -131,8 +131,8 @@ export const healthResponseSchema = z.object({
   ok: z.boolean(),
   venue: z.string(),
   network: z.string(),
-  /** Present only while the service is awake: whether its market maker has quotes up, and why not when it has none. */
-  trading: z.object({ ready: z.boolean(), reason: z.string().optional() }).optional(),
+  /** Present only while the service is awake: whether its market maker has quotes up. */
+  trading: z.object({ ready: z.boolean() }).optional(),
 });
 
 const wsActivitySchema = z.object({ orders: z.number(), fills: z.number(), volume: z.string() });

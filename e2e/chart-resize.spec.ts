@@ -14,13 +14,15 @@ import { center, dragMouse, sashBetween } from "./support/dockview";
 const TOLERANCE_PX = 4;
 
 async function settle(page: Page): Promise<void> {
-  // ResizeObserver callbacks run before the next paint, not synchronously
-  // with the DOM change that triggered them - two animation frames is the
-  // standard, reliable way to wait for one to have definitely run.
+  // ResizeObserver callbacks run before the next paint, and the chart then
+  // resizes on the frame after that - three animation frames is the reliable
+  // way to wait for both to have definitely run.
   await page.evaluate(
     () =>
       new Promise<void>((resolve) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
       }),
   );
 }

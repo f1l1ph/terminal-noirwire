@@ -49,7 +49,7 @@ test.describe("Analytics: what the terminal sends", () => {
     await amount.fill("0.01");
     await expect(page.getByText(/Too small to trade/)).toBeVisible();
     await amount.fill("200");
-    await expect(page.getByRole("term").filter({ hasText: "Margin used" })).toBeVisible();
+    await expect(page.getByRole("term").filter({ hasText: "Margin held" })).toBeVisible();
     await page.waitForTimeout(2_600);
     expect(named(await recorded(page), "order_blocked")).toEqual([]);
 

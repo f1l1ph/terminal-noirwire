@@ -43,21 +43,25 @@ const featureOf = <T,>(wallet: Wallet, name: string) =>
 const sameBytes = (a: Uint8Array, b: Uint8Array) =>
   a.length === b.length && a.every((byte, index) => byte === b[index]);
 
+const featuresListed = (wallet: Wallet): Record<string, unknown> => wallet.features ?? {};
+const chainsListed = (wallet: Wallet): readonly string[] => wallet.chains ?? [];
+
 /** The first thing a wallet lacks for this terminal, as the end of a sentence that starts with its name; null when it lacks nothing. */
 function firstShortfall(wallet: Wallet): string | null {
-  if (!(StandardConnect in wallet.features)) {
+  const features = featuresListed(wallet);
+  if (!(StandardConnect in features)) {
     return "cannot connect to a page, which this app needs";
   }
-  if (!(StandardEvents in wallet.features)) {
+  if (!(StandardEvents in features)) {
     return "cannot report account changes, which this app needs";
   }
-  if (!(SolanaSignTransaction in wallet.features)) {
+  if (!(SolanaSignTransaction in features)) {
     return "cannot sign transactions, which this app needs";
   }
-  if (!(SolanaSignMessage in wallet.features)) {
+  if (!(SolanaSignMessage in features)) {
     return "cannot sign messages, which this app needs";
   }
-  if (!wallet.chains.includes(MAINNET)) return "is not on Solana mainnet";
+  if (!chainsListed(wallet).includes(MAINNET)) return "is not on Solana mainnet";
   return null;
 }
 
@@ -67,8 +71,8 @@ export function isUsableWallet(wallet: Wallet): boolean {
 }
 
 const isSolanaWallet = (wallet: Wallet) =>
-  wallet.chains.some((chain) => chain.startsWith("solana:")) ||
-  Object.keys(wallet.features).some((feature) => feature.startsWith("solana:"));
+  chainsListed(wallet).some((chain) => chain.startsWith("solana:")) ||
+  Object.keys(featuresListed(wallet)).some((feature) => feature.startsWith("solana:"));
 
 export type RejectedWallet = { name: string; sentence: string };
 

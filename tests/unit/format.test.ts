@@ -3,6 +3,7 @@ import {
   formatClockTime,
   formatDecimal,
   formatDuration,
+  formatFee,
   formatMoney,
   formatRelativeAge,
   formatShortAddress,
@@ -46,6 +47,20 @@ describe("formatMoney", () => {
 
   it("stays Unavailable without a trailing label", () => {
     expect(formatMoney(Number.NaN, "USDC")).toBe(UNAVAILABLE);
+  });
+});
+
+describe("formatFee", () => {
+  it("shows a fee under one cent as a bound, never as zero", () => {
+    expect(formatFee("0.005", "USDC")).toBe("Under 0.01 USDC");
+    expect(formatFee("0.000001", "USDC")).toBe("Under 0.01 USDC");
+    expect(formatFee("0.005", "")).toBe("Under 0.01");
+  });
+
+  it("formats a fee of a cent or more, and a zero fee, like any amount", () => {
+    expect(formatFee("0.01", "USDC")).toBe("0.01 USDC");
+    expect(formatFee("1.234", "USDC")).toBe("1.23 USDC");
+    expect(formatFee("0", "USDC")).toBe("0.00 USDC");
   });
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { observeResizeNextFrame } from "@/lib/resizeFrame";
 import type { Mood } from "@/lib/trading/positionMood";
 import { funToneVar } from "@/lib/trading/tripwire";
 
@@ -80,9 +81,7 @@ function useElementSize(element: HTMLElement | null): Size | null {
     if (!element) return;
     const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
+    return observeResizeNextFrame([element], measure);
   }, [element]);
   return size;
 }
