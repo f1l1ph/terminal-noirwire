@@ -305,5 +305,5 @@ export function setupSteps(input: {
  */
 export function depositHelp(depositsOpen: boolean): string {
   if (!depositsOpen) return "Deposits open soon. You can explore the market until then.";
-  return "Add USDC from your wallet in the Funds section of your account panel. It shows what the transfer costs before you confirm.";
+  return "Use Deposit USDC below. The form shows what the transfer costs before you confirm.";
 }

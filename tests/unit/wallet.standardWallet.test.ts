@@ -95,6 +95,26 @@ describe("the wallet list", () => {
   });
 });
 
+describe("a wallet registered without its features or chains", () => {
+  const withoutFeatures = { name: "Bare", chains: ["solana:mainnet"] } as unknown as Wallet;
+  const withoutChains = {
+    name: "Bare",
+    features: { "standard:connect": {} },
+  } as unknown as Wallet;
+  const withNeither = { name: "Bare" } as unknown as Wallet;
+
+  it("is not usable and does not throw", () => {
+    for (const wallet of [withoutFeatures, withoutChains, withNeither]) {
+      expect(() => isUsableWallet(wallet)).not.toThrow();
+      expect(isUsableWallet(wallet)).toBe(false);
+    }
+  });
+
+  it("is not reported as a Solana wallet that falls short, and does not throw", () => {
+    expect(rejectedWallets([withNeither, withoutChains])).toEqual([]);
+  });
+});
+
 describe("signMessage through a wallet", () => {
   it("returns a valid signature over exactly the message", async () => {
     const keypair = Keypair.generate();

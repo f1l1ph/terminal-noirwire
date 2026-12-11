@@ -9,7 +9,7 @@ import {
 import { DEPOSIT_SPONSOR_UNSET } from "@/lib/rollup/pins";
 import { signedDiffers, WALLET_ASSERTION_PROGRAM } from "@/lib/rollup/signedCheck";
 import { actionsOf, attentionOf } from "@/lib/transfer/attention";
-import { SPONSOR_MAX_COMPUTE_UNITS } from "@/lib/transfer/computeBudget";
+import { SPONSOR_MAX_COMPUTE_UNITS, SPONSORED_COMPUTE_UNITS } from "@/lib/transfer/computeBudget";
 import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
 import { fundSponsoredInstructions } from "@/lib/transfer/depositKey";
 import { DepositSponsorError } from "@/lib/transfer/depositSponsor";
@@ -869,5 +869,21 @@ describe("what a sponsored deposit costs", () => {
     });
     expect(minimumDepositAtoms(world.relay, terms)).toBe(800_000n);
     expect(minimumDepositAtoms(world.relay, { ...terms, minAtoms: 0n })).toBe(world.relay.minAtoms);
+  });
+});
+
+describe("the sponsored compute limit", () => {
+  const MEASURED_DEPOSIT_UNITS = 20_026;
+  const MEASURED_WALLET_ASSERTION_UNITS = 10_952;
+  const ACCOUNT_STATE_MARGIN = 1.1;
+
+  it("leaves room for the assertion Phantom appends, plus a tenth for account state, or deposits fail with ComputationalBudgetExceeded", () => {
+    expect(SPONSORED_COMPUTE_UNITS).toBeGreaterThanOrEqual(
+      (MEASURED_DEPOSIT_UNITS + MEASURED_WALLET_ASSERTION_UNITS) * ACCOUNT_STATE_MARGIN,
+    );
+  });
+
+  it("stays within the most the sponsor accepts", () => {
+    expect(SPONSORED_COMPUTE_UNITS).toBeLessThanOrEqual(SPONSOR_MAX_COMPUTE_UNITS);
   });
 });

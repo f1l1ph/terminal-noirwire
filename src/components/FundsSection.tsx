@@ -2,7 +2,7 @@
 
 import { Connection, PublicKey, type Keypair } from "@solana/web3.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { track, trackOnce, type AnalyticsEvent } from "@/lib/analytics";
+import { track, trackOnce, type AnalyticsEvent, type DepositSource } from "@/lib/analytics";
 import { failureReasonOf } from "@/lib/failureReason";
 import { env } from "@/lib/env";
 import { formatMoney } from "@/lib/format";
@@ -66,6 +66,12 @@ import { btnGhost, btnPrimary, input, sectionLabel } from "@/components/ui/style
 import { TransferRecords, type RecordsEngine } from "@/components/TransferRecords";
 
 type Kind = "deposit" | "withdraw";
+
+/** A button elsewhere on the page asking for the deposit form; applied once per `requestId`. */
+export interface DepositRequest {
+  from: Exclude<DepositSource, "account">;
+  requestId: number;
+}
 
 /** The deposit key a record names, found through the record itself or the transfer it belongs to (a return's id is its deposit's id and a suffix). */
 async function keyNamedByRecord(owner: string, recordId: string): Promise<string | undefined> {
@@ -140,7 +146,15 @@ export default function FundsSection({
   tradingAway = false,
   collateral,
   onSettled,
+  depositRequest = null,
+  onDepositRequestHandled = () => {},
+  onBackToTrade = null,
 }: {
+  /** Opens the deposit form with the amount field focused; `onDepositRequestHandled` is called once it is taken, so a request is never applied twice. */
+  depositRequest?: DepositRequest | null;
+  onDepositRequestHandled?: () => void;
+  /** Phone only: where a finished deposit offers a way back to the order ticket. */
+  onBackToTrade?: (() => void) | null;
   /** Trading is on another device: no new deposit or withdrawal starts here, while pending records and their recovery stay. */
   tradingAway?: boolean;
   identity: WalletIdentity | null;
@@ -321,6 +335,33 @@ export default function FundsSection({
   const [depositTerms, setDepositTerms] = useState<DepositTermsState>({ state: "loading" });
   /** Whether the deposit key's token account does not exist yet, so the first deposit also pays to make it; null while unknown. */
   const [keyMissing, setKeyMissing] = useState<boolean | null>(null);
+  const [focusRequests, setFocusRequests] = useState(0);
+  const amountRef = useRef<HTMLInputElement>(null);
+
+  const [taken, setTaken] = useState<{ id: number; applied: boolean } | null>(null);
+  const takesRequest = depositRequest !== null && owner !== null;
+  if (takesRequest && depositRequest.requestId !== taken?.id) {
+    const applied = !tradingAway && phase === null;
+    setTaken({ id: depositRequest.requestId, applied });
+    if (applied) {
+      setOpen(true);
+      setKind("deposit");
+      setResult(null);
+      setFocusRequests((count) => count + 1);
+    }
+  }
+
+  useEffect(() => {
+    if (!takesRequest) return;
+    if (taken?.applied) track("deposit_opened", { from: depositRequest.from });
+    onDepositRequestHandled();
+  }, [takesRequest, depositRequest, taken, onDepositRequestHandled]);
+
+  useEffect(() => {
+    if (focusRequests === 0) return;
+    amountRef.current?.focus();
+    amountRef.current?.scrollIntoView({ block: "nearest" });
+  }, [focusRequests]);
 
   useEffect(() => {
     if (!open || kind !== "deposit" || !owner) return;
@@ -409,9 +450,11 @@ export default function FundsSection({
   useEffect(() => {
     if (!open) return;
     let active = true;
-    void readFunds().then((read) => {
-      if (active && read) setFunds(read);
-    });
+    void readFunds()
+      .then((read) => {
+        if (active && read) setFunds(read);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -557,7 +600,10 @@ export default function FundsSection({
               type="button"
               className={`${btnGhost} w-full px-3 text-[12px]`}
               disabled={tradingAway}
-              onClick={() => setOpen(true)}
+              onClick={() => {
+                track("deposit_opened", { from: "account" });
+                setOpen(true);
+              }}
             >
               Add or withdraw USDC
             </button>
@@ -628,6 +674,7 @@ export default function FundsSection({
               </p>
             )}
             <input
+              ref={amountRef}
               className={`${input} mt-2`}
               inputMode="decimal"
               placeholder="0.00"
@@ -750,6 +797,15 @@ export default function FundsSection({
               >
                 {result.text}
               </p>
+            )}
+            {onBackToTrade && kind === "deposit" && result?.tone === "ok" && (
+              <button
+                type="button"
+                className={`${btnPrimary} mt-2 h-11 w-full text-[13px]`}
+                onClick={onBackToTrade}
+              >
+                Back to Trade
+              </button>
             )}
           </div>
         )}

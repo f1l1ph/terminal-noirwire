@@ -2,11 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AccountDock } from "@/components/AccountDock";
 import { OrderEntry } from "@/components/OrderEntry";
-import {
-  MARKET_ORDERS_PAUSED_REASON,
-  TRADING_PAUSED_NOTICE,
-  type TradingPause,
-} from "@/lib/trading/tradingHealth";
+import { MARKET_ORDERS_PAUSED_REASON, TRADING_PAUSED_NOTICE } from "@/lib/trading/tradingHealth";
 import type { MarketInfo } from "@/lib/market-data/types";
 import type { Balance, OpenOrder } from "@/lib/trading/types";
 
@@ -96,7 +92,7 @@ const COLLATERAL: Balance = {
   total: "100.000000",
 };
 
-function ticket(tradingPause: TradingPause | null): string {
+function ticket(tradingPaused: boolean): string {
   return renderToStaticMarkup(
     <OrderEntry
       market={SOL}
@@ -128,29 +124,24 @@ function ticket(tradingPause: TradingPause | null): string {
       ownerAddress="owner"
       gate={null}
       makersListed={false}
-      tradingPause={tradingPause}
+      tradingPaused={tradingPaused}
     />,
   );
 }
 
 describe("the order ticket while the market maker has no quotes up", () => {
   it("shows no banner when trading is not known to be paused", () => {
-    const html = ticket(null);
+    const html = ticket(false);
     expect(html).not.toContain(TRADING_PAUSED_NOTICE);
     expect(html).not.toContain(MARKET_ORDERS_PAUSED_REASON);
     expect(html).not.toMatch(/<option value="market" disabled/);
   });
 
   it("shows the banner, turns the Market choice off and says why a market order is off", () => {
-    const html = ticket({ reason: null });
+    const html = ticket(true);
     expect(html).toContain(TRADING_PAUSED_NOTICE);
     expect(html).toMatch(/<option value="market" disabled/);
     expect(html).not.toMatch(/<option value="limit" disabled/);
     expect(html).toContain(MARKET_ORDERS_PAUSED_REASON);
-  });
-
-  it("adds the service's reason when it was plain text", () => {
-    const html = ticket({ reason: "NSOL-PERP maker has had no quotes resting for 761 s" });
-    expect(html).toContain("NSOL-PERP maker has had no quotes resting for 761 s");
   });
 });

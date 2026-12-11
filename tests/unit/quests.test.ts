@@ -4,7 +4,10 @@ import nacl from "tweetnacl";
 import { generateDeviceKey, loadDevice, questStatus, saveDevice } from "@/lib/quests/device";
 import type { DeviceKeyBackend } from "@/lib/quests/keyStore";
 import {
+  currentQuestStep,
   dismissInvite,
+  fundedForQuest,
+  QUEST_STEPS,
   inviteDismissed,
   recordInvite,
   shouldOpenQuestDialog,
@@ -353,6 +356,38 @@ describe("quest dialog", () => {
     recordInvite(storage, "?from=elsewhere");
     recordInvite(storage, "");
     expect(inviteDismissed(storage)).toBe(true);
+  });
+});
+
+describe("the quest steps", () => {
+  it("put the deposit between turning quest points on and trading", () => {
+    expect(QUEST_STEPS.map((label) => label.split(" ")[0])).toEqual([
+      "Connect",
+      "Turn",
+      "Deposit",
+      "Make",
+    ]);
+  });
+
+  it("start on connecting, then on turning points on", () => {
+    expect(currentQuestStep({ connected: false, earning: false, funded: false })).toBe(0);
+    expect(currentQuestStep({ connected: true, earning: false, funded: false })).toBe(1);
+  });
+
+  it("wait on the deposit until the account is known to hold USDC", () => {
+    expect(currentQuestStep({ connected: true, earning: true, funded: false })).toBe(2);
+    expect(currentQuestStep({ connected: true, earning: true, funded: null })).toBe(2);
+    expect(currentQuestStep({ connected: true, earning: true, funded: true })).toBe(3);
+  });
+
+  it("count the deposit step done only from the quest's minimum deposit", () => {
+    expect(fundedForQuest(null)).toBeNull();
+    expect(fundedForQuest("0")).toBe(false);
+    expect(fundedForQuest("8.99")).toBe(false);
+    expect(fundedForQuest("9")).toBe(true);
+    expect(fundedForQuest("9.8")).toBe(true);
+    expect(fundedForQuest("10")).toBe(true);
+    expect(fundedForQuest("250.5")).toBe(true);
   });
 });
 

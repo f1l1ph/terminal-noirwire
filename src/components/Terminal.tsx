@@ -59,6 +59,7 @@ import { TerminalShell } from "@/components/TerminalShell";
 import { TerminalNotices, TRADING_IN_OTHER_TAB_NOTICE } from "@/components/TerminalNotices";
 import { DesktopWorkspace } from "@/components/DesktopWorkspace";
 import { PhoneLayout, type PhoneView } from "@/components/PhoneLayout";
+import { fundedForQuest } from "@/lib/quests/invite";
 import {
   WitnessRail,
   type OrderDescriptor,
@@ -68,6 +69,7 @@ import {
 } from "@/components/WitnessRail";
 import { OrderEntry, type PrefillRequest } from "@/components/OrderEntry";
 import { AccountDock, type Tab } from "@/components/AccountDock";
+import type { DepositRequest } from "@/components/FundsSection";
 import { TransferRecords } from "@/components/TransferRecords";
 import { holdClearableAtMs, type UnknownHold } from "@/lib/rollup/accountMemory";
 import { formatClockTime, formatDecimal } from "@/lib/format";
@@ -153,7 +155,7 @@ export function Terminal() {
   const ownerIdentity = useOwnerIdentity(wallet);
   const owner = ownerIdentity?.address ?? "";
   const tabGuard = useTradingTabGuard(owner || null);
-  const tradingPause = useTradingPause(env.simUrl);
+  const tradingPaused = useTradingPause(env.simUrl);
   const marketSettings = useCallback(
     (id: string) => data.markets.find((item) => item.id === id),
     [data.markets],
@@ -222,6 +224,7 @@ export function Terminal() {
   const [cancelPending, setCancelPending] = useState<{ expiresAtMs: number } | null>(null);
   const [cancelMessage, setCancelMessage] = useState<string | null>(null);
   const [prefillRequest, setPrefillRequest] = useState<PrefillRequest | null>(null);
+  const [depositRequest, setDepositRequest] = useState<DepositRequest | null>(null);
   const syncedMakerFillsRef = useRef(new Set<string>());
 
   function appendStep(
@@ -501,6 +504,18 @@ export function Terminal() {
       requestId: Date.now(),
     });
   }
+
+  function requestDeposit(from: DepositRequest["from"]): void {
+    if (!isDesktop) setPhoneView("account");
+    setDepositRequest({ from, requestId: Date.now() });
+  }
+  const clearDepositRequest = useCallback(() => setDepositRequest(null), []);
+  function choosePhoneView(view: PhoneView): void {
+    setPhoneView(view);
+    if (view !== "account") setDepositRequest(null);
+  }
+  const depositedUsdc = trading.accountLoaded ? (trading.state.collateral?.total ?? "0") : null;
+  const accountFunded = depositedUsdc === null ? null : Number(depositedUsdc) > 0;
 
   const requestClose = (position: Position): void => requestReduceOnly(position, true);
   const requestReduce = (position: Position): void => requestReduceOnly(position, false);
@@ -896,9 +911,7 @@ export function Terminal() {
         isMainnetBuild() ? (
           <AccountSetup
             address={ownerIdentity?.address ?? null}
-            funded={
-              trading.accountLoaded ? Number(trading.state.collateral?.total ?? "0") > 0 : null
-            }
+            funded={accountFunded}
             status={trading.accountStatus}
             needsInvite={trading.needsInvite}
             opening={trading.opening}
@@ -923,8 +936,9 @@ export function Terminal() {
       limits={trading.marketLimits.get(market.id)}
       limitsState={trading.marketLimitsState}
       exposureUnreadable={trading.state.exposureUnreadable === true}
-      tradingPause={tradingPause}
+      tradingPaused={tradingPaused}
       onFund={() => trading.fund()}
+      onRequestDeposit={FundsSection && !tradingAway ? () => requestDeposit("ticket") : null}
       grantAlreadyUsed={trading.grantUsed}
       noFaucet={trading.noFaucet}
       quoteSymbol={quoteSymbol}
@@ -1031,6 +1045,9 @@ export function Terminal() {
               tradingAway={tradingAway}
               collateral={trading.state.collateral ?? null}
               onSettled={() => void trading.syncMarket(selectedMarketId)}
+              depositRequest={depositRequest}
+              onDepositRequestHandled={clearDepositRequest}
+              onBackToTrade={isDesktop ? null : () => setPhoneView("trade")}
             />
           </Suspense>
         ) : (
@@ -1077,7 +1094,7 @@ export function Terminal() {
       selectedMarketId={selectedMarketId}
       onSelectMarket={setChosenMarketId}
       phoneView={phoneView}
-      onPhoneViewChange={setPhoneView}
+      onPhoneViewChange={choosePhoneView}
       orderEntry={orderEntry}
       witnessRail={witnessRail}
       accountDock={accountDock}
@@ -1116,6 +1133,7 @@ export function Terminal() {
       notices={
         <TerminalNotices
           owner={ownerIdentity?.address ?? null}
+          funded={fundedForQuest(depositedUsdc)}
           pricesUnreachable={allData.marketsUnreachable}
           usingKeptSettings={allData.marketsFromKept}
           tradingElsewhere={tabGuard.elsewhere}

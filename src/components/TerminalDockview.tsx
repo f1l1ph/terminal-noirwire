@@ -3,6 +3,7 @@
 import "dockview-react/dist/styles/dockview.css";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { observeResizeNextFrame } from "@/lib/resizeFrame";
 import {
   DockviewReact,
   DockviewDefaultTab,
@@ -150,10 +151,8 @@ function TicketPanel() {
     const element = scrollRef.current;
     if (!element) return;
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (element.firstElementChild) observer.observe(element.firstElementChild);
-    return () => observer.disconnect();
+    const watched = element.firstElementChild ? [element, element.firstElementChild] : [element];
+    return observeResizeNextFrame(watched, measure);
   }, [measure]);
   return (
     <div className="relative h-full min-h-0 w-full">

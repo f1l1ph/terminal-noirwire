@@ -28,6 +28,7 @@ export const TRADING_IN_OTHER_TAB_NOTICE =
  */
 export function TerminalNotices({
   owner,
+  funded = null,
   pricesUnreachable,
   usingKeptSettings,
   tradingElsewhere,
@@ -36,6 +37,8 @@ export function TerminalNotices({
   onSignInAgain = () => {},
 }: {
   owner: string | null;
+  /** Whether the trading account holds USDC; null while that is not known. */
+  funded?: boolean | null;
   pricesUnreachable: boolean;
   usingKeptSettings: boolean;
   tradingElsewhere: boolean;
@@ -50,7 +53,7 @@ export function TerminalNotices({
   const anyNotice = pricesUnreachable || depositOpen || sweep || tradingElsewhere || sessionStopped;
   return (
     <>
-      <QuestInviteDialog owner={owner} />
+      <QuestInviteDialog owner={owner} funded={funded} />
       {anyNotice && (
         <div className={`${panelColumnGround} relative flex shrink-0 flex-col gap-1 px-3 sm:px-4`}>
           {sessionStopped && (

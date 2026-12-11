@@ -5,20 +5,14 @@ import { useQuestInvite, useQuestSwitch } from "@/components/hooks/useQuests";
 import { onWalletMenuClosed, openWalletMenu } from "@/components/WalletWidget";
 import { Dialog } from "@/components/ui/Dialog";
 import { btnGhost, btnPrimary } from "@/components/ui/styles";
-import { shouldOpenQuestDialog } from "@/lib/quests/invite";
+import { currentQuestStep, QUEST_STEPS, shouldOpenQuestDialog } from "@/lib/quests/invite";
 
 const QUEST_SWITCH_COPY = "While on, NoirWire records which of your trades count toward quests.";
 const RENEWAL_COPY = "Needs renewal. Turn it on again to sign once more.";
 
-const QUEST_STEPS = [
-  "Connect your wallet",
-  "Turn on quest points (one signature)",
-  "Make a trade of $10 or more",
-] as const;
-
 const QUESTS_HOW_IT_WORKS_URL = "https://quests.magicblock.app";
 
-function QuestStepList({ current }: { current: number }) {
+export function QuestStepList({ current }: { current: number }) {
   return (
     <ol className="mt-4 flex flex-col gap-1.5">
       {QUEST_STEPS.map((label, index) => {
@@ -45,7 +39,14 @@ function QuestStepList({ current }: { current: number }) {
   );
 }
 
-export function QuestInviteDialog({ owner }: { owner: string | null }) {
+export function QuestInviteDialog({
+  owner,
+  funded = null,
+}: {
+  owner: string | null;
+  /** Whether the trading account holds USDC; null while that is not known. */
+  funded?: boolean | null;
+}) {
   const { dismissed, dismiss } = useQuestInvite();
   const { status, busy, error, toggle } = useQuestSwitch(owner);
   const [startedFor, setStartedFor] = useState<string | null>(null);
@@ -66,7 +67,7 @@ export function QuestInviteDialog({ owner }: { owner: string | null }) {
 
   if (!open) return null;
 
-  const step = earning ? 2 : owner ? 1 : 0;
+  const step = currentQuestStep({ connected: owner !== null, earning, funded });
 
   return (
     <Dialog name={{ titleId }} onDismiss={dismiss} focusKey={earning}>
@@ -76,8 +77,10 @@ export function QuestInviteDialog({ owner }: { owner: string | null }) {
             You are earning quest points
           </h2>
           <p className="text-dim mt-2 text-[13px]">
-            Make one trade of $10 or more to complete Get started on NoirWire. Points arrive with
-            the Friday payout.
+            {funded === true
+              ? "Make one trade of $10 or more to complete Get started on NoirWire."
+              : "Deposit $10 or more of USDC, then make one trade of $10 or more to complete Get started on NoirWire."}{" "}
+            Points arrive with the Friday payout.
           </p>
           <QuestStepList current={step} />
           <button
