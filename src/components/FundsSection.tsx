@@ -32,7 +32,7 @@ import {
   loadOrCreateDepositKey,
   rotateDepositKey,
 } from "@/lib/transfer/depositKeyStore";
-import { keyBalanceIsPrivate, nextKeyIfRetirable } from "@/lib/transfer/keyPrivacy";
+import { balanceIsPrivate, nextKeyIfRetirable } from "@/lib/transfer/keyPrivacy";
 import { dismissRollupSend } from "@/lib/transfer/dismiss";
 import { createJournal, indexedDbStorage } from "@/lib/transfer/journal";
 import { checkDepositStorage } from "@/lib/transfer/storageGuard";
@@ -369,7 +369,7 @@ export default function FundsSection({
     const { mint } = mainnetTransferPins();
     void loadOrCreateDepositKey(owner)
       .then(async (key) =>
-        (await keyBalanceIsPrivate(solana, key.publicKey, mint))
+        (await balanceIsPrivate(solana, key.publicKey, mint))
           ? true
           : keyAccountMissing(solana, key.publicKey, mint),
       )

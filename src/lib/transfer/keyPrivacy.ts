@@ -6,17 +6,18 @@ import { readTokenBalance, type SolanaRpc } from "./solanaRpc";
 import type { Keypair, PublicKey } from "@solana/web3.js";
 
 /**
- * Whether the deposit key's balance account is private: its permission account
- * exists on Solana. The rollup refuses every order book transaction that names
- * a private balance, so a key in this state can be returned to the wallet but
- * can never deposit.
+ * Whether `holder`'s balance account is private: its permission account exists
+ * on Solana. The rollup refuses every order book transaction that names a
+ * private balance, so a deposit key in this state can be returned to the wallet
+ * but can never deposit, and an owner in this state cannot withdraw until the
+ * balance is made public.
  */
-export async function keyBalanceIsPrivate(
+export async function balanceIsPrivate(
   solana: Pick<SolanaRpc, "getAccountInfo">,
-  key: PublicKey,
+  holder: PublicKey,
   mint: PublicKey,
 ): Promise<boolean> {
-  const permission = permissionPdaFromAccount(depositKeyBalance(key, mint));
+  const permission = permissionPdaFromAccount(depositKeyBalance(holder, mint));
   return (await solana.getAccountInfo(permission, "confirmed")) !== null;
 }
 
@@ -27,7 +28,7 @@ export async function keyBalanceIsPrivate(
  */
 export async function privateKeyRefusal(env: TransferEnv): Promise<Refused | null> {
   try {
-    if (!(await keyBalanceIsPrivate(env.solana, env.depositKey.publicKey, env.mint))) return null;
+    if (!(await balanceIsPrivate(env.solana, env.depositKey.publicKey, env.mint))) return null;
   } catch {
     return refuse(
       "rollup-unreadable",
@@ -46,7 +47,7 @@ export async function privateKeyRefusal(env: TransferEnv): Promise<Refused | nul
 export async function keyIsRetirable(env: TransferEnv): Promise<boolean> {
   const key = env.depositKey.publicKey;
   try {
-    if (!(await keyBalanceIsPrivate(env.solana, key, env.mint))) return false;
+    if (!(await balanceIsPrivate(env.solana, key, env.mint))) return false;
     const records = await env.journal.unfinished(env.owner.toBase58());
     if (records.some((record) => record.depositKey === key.toBase58())) return false;
     const onSolana = await readTokenBalance(env.solana, depositKeyAccount(key, env.mint));

@@ -3,7 +3,7 @@ import { Keypair } from "@solana/web3.js";
 import { permissionPdaFromAccount } from "@magicblock-labs/ephemeral-rollups-sdk";
 import { deposit } from "@/lib/transfer/deposit";
 import { depositKeyBalance } from "@/lib/transfer/depositKey";
-import { keyBalanceIsPrivate, keyIsRetirable, nextKeyIfRetirable } from "@/lib/transfer/keyPrivacy";
+import { balanceIsPrivate, keyIsRetirable, nextKeyIfRetirable } from "@/lib/transfer/keyPrivacy";
 import { PaymentsError } from "@/lib/transfer/payments";
 import { returnToWallet } from "@/lib/transfer/returnToWallet";
 import { RELAY_FEE, makeWorld, type World } from "./transferWorld";
@@ -24,9 +24,9 @@ describe("a deposit key whose balance is private", () => {
   it("is told from a public one by the permission account on Solana", async () => {
     const world = makeWorld();
     const key = world.depositKey.publicKey;
-    expect(await keyBalanceIsPrivate(world.solana, key, world.pins.mint)).toBe(false);
+    expect(await balanceIsPrivate(world.solana, key, world.pins.mint)).toBe(false);
     makePrivate(world);
-    expect(await keyBalanceIsPrivate(world.solana, key, world.pins.mint)).toBe(true);
+    expect(await balanceIsPrivate(world.solana, key, world.pins.mint)).toBe(true);
   });
 
   it("refuses a new deposit before the wallet is asked or anything is sent", async () => {

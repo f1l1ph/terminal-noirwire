@@ -1,6 +1,10 @@
 import "../bufferBigInt";
-import { delegateEphemeralAtaIx, initEphemeralAtaIx } from "@magicblock-labs/ephemeral-rollups-sdk";
-import { PublicKey, Transaction } from "@solana/web3.js";
+import {
+  createClosePermissionInstruction,
+  delegateEphemeralAtaIx,
+  initEphemeralAtaIx,
+} from "@magicblock-labs/ephemeral-rollups-sdk";
+import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { PROGRAM_ERROR, UPGRADE_UNDER_WAY, WIRE_ERROR_OFFSET } from "../rollup/refusals";
 import type { KeyWithdrawal } from "../trading/types";
 import {
@@ -46,9 +50,11 @@ import {
   simulationError,
 } from "./solanaRpc";
 import { NotDispatched, blockhashOf } from "./keyedWithdrawal";
+import type { TransferShape } from "./guard";
 import { isKeyUnwind } from "./journal";
+import { balanceIsPrivate } from "./keyPrivacy";
 import { tokenText } from "./amount";
-import { OWNER_SETUP_LAMPORTS } from "./computeBudget";
+import { CLOSE_PERMISSION_FEE_LAMPORTS, OWNER_SETUP_LAMPORTS } from "./computeBudget";
 import { ARRIVAL_MANUAL, ARRIVAL_MISSING, ARRIVAL_UNCONFIRMED, ON_ITS_WAY } from "./outcomeCopy";
 import { findPayout, shuttleClosed } from "./shuttle";
 import { signatureOf } from "./send";
@@ -95,6 +101,41 @@ const recordedOrNone = async (env: TransferEnv, id: string) =>
   (await env.journal.unfinished(env.owner.toBase58())).find((record) => record.id === id);
 
 /**
+ * One wallet-signed send on Solana that moves no tokens, journaled before it
+ * is broadcast, then judged by its own signature: null once it landed, a stop
+ * while it may still land, and `notLanded` as a refusal once it cannot.
+ */
+async function sendWithoutMoving(
+  env: TransferEnv,
+  id: string,
+  atoms: bigint,
+  answer: string | undefined,
+  instructions: TransactionInstruction[],
+  shape: TransferShape,
+  notLanded: string,
+): Promise<Stopped | null> {
+  const sent = await sendJournaled(env, {
+    id,
+    kind: "withdraw",
+    step: "withdraw",
+    atoms,
+    instructions,
+    shape,
+    before: 0n,
+    moved: 0n,
+  });
+  if ("status" in sent) return sent;
+  const after = await reconciled(
+    env,
+    id,
+    (await recordOf(env, id)).sends.filter((send) => send.signature === sent.signature),
+    answer,
+  );
+  if ("status" in after) return after;
+  return after.landed ? null : refuse("send-failed", notLanded);
+}
+
+/**
  * Makes the owner's token account show in the rollup, which the program's
  * withdrawal checks before anything else: the balance is created on Solana and
  * delegated, or only delegated when it was handed back, or waited for when it
@@ -136,12 +177,12 @@ async function balanceInRollup(
       "making the wallet's balance account in the rollup",
     );
     if (short) return short;
-    const sent = await sendJournaled(env, {
+    const stopped = await sendWithoutMoving(
+      env,
       id,
-      kind: "withdraw",
-      step: "withdraw",
       atoms,
-      instructions: exists
+      answer,
+      exists
         ? [delegateEphemeralAtaIx(env.owner, balance, env.validator)]
         : [
             createAssociatedTokenAccountIdempotentIx(
@@ -153,24 +194,10 @@ async function balanceInRollup(
             initEphemeralAtaIx(balance, env.owner, env.mint, env.owner),
             delegateEphemeralAtaIx(env.owner, balance, env.validator),
           ],
-      shape: { kind: "setup" },
-      before: 0n,
-      moved: 0n,
-    });
-    if ("status" in sent) return sent;
-    const after = await reconciled(
-      env,
-      id,
-      (await recordOf(env, id)).sends.filter((send) => send.moved === "0"),
-      answer,
+      { kind: "setup" },
+      "Making the token account did not land and cannot any more. Try again.",
     );
-    if ("status" in after) return after;
-    if (!after.landed) {
-      return refuse(
-        "send-failed",
-        "Making the token account did not land and cannot any more. Try again.",
-      );
-    }
+    if (stopped) return stopped;
   }
   const shown = await pollUntil(
     async () => (await env.rollup.getAccountInfo(walletAccount(env), "confirmed")) !== null,
@@ -186,6 +213,50 @@ async function balanceInRollup(
     );
   }
   return waiting(id, "The rollup does not yet show the owner's token account.");
+}
+
+/**
+ * Makes the owner's rollup balance public when it is private, which the rollup
+ * requires before it takes any order book transaction naming the balance: the
+ * wallet approves closing the balance's permission account, which moves no
+ * USDC. A balance already public sends nothing, so a resumed withdrawal never
+ * sends the close twice. A read that fails refuses with nothing sent.
+ */
+async function balancePublic(
+  env: TransferEnv,
+  id: string,
+  atoms: bigint,
+  answer: string | undefined,
+): Promise<Stopped | null> {
+  try {
+    if (!(await balanceIsPrivate(env.solana, env.owner, env.mint))) return null;
+  } catch {
+    return refuse(
+      "rollup-unreadable",
+      "Solana could not be asked whether the owner's balance is private. Try again in a moment. Nothing was sent.",
+    );
+  }
+  const short = await holdsSol(
+    env,
+    CLOSE_PERMISSION_FEE_LAMPORTS,
+    "making the rollup balance public",
+  );
+  if (short) return short;
+  return sendWithoutMoving(
+    env,
+    id,
+    atoms,
+    answer,
+    [
+      createClosePermissionInstruction({
+        payer: env.owner,
+        authority: [env.owner, true],
+        permissionedAccount: [balanceAccount(env), false],
+      }),
+    ],
+    { kind: "balance-public" },
+    "Making the rollup balance public did not land and cannot any more. Try again.",
+  );
 }
 
 /**
@@ -323,6 +394,8 @@ async function seatWithdrawn(
 
   const missing = await balanceInRollup(env, id, atoms, answer);
   if (missing) return missing;
+  const exposed = await balancePublic(env, id, atoms, answer);
+  if (exposed) return exposed;
   const held = await readTokenBalance(env.rollup, wallet);
   if (held === null) {
     return refuse(
