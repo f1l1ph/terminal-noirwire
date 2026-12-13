@@ -19,6 +19,7 @@ const BY_NAME: Readonly<Record<string, FailureReason>> = {
   SessionRefused: "server_refused",
   OrderOutcomeUnknownError: "request_timeout",
   SeedStorageError: "key_storage_unavailable",
+  SignedTransactionRefused: "wallet_changed_tx",
 };
 
 /** The failure an HTTP status stands for. */

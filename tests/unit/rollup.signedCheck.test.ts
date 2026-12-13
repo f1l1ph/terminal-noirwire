@@ -9,12 +9,40 @@ import {
   TransactionInstruction,
 } from "@solana/web3.js";
 import nacl from "tweetnacl";
-import { WALLET_ASSERTION_PROGRAM, signedDiffers as check } from "@/lib/rollup/signedCheck";
-import { withComputeBudget } from "@/lib/transfer/computeBudget";
+import {
+  WALLET_ASSERTION_PROGRAM,
+  signedChangeShape,
+  signedRefusal,
+} from "@/lib/rollup/signedCheck";
+import { withComputeBudget, type ComputeCaps } from "@/lib/transfer/computeBudget";
 import { fundKeyInstructions } from "@/lib/transfer/depositKey";
 import { keypairOwnerSigner } from "@/lib/wallet/ownerSigner";
 
 const BLOCKHASH = "11111111111111111111111111111111";
+
+const limit = (units: number) => ComputeBudgetProgram.setComputeUnitLimit({ units });
+
+const assertion = (keys: TransactionInstruction["keys"] = []) =>
+  new TransactionInstruction({
+    programId: new PublicKey(WALLET_ASSERTION_PROGRAM),
+    keys,
+    data: Buffer.from([7, 7, 7]),
+  });
+
+const readOnly = () => ({
+  pubkey: Keypair.generate().publicKey,
+  isSigner: false,
+  isWritable: false,
+});
+
+const check = (
+  built: Transaction,
+  builtMessage: Uint8Array,
+  signed: Transaction,
+  owner: Keypair["publicKey"],
+  allowWalletAssertions: boolean,
+  caps?: ComputeCaps,
+) => signedRefusal(built, builtMessage, signed, owner, allowWalletAssertions, caps)?.reason ?? null;
 
 /** The caller's order: the message is taken before the signer sees `built`. */
 const signedDiffers = (
@@ -22,7 +50,8 @@ const signedDiffers = (
   signed: Transaction,
   owner: Keypair["publicKey"],
   allowWalletAssertions = false,
-) => check(built, built.serializeMessage(), signed, owner, allowWalletAssertions);
+  caps?: ComputeCaps,
+) => check(built, built.serializeMessage(), signed, owner, allowWalletAssertions, caps);
 
 function build(owner: Keypair, lamports = 1_000) {
   const tx = new Transaction({
@@ -254,7 +283,7 @@ describe("signedDiffers on a transaction the fee payer signed first", () => {
     }
     const signed = await keypairOwnerSigner(owner).signTransaction(widened);
     expect(signedDiffers(built, signed, owner.publicKey)).toBe(
-      `your wallet changed the transaction (it added 2 instructions, from programs ${BUDGET})`,
+      `your wallet changed the transaction (it added 2 instructions, from programs compute budget)`,
     );
   });
 
@@ -302,17 +331,6 @@ describe("signedDiffers on a transaction the fee payer signed first", () => {
 });
 
 describe("signedDiffers on a wallet that appends its assertions", () => {
-  const assertion = (keys: TransactionInstruction["keys"] = []) =>
-    new TransactionInstruction({
-      programId: new PublicKey(WALLET_ASSERTION_PROGRAM),
-      keys,
-      data: Buffer.from([7, 7, 7]),
-    });
-  const readOnly = () => ({
-    pubkey: Keypair.generate().publicKey,
-    isSigner: false,
-    isWritable: false,
-  });
   const pay = (from: Keypair, to: Keypair["publicKey"], lamports: number) =>
     SystemProgram.transfer({ fromPubkey: from.publicKey, toPubkey: to, lamports });
 
@@ -357,7 +375,7 @@ describe("signedDiffers on a wallet that appends its assertions", () => {
     const w = world();
     const signed = w.walletSigns([...w.ours, assertion([readOnly()])]);
     expect(signedDiffers(w.built, signed, w.owner.publicKey, false)).toBe(
-      `your wallet changed the transaction (it added 1 instruction, from programs ${WALLET_ASSERTION_PROGRAM})`,
+      `your wallet changed the transaction (it added 1 instruction, from programs Lighthouse)`,
     );
   });
 
@@ -369,8 +387,8 @@ describe("signedDiffers on a wallet that appends its assertions", () => {
       data: Buffer.from([1]),
     });
     const signed = w.walletSigns([...w.ours, assertion(), other]);
-    expect(signedDiffers(w.built, signed, w.owner.publicKey, true)).toContain(
-      "your wallet changed the transaction (it added 2 instructions",
+    expect(signedDiffers(w.built, signed, w.owner.publicKey, true)).toBe(
+      `your wallet changed the transaction (it added 2 instructions, from programs Lighthouse, ${other.programId.toBase58()})`,
     );
   });
 
@@ -508,7 +526,6 @@ describe("signedDiffers on a wallet that appends its assertions", () => {
   });
 
   describe("with our compute budget in front", () => {
-    const limit = (units: number) => ComputeBudgetProgram.setComputeUnitLimit({ units });
     const price = (microLamports: number) =>
       ComputeBudgetProgram.setComputeUnitPrice({ microLamports });
     /** Ours: a 50,000 unit limit at 50,000 micro-lamports, then the two payments, whose allowance is 400,000 units. */
@@ -543,18 +560,31 @@ describe("signedDiffers on a wallet that appends its assertions", () => {
       );
     });
 
-    it("refuses a raised limit with no assertion beside it", () => {
+    it("accepts a raised limit on its own, with no assertion beside it", () => {
       const w = budgeted();
       const signed = w.walletSigns([limit(71_119), price(50_000), ...w.ours]);
+      expect(signedDiffers(w.built, signed, w.owner.publicKey, true)).toBeNull();
+    });
+
+    it("refuses a changed price with no price cap, and accepts it up to the cap", () => {
+      const w = budgeted();
+      const signed = w.walletSigns([limit(50_000), price(60_000), ...w.ours]);
       expect(signedDiffers(w.built, signed, w.owner.publicKey, true)).toContain(
         "your wallet changed the transaction",
       );
+      expect(
+        check(w.built, w.built.serializeMessage(), signed, w.owner.publicKey, true, {
+          maxMicroLamports: 60_000,
+        }),
+      ).toBeNull();
     });
 
-    it("refuses a lowered limit", () => {
+    it("accepts a lowered limit, and refuses a limit of 0", () => {
       const w = budgeted();
-      const signed = w.walletSigns([limit(40_000), price(50_000), ...w.ours, assertion()]);
-      expect(signedDiffers(w.built, signed, w.owner.publicKey, true)).toContain(
+      const lowered = w.walletSigns([limit(31_000), price(50_000), ...w.ours, assertion()]);
+      expect(signedDiffers(w.built, lowered, w.owner.publicKey, true)).toBeNull();
+      const zero = w.walletSigns([limit(0), price(50_000), ...w.ours]);
+      expect(signedDiffers(w.built, zero, w.owner.publicKey, true)).toContain(
         "your wallet changed the transaction",
       );
     });
@@ -578,14 +608,6 @@ describe("signedDiffers on a wallet that appends its assertions", () => {
 });
 
 describe("signedDiffers on the wallet's payment to the deposit key", () => {
-  const limit = (units: number) => ComputeBudgetProgram.setComputeUnitLimit({ units });
-  const assertion = () =>
-    new TransactionInstruction({
-      programId: new PublicKey(WALLET_ASSERTION_PROGRAM),
-      keys: [{ pubkey: Keypair.generate().publicKey, isSigner: false, isWritable: false }],
-      data: Buffer.from([7, 7, 7]),
-    });
-
   function payment() {
     const owner = Keypair.generate();
     const [, price, ...rest] = withComputeBudget(
@@ -657,5 +679,178 @@ describe("signedDiffers on the wallet's payment to the deposit key", () => {
     expect(signedDiffers(built, redirected, owner.publicKey, true)).toContain(
       "your wallet changed the transaction",
     );
+  });
+});
+
+describe("signedRefusal names the rule that refused", () => {
+  const price = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 });
+
+  function setup() {
+    const owner = Keypair.generate();
+    const target = Keypair.generate().publicKey;
+    const pay = (lamports: number) =>
+      SystemProgram.transfer({ fromPubkey: owner.publicKey, toPubkey: target, lamports });
+    const make = (instructions: TransactionInstruction[], blockhash = BLOCKHASH) =>
+      new Transaction({ feePayer: owner.publicKey, blockhash, lastValidBlockHeight: 1 }).add(
+        ...instructions,
+      );
+    const built = make([limit(50_000), price, pay(1_000)]);
+    const walletSigns = (instructions: TransactionInstruction[], blockhash = BLOCKHASH) => {
+      const tx = make(instructions, blockhash);
+      tx.partialSign(owner);
+      return Transaction.from(tx.serialize({ requireAllSignatures: false }));
+    };
+    const ruleOf = (signed: Transaction, allow = true, caps?: ComputeCaps) =>
+      signedRefusal(built, built.serializeMessage(), signed, owner.publicKey, allow, caps)?.rule ??
+      null;
+    return { owner, pay, built, walletSigns, ruleOf };
+  }
+
+  it("is null for the built transaction and for tolerated assertions", () => {
+    const s = setup();
+    expect(s.ruleOf(s.walletSigns([limit(50_000), price, s.pay(1_000)]))).toBeNull();
+    expect(s.ruleOf(s.walletSigns([limit(71_119), price, s.pay(1_000), assertion()]))).toBeNull();
+  });
+
+  it("names the fee payer", () => {
+    const s = setup();
+    const swapped = Transaction.from(
+      s.built.serialize({ requireAllSignatures: false, verifySignatures: false }),
+    );
+    swapped.feePayer = Keypair.generate().publicKey;
+    expect(s.ruleOf(swapped)).toBe("fee_payer");
+  });
+
+  it("names a changed blockhash", () => {
+    const s = setup();
+    const signed = s.walletSigns(
+      [limit(50_000), price, s.pay(1_000)],
+      Keypair.generate().publicKey.toBase58(),
+    );
+    expect(s.ruleOf(signed)).toBe("blockhash");
+  });
+
+  it("names a program that is neither ours nor the assertion program, and the assertion program off the mainnet", () => {
+    const s = setup();
+    const other = new TransactionInstruction({
+      programId: Keypair.generate().publicKey,
+      keys: [],
+      data: Buffer.from([1]),
+    });
+    expect(s.ruleOf(s.walletSigns([limit(50_000), price, s.pay(1_000), other]))).toBe(
+      "unknown_program",
+    );
+    expect(s.ruleOf(s.walletSigns([limit(50_000), price, s.pay(1_000), assertion()]), false)).toBe(
+      "unknown_program",
+    );
+  });
+
+  it("names a limit raised past the cap, and accepts one raised within it with no assertion", () => {
+    const s = setup();
+    const over = s.walletSigns([limit(100_001), price, s.pay(1_000)]);
+    expect(s.ruleOf(over, true, { maxUnits: 100_000 })).toBe("limit_over_cap");
+    expect(s.ruleOf(s.walletSigns([limit(71_119), price, s.pay(1_000)]))).toBeNull();
+  });
+
+  it("accepts an assertion that names the owner when the owner pays the fee", () => {
+    const s = setup();
+    const names = assertion([{ pubkey: s.owner.publicKey, isSigner: false, isWritable: false }]);
+    expect(s.ruleOf(s.walletSigns([limit(50_000), price, s.pay(1_000), names]))).toBeNull();
+  });
+
+  it("accepts a lowered limit on a mainnet transaction, and names a limit of 0 as a changed instruction", () => {
+    const s = setup();
+    expect(s.ruleOf(s.walletSigns([limit(31_000), price, s.pay(1_000)]))).toBeNull();
+    expect(s.ruleOf(s.walletSigns([limit(1), price, s.pay(1_000)]))).toBeNull();
+    expect(s.ruleOf(s.walletSigns([limit(0), price, s.pay(1_000)]))).toBe("instruction_changed");
+    expect(s.ruleOf(s.walletSigns([limit(31_000), price, s.pay(1_000)]), false)).not.toBeNull();
+  });
+
+  it("names a price over the price cap, accepts one at the cap or lowered, and refuses any change without a cap", () => {
+    const s = setup();
+    const priced = (microLamports: number) =>
+      s.walletSigns([
+        limit(50_000),
+        ComputeBudgetProgram.setComputeUnitPrice({ microLamports }),
+        s.pay(1_000),
+      ]);
+    const caps = { maxMicroLamports: 60_000 };
+    expect(s.ruleOf(priced(60_000), true, caps)).toBeNull();
+    expect(s.ruleOf(priced(60_001), true, caps)).toBe("price_over_cap");
+    expect(s.ruleOf(priced(10_000), true, caps)).toBeNull();
+    expect(s.ruleOf(priced(60_000))).toBe("instruction_changed");
+  });
+
+  it("names a changed instruction", () => {
+    const s = setup();
+    expect(s.ruleOf(s.walletSigns([limit(50_000), price, s.pay(2_000)]))).toBe(
+      "instruction_changed",
+    );
+    expect(s.ruleOf(s.walletSigns([limit(50_000), price]))).toBe("instruction_changed");
+  });
+
+  it("names the signers when an assertion makes a new account a signer", () => {
+    const s = setup();
+    const intruder = { pubkey: Keypair.generate().publicKey, isSigner: true, isWritable: false };
+    expect(
+      s.ruleOf(s.walletSigns([limit(50_000), price, s.pay(1_000), assertion([intruder])])),
+    ).toBe("signers");
+  });
+
+  it("names a missing owner signature and the very same object", () => {
+    const s = setup();
+    const unsigned = Transaction.from(
+      s.built.serialize({ requireAllSignatures: false, verifySignatures: false }),
+    );
+    expect(s.ruleOf(unsigned)).toBe("owner_signature");
+    expect(s.ruleOf(s.built)).toBe("same_object");
+  });
+});
+
+describe("signedChangeShape", () => {
+  const price = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 50_000 });
+  const pay = SystemProgram.transfer({
+    fromPubkey: Keypair.generate().publicKey,
+    toPubkey: Keypair.generate().publicKey,
+    lamports: 1,
+  });
+  const txOf = (instructions: TransactionInstruction[]) =>
+    new Transaction({
+      feePayer: pay.keys[0].pubkey,
+      blockhash: BLOCKHASH,
+      lastValidBlockHeight: 1,
+    }).add(...instructions);
+  const built = txOf([limit(50_000), price, pay]);
+  const builtMessage = built.serializeMessage();
+  const shapeOf = (instructions: TransactionInstruction[]) =>
+    signedChangeShape(builtMessage, txOf(instructions));
+
+  it("buckets the limit", () => {
+    expect(shapeOf([limit(50_000), price, pay])?.limit).toBe("unchanged");
+    expect(shapeOf([limit(40_000), price, pay])?.limit).toBe("up_to_50k");
+    expect(shapeOf([limit(71_119), price, pay])?.limit).toBe("50k_to_100k");
+    expect(shapeOf([limit(150_000), price, pay])?.limit).toBe("100k_to_200k");
+    expect(shapeOf([limit(300_000), price, pay])?.limit).toBe("over_200k");
+    expect(shapeOf([price, pay])?.limit).toBe("none");
+  });
+
+  it("buckets the instructions added and finds the assertion program", () => {
+    const withAssertions = (count: number) => [
+      limit(50_000),
+      price,
+      pay,
+      ...Array.from({ length: count }, () => assertion()),
+    ];
+    expect(shapeOf(withAssertions(0))).toMatchObject({ added: "0", lighthouse: "no" });
+    expect(shapeOf(withAssertions(2))).toMatchObject({ added: "2", lighthouse: "yes" });
+    expect(shapeOf(withAssertions(3))?.added).toBe("3");
+    expect(shapeOf(withAssertions(4))?.added).toBe("4_plus");
+    expect(shapeOf(withAssertions(9))?.added).toBe("4_plus");
+    expect(shapeOf([price, pay])?.added).toBe("removed");
+  });
+
+  it("gives nothing when either message cannot be read", () => {
+    expect(signedChangeShape(new Uint8Array([1, 2, 3]), built)).toBeNull();
+    expect(signedChangeShape(builtMessage, new Transaction())).toBeNull();
   });
 });

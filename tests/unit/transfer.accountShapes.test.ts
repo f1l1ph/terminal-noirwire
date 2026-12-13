@@ -5,8 +5,6 @@ import {
   Transaction,
   TransactionInstruction,
 } from "@solana/web3.js";
-import { signedDiffers, WALLET_ASSERTION_PROGRAM } from "@/lib/rollup/signedCheck";
-import { SPONSOR_MAX_COMPUTE_UNITS } from "@/lib/transfer/computeBudget";
 import { deposit } from "@/lib/transfer/deposit";
 import { fundSponsoredInstructions, returnSponsoredInstructions } from "@/lib/transfer/depositKey";
 import { signableRefusal, type TransferShape } from "@/lib/transfer/guard";
@@ -14,6 +12,7 @@ import { returnKeyLeftover } from "@/lib/transfer/keyReturn";
 import { returnToWallet } from "@/lib/transfer/returnToWallet";
 import { associatedTokenAddress, TOKEN_PROGRAM } from "@/lib/transfer/tokenAccounts";
 import { PaymentsError } from "@/lib/transfer/payments";
+import { phantomLike } from "./transferWallet";
 import { RELAY_FEE, RENT_FEE, SPONSOR_FEE, USDC, makeWorld, type World } from "./transferWorld";
 
 const ATOMS = 2_500_000n;
@@ -113,7 +112,7 @@ const fundShape = (world: World, create: boolean): TransferShape => ({
   sponsor: sponsorOf(world),
   decimals: 6,
   units: 25_000,
-  maxUnits: 50_000,
+  caps: { maxUnits: 50_000, maxMicroLamports: 50_000 },
   microLamports: 50_000,
 });
 
@@ -296,35 +295,7 @@ describe("a deposit whose key's account exists", () => {
   it("still completes with a wallet that appends assertions and raises the compute limit, on shape (a)", async () => {
     const world = makeWorld();
     world.solana.setToken(world.keyAccount, 0n);
-    world.walletBehaviour.replace = (built) => {
-      const builtMessage = built.serializeMessage();
-      const instructions = built.instructions.map((instruction, at) =>
-        at === 0 ? ComputeBudgetProgram.setComputeUnitLimit({ units: 45_000 }) : instruction,
-      );
-      const widened = new Transaction({
-        feePayer: built.feePayer!,
-        blockhash: built.recentBlockhash!,
-        lastValidBlockHeight: built.lastValidBlockHeight!,
-      }).add(
-        ...instructions,
-        new TransactionInstruction({
-          programId: new PublicKey(WALLET_ASSERTION_PROGRAM),
-          keys: [{ pubkey: world.wallet, isSigner: false, isWritable: false }],
-          data: Buffer.alloc(8),
-        }),
-      );
-      widened.partialSign(world.keypair);
-      const why = signedDiffers(
-        built,
-        builtMessage,
-        widened,
-        world.keypair.publicKey,
-        true,
-        SPONSOR_MAX_COMPUTE_UNITS,
-      );
-      if (why) throw new Error(why);
-      return widened;
-    };
+    world.walletBehaviour.replace = phantomLike(world, { units: 45_000 });
     world.solana.script(
       { fate: "land", effect: world.sponsorFundEffect(ATOMS, { rent: false }) },
       { fate: "land", effect: world.keyRelayEffect(ATOMS) },

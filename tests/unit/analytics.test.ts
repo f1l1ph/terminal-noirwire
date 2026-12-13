@@ -9,6 +9,7 @@ import {
   track,
   trackAppError,
   trackOnce,
+  walletKindOf,
   whenTrackerReady,
 } from "@/lib/analytics";
 
@@ -284,5 +285,87 @@ describe("trackAppError", () => {
       ["app_error", { kind: "rejection", v: "dev" }],
       ["app_error", { kind: "route_boundary", v: "dev" }],
     ]);
+  });
+});
+
+describe("wallet_tx_changed", () => {
+  it("keeps each key's listed values and turns anything else into other", () => {
+    expect(
+      sanitizeEventData("wallet_tx_changed", {
+        rule: "limit_over_cap",
+        chain: "mainnet",
+        added: "4_plus",
+        lighthouse: "yes",
+        limit: "50k_to_100k",
+      }),
+    ).toEqual({
+      rule: "limit_over_cap",
+      chain: "mainnet",
+      added: "4_plus",
+      lighthouse: "yes",
+      limit: "50k_to_100k",
+      v: "dev",
+    });
+    expect(
+      sanitizeEventData("wallet_tx_changed", {
+        rule: "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95",
+        chain: "devnet",
+        added: 2,
+        lighthouse: "maybe",
+        limit: "71119",
+        program: "x",
+      }),
+    ).toEqual({
+      rule: "other",
+      chain: "other",
+      added: "other",
+      lighthouse: "other",
+      limit: "other",
+      v: "dev",
+    });
+  });
+});
+
+describe("walletKindOf", () => {
+  it("maps the known wallets by name, whatever the case", () => {
+    expect(
+      [
+        "Phantom",
+        "Solflare",
+        "Backpack",
+        "Jupiter Wallet",
+        "OKX Wallet",
+        "Coinbase Wallet",
+        "Trust Wallet",
+        "Magic Eden",
+        "Glow",
+        " phantom ",
+      ].map(walletKindOf),
+    ).toEqual([
+      "phantom",
+      "solflare",
+      "backpack",
+      "jupiter",
+      "okx",
+      "coinbase",
+      "trust",
+      "magic_eden",
+      "glow",
+      "phantom",
+    ]);
+  });
+
+  it("calls any other wallet, and no wallet, other", () => {
+    expect(walletKindOf("Some New Wallet")).toBe("other");
+    expect(walletKindOf("Phantomish")).toBe("other");
+    expect(walletKindOf("")).toBe("other");
+    expect(walletKindOf(null)).toBe("other");
+  });
+
+  it("is what wallet_connected carries", () => {
+    expect(sanitizeEventData("wallet_connected", { wallet: walletKindOf("Backpack") })).toEqual({
+      wallet: "backpack",
+      v: "dev",
+    });
   });
 });

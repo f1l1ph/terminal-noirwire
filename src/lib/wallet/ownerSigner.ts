@@ -17,7 +17,7 @@ export type OwnerSigner = {
   /**
    * `tx` signed by the owner. Pass `chain` only for a Solana mainnet
    * transaction; a rollup transaction is signed without one. What comes back
-   * is the signer's word, not yet trusted: check it with `signedDiffers`.
+   * is the signer's word, not yet trusted: check it with `signedRefusal`.
    */
   signTransaction(tx: Transaction, chain?: MainnetChain): Promise<Transaction>;
 };

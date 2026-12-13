@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ComputeBudgetProgram,
   Keypair,
@@ -6,10 +6,12 @@ import {
   Transaction,
   TransactionInstruction,
 } from "@solana/web3.js";
+import { failureReasonOf } from "@/lib/failureReason";
+import { SignedTransactionRefused } from "@/lib/rollup/ownerSend";
 import { DEPOSIT_SPONSOR_UNSET } from "@/lib/rollup/pins";
-import { signedDiffers, WALLET_ASSERTION_PROGRAM } from "@/lib/rollup/signedCheck";
+import { WALLET_ASSERTION_PROGRAM } from "@/lib/rollup/signedCheck";
 import { actionsOf, attentionOf } from "@/lib/transfer/attention";
-import { SPONSOR_MAX_COMPUTE_UNITS, SPONSORED_COMPUTE_UNITS } from "@/lib/transfer/computeBudget";
+import { MAX_COMPUTE_UNITS, SPONSORED_COMPUTE_UNITS } from "@/lib/transfer/computeBudget";
 import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
 import { fundSponsoredInstructions } from "@/lib/transfer/depositKey";
 import { DepositSponsorError } from "@/lib/transfer/depositSponsor";
@@ -28,6 +30,8 @@ import {
   makeWorld,
   type World,
 } from "./transferWorld";
+import { captureTracking, refusalRules } from "./trackedEvents";
+import { lighthouse, phantomLike } from "./transferWallet";
 
 const ATOMS = 2_500_000n;
 const AMOUNT = "2.5";
@@ -38,6 +42,13 @@ const resume = (world: World) => {
 };
 
 const sponsorKey = (world: World) => world.depositSponsorSigner.publicKey;
+
+const depositError = (world: World) =>
+  deposit(world.env, { amount: AMOUNT }).catch((caught: unknown) => caught);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const fundShape = (world: World, over: Partial<TransferShape> = {}): TransferShape =>
   ({
@@ -50,7 +61,7 @@ const fundShape = (world: World, over: Partial<TransferShape> = {}): TransferSha
     sponsor: sponsorKey(world),
     decimals: 6,
     units: 40_000,
-    maxUnits: 50_000,
+    caps: { maxUnits: 50_000, maxMicroLamports: 50_000 },
     microLamports: 50_000,
     ...over,
   }) as TransferShape;
@@ -90,37 +101,6 @@ const refusalOf = (world: World, transaction: Transaction, shape: TransferShape)
     transaction,
     shape,
   );
-
-const lighthouse = (world: World) =>
-  new TransactionInstruction({
-    programId: new PublicKey(WALLET_ASSERTION_PROGRAM),
-    keys: [{ pubkey: world.wallet, isSigner: false, isWritable: false }],
-    data: Buffer.alloc(8),
-  });
-
-/** What Phantom does to a transaction: it raises the compute unit limit, appends assertions and signs, and the app's own check of the result runs with the cap the sponsor allows. */
-function phantomLike(world: World, built: Transaction, units: number): Transaction {
-  const builtMessage = built.serializeMessage();
-  const instructions = built.instructions.map((instruction, at) =>
-    at === 0 ? ComputeBudgetProgram.setComputeUnitLimit({ units }) : instruction,
-  );
-  const widened = new Transaction({
-    feePayer: built.feePayer!,
-    blockhash: built.recentBlockhash!,
-    lastValidBlockHeight: built.lastValidBlockHeight!,
-  }).add(...instructions, lighthouse(world));
-  widened.partialSign(world.keypair);
-  const why = signedDiffers(
-    built,
-    builtMessage,
-    widened,
-    world.keypair.publicKey,
-    true,
-    SPONSOR_MAX_COMPUTE_UNITS,
-  );
-  if (why) throw new Error(why);
-  return widened;
-}
 
 const key = (instruction: TransactionInstruction) =>
   instruction.keys.map((entry) => [entry.pubkey.toBase58(), entry.isSigner, entry.isWritable]);
@@ -215,7 +195,7 @@ describe("a sponsored deposit", () => {
 
   it("completes with a wallet that appends assertion instructions and raises the compute limit, as Phantom does", async () => {
     const world = makeWorld();
-    world.walletBehaviour.replace = (built) => phantomLike(world, built, 45_000);
+    world.walletBehaviour.replace = phantomLike(world, { units: 45_000 });
     world.sponsoredDepositLands(ATOMS);
     const outcome = await deposit(world.env, { amount: AMOUNT });
     expect(outcome).toMatchObject({ status: "done" });
@@ -230,9 +210,106 @@ describe("a sponsored deposit", () => {
     expect(sent.verifySignatures()).toBe(true);
   });
 
+  it("completes when a wallet appends two assertions and raises the limit to 300,000, once the service allows 1,400,000", async () => {
+    const world = makeWorld();
+    world.depositSponsor.maxComputeUnits = 1_400_000;
+    world.walletBehaviour.replace = phantomLike(world, { units: 300_000, assertions: 2 });
+    world.sponsoredDepositLands(ATOMS);
+    expect(await deposit(world.env, { amount: AMOUNT })).toMatchObject({ status: "done" });
+    expect(world.unitCaps).toEqual([1_400_000]);
+  });
+
+  it("refuses the same wallet change when the service allows only 100,000, and the failure reads as a changed transaction", async () => {
+    const world = makeWorld();
+    world.depositSponsor.maxComputeUnits = 100_000;
+    world.walletBehaviour.replace = phantomLike(world, { units: 300_000, assertions: 2 });
+    const tracking = captureTracking();
+    const error = await depositError(world);
+    expect(error).toBeInstanceOf(SignedTransactionRefused);
+    expect(refusalRules(tracking)).toEqual(["limit_over_cap"]);
+    expect(failureReasonOf(error)).toBe("wallet_changed_tx");
+    expect(failureReasonOf(new Error("deposit failed", { cause: error }))).toBe(
+      "wallet_changed_tx",
+    );
+    expect(world.solana.sent).toEqual([]);
+  });
+
+  it("accepts a wallet that lowers the compute limit from 40,000 to 31,000, and refuses a limit of 0", async () => {
+    const lowered = makeWorld();
+    lowered.walletBehaviour.replace = phantomLike(lowered, { units: 31_000 });
+    lowered.sponsoredDepositLands(ATOMS);
+    expect(await deposit(lowered.env, { amount: AMOUNT })).toMatchObject({ status: "done" });
+
+    const zero = makeWorld();
+    zero.walletBehaviour.replace = phantomLike(zero, { units: 0 });
+    const tracking = captureTracking();
+    expect(await depositError(zero)).toBeInstanceOf(SignedTransactionRefused);
+    expect(refusalRules(tracking)).toEqual(["instruction_changed"]);
+    expect(zero.solana.sent).toEqual([]);
+  });
+
+  it("refuses an assertion that names the sponsor, and accepts one that names the owner or the deposit key", async () => {
+    const refused = makeWorld();
+    refused.walletBehaviour.replace = phantomLike(refused, {
+      units: 45_000,
+      names: sponsorKey(refused),
+    });
+    const tracking = captureTracking();
+    const error = await depositError(refused);
+    expect(error).toBeInstanceOf(SignedTransactionRefused);
+    expect(refusalRules(tracking)).toEqual(["assertion_names_fee_payer"]);
+    expect((error as SignedTransactionRefused).reason).toContain("names the fee sponsor's account");
+    expect(refused.solana.sent).toEqual([]);
+
+    for (const name of ["owner", "key"] as const) {
+      const world = makeWorld();
+      const names = name === "owner" ? world.keypair.publicKey : world.depositKey.publicKey;
+      world.walletBehaviour.replace = phantomLike(world, { units: 45_000, names });
+      world.sponsoredDepositLands(ATOMS);
+      expect(await deposit(world.env, { amount: AMOUNT }), name).toMatchObject({ status: "done" });
+    }
+  });
+
+  it("accepts a raised limit within the service's terms with no assertion instruction", async () => {
+    const world = makeWorld();
+    world.walletBehaviour.replace = phantomLike(world, { units: 45_000, assertions: 0 });
+    world.sponsoredDepositLands(ATOMS);
+    expect(await deposit(world.env, { amount: AMOUNT })).toMatchObject({ status: "done" });
+  });
+
+  describe("when the wallet sets the compute unit price", () => {
+    const priced = (price: number) => {
+      const world = makeWorld();
+      world.depositSponsor.maxMicroLamportsPerCu = 80_000;
+      world.walletBehaviour.replace = phantomLike(world, { units: 45_000, price });
+      return world;
+    };
+
+    it("accepts a price raised to the service's cap, and a lowered one", async () => {
+      for (const price of [80_000, 10_000]) {
+        const world = priced(price);
+        world.sponsoredDepositLands(ATOMS);
+        expect(await deposit(world.env, { amount: AMOUNT }), String(price)).toMatchObject({
+          status: "done",
+        });
+        expect(world.priceCaps).toEqual([80_000]);
+      }
+    });
+
+    it("refuses a price one above the cap as price_over_cap", async () => {
+      const world = priced(80_001);
+      const tracking = captureTracking();
+      const error = await depositError(world);
+      expect(error).toBeInstanceOf(SignedTransactionRefused);
+      expect(refusalRules(tracking)).toEqual(["price_over_cap"]);
+      expect(failureReasonOf(error)).toBe("wallet_changed_tx");
+      expect(world.solana.sent).toEqual([]);
+    });
+  });
+
   it("refuses a wallet that raises the compute limit past what the sponsor allows", async () => {
     const world = makeWorld();
-    world.walletBehaviour.replace = (built) => phantomLike(world, built, 60_000);
+    world.walletBehaviour.replace = phantomLike(world, { units: 60_000 });
     await expect(deposit(world.env, { amount: AMOUNT })).rejects.toThrow(/changed the transaction/);
     expect(world.solana.sent).toEqual([]);
     expect(world.rows.size).toBe(0);
@@ -323,12 +400,18 @@ describe("a sponsored deposit", () => {
     expect(dear.events).toEqual([]);
 
     const generous = makeWorld();
-    generous.depositSponsor.maxComputeUnits = 200_000;
+    generous.depositSponsor.maxComputeUnits = MAX_COMPUTE_UNITS + 1;
     expect(await deposit(generous.env, { amount: AMOUNT })).toMatchObject({
       status: "refused",
       reason: "sponsor-unavailable",
     });
     expect(generous.events).toEqual([]);
+
+    const atCeiling = makeWorld();
+    atCeiling.depositSponsor.maxComputeUnits = MAX_COMPUTE_UNITS;
+    atCeiling.sponsoredDepositLands(ATOMS);
+    expect(await deposit(atCeiling.env, { amount: AMOUNT })).toMatchObject({ status: "done" });
+    expect(atCeiling.unitCaps).toEqual([1_400_000]);
 
     const tight = makeWorld();
     tight.depositSponsor.maxComputeUnits = 20_000;
@@ -883,7 +966,7 @@ describe("the sponsored compute limit", () => {
     );
   });
 
-  it("stays within the most the sponsor accepts", () => {
-    expect(SPONSORED_COMPUTE_UNITS).toBeLessThanOrEqual(SPONSOR_MAX_COMPUTE_UNITS);
+  it("stays within the most Solana lets a transaction ask for", () => {
+    expect(SPONSORED_COMPUTE_UNITS).toBeLessThanOrEqual(MAX_COMPUTE_UNITS);
   });
 });

@@ -17,6 +17,7 @@ import {
 } from "@solana/web3.js";
 import { programInstructions, type CustodyToken } from "../rollup/sdk";
 import {
+  type ComputeCaps,
   loadedAccountsDataLimitOf,
   MAX_LOADED_ACCOUNTS_DATA_BYTES,
   MAX_MICRO_LAMPORTS_PER_UNIT,
@@ -83,8 +84,8 @@ export type TransferShape =
       sponsor: PublicKey;
       decimals: number;
       units: number;
-      /** The most a wallet may raise the compute unit limit to for the assertions it appends. */
-      maxUnits: number;
+      /** What a wallet may change the compute unit limit and price to. */
+      caps: ComputeCaps;
       microLamports: number;
     }
   /** The deposit key's tokens paid back to the owner's token account, signed by the key and then by the sponsor as fee payer. */

@@ -268,8 +268,8 @@ describe("opening an account on mainnet", () => {
     const outcome = await h.client.openAccount(h.wallet);
     expect(outcome).toEqual({
       kind: "notSent",
-      reason: `your wallet changed the transaction (it added 1 instruction, from programs ${budget.toBase58()})`,
-      failure: "other",
+      reason: `your wallet changed the transaction (it added 1 instruction, from programs compute budget)`,
+      failure: "wallet_changed_tx",
     });
     expect(h.events).not.toContain("submit");
   });

@@ -18,8 +18,8 @@ import {
   returnSponsoredInstructions,
 } from "./depositKey";
 import {
+  MAX_COMPUTE_UNITS,
   MICRO_LAMPORTS_PER_UNIT,
-  SPONSOR_MAX_COMPUTE_UNITS,
   SPONSORED_COMPUTE_UNITS,
   withComputeBudget,
 } from "./computeBudget";
@@ -98,11 +98,16 @@ export async function loadDepositTerms(env: TransferEnv): Promise<Refused | Depo
   return mismatch ? refuse("sponsor-unavailable", mismatch) : terms;
 }
 
-/** The compute budget a transaction of the sponsor's is built with, never above what the service says it allows. */
+/**
+ * The compute budget a transaction of the sponsor's is built with, and the
+ * `caps` a wallet may change its values to: what the service's terms allow
+ * (the limit never past Solana's own maximum), so what a change can cost the
+ * sponsor stays within its terms.
+ */
 function budgetFor(terms: DepositTerms) {
-  const maxUnits = Math.min(terms.maxComputeUnits, SPONSOR_MAX_COMPUTE_UNITS);
+  const maxUnits = Math.min(terms.maxComputeUnits, MAX_COMPUTE_UNITS);
   return {
-    maxUnits,
+    caps: { maxUnits, maxMicroLamports: terms.maxMicroLamportsPerCu },
     units: Math.min(SPONSORED_COMPUTE_UNITS, maxUnits),
     microLamports: Math.min(MICRO_LAMPORTS_PER_UNIT, terms.maxMicroLamportsPerCu),
   };
@@ -170,7 +175,7 @@ export async function beginSponsoredDeposit(
   const sponsorPaid = cost.sponsorFee + cost.rentFee;
   const startSlot = await env.solana.getSlot("finalized");
   const { blockhash, lastValidBlockHeight } = await freshBlockhash(env.solana);
-  const { units, maxUnits, microLamports } = budgetFor(terms);
+  const { units, caps, microLamports } = budgetFor(terms);
   const shape: TransferShape = {
     kind: "sponsored-fund",
     atoms,
@@ -181,7 +186,7 @@ export async function beginSponsoredDeposit(
     sponsor: terms.sponsor,
     decimals: env.decimals,
     units,
-    maxUnits,
+    caps,
     microLamports,
   };
   const transaction = new Transaction({

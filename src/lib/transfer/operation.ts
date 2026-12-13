@@ -37,6 +37,7 @@ import { MISSING_RECHECK_MS } from "./verdicts";
 import { solText } from "./outcomeCopy";
 import { tokenText } from "./amount";
 import {
+  type ComputeCaps,
   computeUnitsAfterSimulation,
   FALLBACK_LOADED_ACCOUNTS_DATA_BYTES,
   loadedAccountsDataBytesAfterSimulation,
@@ -151,8 +152,8 @@ export function createTransferEnv(
     signChecked(
       transaction: Transaction,
       chain?: MainnetChain,
-      /** The most a wallet may raise the transaction's compute unit limit to. */
-      unitCap?: number,
+      /** What a wallet may change in the transaction's compute unit limit and price. */
+      caps?: ComputeCaps,
     ): Promise<Transaction>;
   },
 ): TransferEnv {
@@ -189,7 +190,7 @@ export function createTransferEnv(
       return parts.signChecked(
         transaction,
         chain,
-        shape.kind === "sponsored-fund" ? shape.maxUnits : undefined,
+        shape.kind === "sponsored-fund" ? shape.caps : undefined,
       );
     },
   };

@@ -7,6 +7,7 @@ import {
   tookBucket,
 } from "@/lib/failureReason";
 import { SeedStorageError } from "@/lib/rollup/orderKeySetup";
+import { SignedTransactionRefused } from "@/lib/rollup/ownerSend";
 import type { OpenRefusal } from "@/lib/rollup/openClient";
 
 const named = (name: string, message = "anything") => {
@@ -84,6 +85,12 @@ describe("failureReasonOf", () => {
     expect(failureReasonOf(null)).toBe("other");
     expect(failureReasonOf(42)).toBe("other");
     expect(failureReasonOf({ status: "429" })).toBe("other");
+  });
+
+  it("reads a refused wallet change by name, directly and as a cause", () => {
+    const refused = new SignedTransactionRefused("your wallet changed the transaction");
+    expect(failureReasonOf(refused)).toBe("wallet_changed_tx");
+    expect(failureReasonOf(new Error("wrapped", { cause: refused }))).toBe("wallet_changed_tx");
   });
 
   it("only returns listed reasons", () => {
