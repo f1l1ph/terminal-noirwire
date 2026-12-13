@@ -112,7 +112,7 @@ const isUsableAccount = (account: WalletAccount) =>
  * checked here before it is handed on: a message is refused when the wallet
  * signed other bytes or its signature does not verify against the account's
  * key. A transaction is returned as the wallet gave it, to be checked with
- * `signedDiffers` against what was built. `generation` reads the session's
+ * `signedRefusal` against what was built. `generation` reads the session's
  * counter: a result that comes back after it moved (account switch,
  * disconnect, reconnect) is discarded with `StaleSigner`.
  */
@@ -283,6 +283,8 @@ export type StandardWallet = {
   rejected: readonly RejectedWallet[];
   /** The connected owner, or null: dropped at once on a disconnect or an account switch. */
   signer: OwnerSigner | null;
+  /** The connected wallet's name, or null while none is connected. */
+  walletName: string | null;
   connecting: boolean;
   /** Why the wallet ended the last session on its own, until the next connect or `dismissEnded`. */
   ended: SessionEnd | null;
@@ -297,6 +299,7 @@ const WalletContext = createContext<StandardWallet>({
   wallets: [],
   rejected: [],
   signer: null,
+  walletName: null,
   connecting: false,
   ended: null,
   dismissEnded: () => {},
@@ -339,6 +342,7 @@ export function StandardWalletProvider({ children }: { children: ReactNode }) {
     wallets,
     rejected,
     signer: state.connected?.signer ?? null,
+    walletName: state.connected?.wallet.name ?? null,
     connecting: state.connecting,
     ended: state.ended,
     dismissEnded: session.dismissEnded,

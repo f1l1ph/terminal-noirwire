@@ -12,6 +12,7 @@ import { deposit, type DepositInput } from "@/lib/transfer/deposit";
 import { shuttleAddress } from "@/lib/transfer/shuttle";
 import { fundKeyInstructions } from "@/lib/transfer/depositKey";
 import { keyShortfallLamports } from "@/lib/transfer/keyMoveCost";
+import type { ComputeCaps } from "@/lib/transfer/computeBudget";
 import { readTokenBalance } from "@/lib/transfer/solanaRpc";
 import { tokenAtoms } from "@/lib/transfer/verdicts";
 import { discriminator } from "@noirwire/orderbook";
@@ -734,10 +735,13 @@ export function makeWorld(
   const presigned: number[] = [];
   /** The most each transaction the wallet was asked to sign may have its compute limit raised to; absent when no cap was named. */
   const unitCaps: Array<number | undefined> = [];
+  /** The most each transaction the wallet was asked to sign may have its compute price set to; absent when no cap was named. */
+  const priceCaps: Array<number | undefined> = [];
   /** A test makes the wallet do something else with the transaction it is given, such as widen it. */
-  const walletBehaviour: { replace: ((transaction: Transaction) => Transaction) | null } = {
-    replace: null,
-  };
+  const walletBehaviour: {
+    replace:
+      ((transaction: Transaction, caps?: ComputeCaps) => Transaction | Promise<Transaction>) | null;
+  } = { replace: null };
   const sponsor = Keypair.generate();
   const relay: RelayTerms = {
     sponsor: sponsor.publicKey,
@@ -791,12 +795,13 @@ export function makeWorld(
     lock: (owner) => tryLockOwner(owner, locks),
     depositKey,
     depositRollup: async () => rollup,
-    signChecked: async (transaction, chain, unitCap) => {
+    signChecked: async (transaction, chain, caps) => {
       events.push("sign");
       chains.push(chain);
-      unitCaps.push(unitCap);
+      unitCaps.push(caps?.maxUnits);
+      priceCaps.push(caps?.maxMicroLamports);
       presigned.push(transaction.signatures.filter((entry) => entry.signature !== null).length);
-      if (walletBehaviour.replace) return walletBehaviour.replace(transaction);
+      if (walletBehaviour.replace) return walletBehaviour.replace(transaction, caps);
       transaction.partialSign(keypair);
       signed.push(transaction);
       return transaction;
@@ -847,6 +852,7 @@ export function makeWorld(
     chains,
     presigned,
     unitCaps,
+    priceCaps,
     wallet,
     custody,
     owner: keypair.publicKey.toBase58(),

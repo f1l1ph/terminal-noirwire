@@ -3,21 +3,22 @@ import { ComputeBudgetProgram, TransactionInstruction } from "@solana/web3.js";
 /** Solana's default allowance per instruction, used because no measured consumption is on record. */
 export const UNITS_PER_INSTRUCTION = 200_000;
 /**
- * The most compute units the deposit sponsor lets one of its transactions ask
- * for, however the limit got there: a wallet that appends assertion
- * instructions raises our limit to pay for them, and may not take it past this.
- * It is this build's own ceiling: a service that allows more is refused.
- */
-export const SPONSOR_MAX_COMPUTE_UNITS = 50_000;
-/**
  * The compute unit limit the sponsored transactions are built with. Measured
  * by simulation on mainnet, the wallet's payment to a new deposit key uses
- * 20,026 units, and 30,978 once Phantom appends its Lighthouse assertion, while
- * Phantom raises the limit by only about 1,000 to pay for it. The return uses
- * 13,773. So the payment carries the assertion's room itself, and a wallet's
- * own raise still stays under `SPONSOR_MAX_COMPUTE_UNITS`.
+ * 20,026 units, and 30,978 once Phantom appends its Lighthouse assertion. The
+ * return uses 13,773. So the payment carries the assertion's room itself. A
+ * wallet may still set the limit to any value from 1 (one was seen raising it
+ * to 71,119) and set the price per unit, each up to what the deposit service's terms allow,
+ * which bounds what a change can cost the sponsor.
  */
 export const SPONSORED_COMPUTE_UNITS = 40_000;
+/** What a wallet may change in the values of our compute budget instructions of a mainnet transaction. */
+export type ComputeCaps = {
+  /** The most the compute unit limit may be set to (any value from 1 up to it); never past the allowance for our instruction count. */
+  maxUnits?: number;
+  /** The most the compute unit price may be set to, in micro-lamports; without it the price may not change at all. */
+  maxMicroLamports?: number;
+};
 /** The most compute units a transaction may ask for. */
 export const MAX_COMPUTE_UNITS = 1_400_000;
 /** What the owner pays per compute unit, in micro-lamports, on top of the base fee: the least a transfer pays, and the price used when the recent fees cannot be read. */

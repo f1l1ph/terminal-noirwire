@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { track, trackOnce, type AnalyticsEvent, type SetupStepId } from "@/lib/analytics";
+import {
+  track,
+  trackOnce,
+  walletKindOf,
+  type AnalyticsEvent,
+  type SetupStepId,
+} from "@/lib/analytics";
+import { useStandardWallet } from "@/lib/wallet/standardWallet";
 import { openRefusalReason } from "@/lib/failureReason";
 import { formatShortAddress } from "@/lib/format";
 import {
@@ -40,7 +47,6 @@ const SEGMENT_CLASS = {
 } as const;
 
 const SETUP_EVENTS: Record<string, AnalyticsEvent | undefined> = {
-  connect: "wallet_connected",
   verify: "wallet_verified",
   open: "account_opened",
   keys: "keys_ready",
@@ -91,6 +97,7 @@ export function AccountSetup({
   /** Whether this build offers deposits (whether the Funds section renders). */
   depositsOpen: boolean;
 }) {
+  const { walletName } = useStandardWallet();
   const notice = outcome ? describeOpenOutcome(outcome, status) : null;
   const keyStep = keysNotice(keys);
   const offer = recheckOffer(status, keys);
@@ -135,9 +142,13 @@ export function AccountSetup({
     for (const id of doneIds ? doneIds.split(",") : []) {
       funnel.done(id as SetupStepId);
       const event = SETUP_EVENTS[id];
-      if (event) trackOnce(`setup:${id}`, event);
+      if (id === "connect") {
+        trackOnce("setup:connect", "wallet_connected", { wallet: walletKindOf(walletName) });
+      } else if (event) {
+        trackOnce(`setup:${id}`, event);
+      }
     }
-  }, [doneIds]);
+  }, [doneIds, walletName]);
   useEffect(() => {
     if (status === "declined") funnel.failed("verify", "wallet_declined");
   }, [status]);

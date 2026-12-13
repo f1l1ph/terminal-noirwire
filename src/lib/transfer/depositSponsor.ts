@@ -2,7 +2,7 @@ import { PublicKey, Transaction } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { z } from "zod";
 import { MAINNET_DEPOSIT_SPONSOR, DEPOSIT_SPONSOR_UNSET } from "../rollup/pins";
-import { SPONSOR_MAX_COMPUTE_UNITS } from "./computeBudget";
+import { MAX_COMPUTE_UNITS } from "./computeBudget";
 
 /** What the app pins about the deposit sponsor: who it must be and the most it may charge. */
 export interface SponsorPin {
@@ -99,6 +99,9 @@ function plainReason(text: string): string {
   return short.endsWith(".") ? short : `${short}.`;
 }
 
+/** What a call answers for a 404 it was told to tolerate: a service that predates the path. */
+const NOT_FOUND = Symbol("not found");
+
 export interface DepositSponsorOptions {
   baseUrl: string;
   fetch?: typeof fetch;
@@ -111,7 +114,14 @@ export function createDepositSponsorApi(options: DepositSponsorOptions): Deposit
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const timeoutMs = options.timeoutMs ?? TIMEOUT_MS;
 
-  async function call(path: string, body?: Record<string, string>): Promise<unknown> {
+  /** With `tolerateNotFound`, a 404 (whatever its body) answers `NOT_FOUND` before any body is read. */
+  async function call(
+    path: string,
+    {
+      body,
+      tolerateNotFound = false,
+    }: { body?: Record<string, string>; tolerateNotFound?: boolean } = {},
+  ): Promise<unknown> {
     let response: Response;
     try {
       response = await send(`${baseUrl}${path}`, {
@@ -125,6 +135,7 @@ export function createDepositSponsorApi(options: DepositSponsorOptions): Deposit
       throw new DepositSponsorError("UNREACHABLE", UNREACHABLE);
     }
     if (response.status === 429) throw new DepositSponsorError("RATE_LIMITED", RATE_LIMITED);
+    if (tolerateNotFound && response.status === 404) return NOT_FOUND;
     let answer: unknown;
     try {
       answer = await response.json();
@@ -145,14 +156,17 @@ export function createDepositSponsorApi(options: DepositSponsorOptions): Deposit
   }
 
   const cosigned = async (path: string, body: Record<string, string>) => {
-    const parsed = transactionSchema.safeParse(await call(path, body));
+    const parsed = transactionSchema.safeParse(await call(path, { body }));
     if (!parsed.success) throw new DepositSponsorError("BAD_ANSWER", BAD_ANSWER);
     return parsed.data.transaction;
   };
 
   return {
     terms: async () => {
-      const parsed = termsSchema.safeParse(await call("/v1/deposit/terms"));
+      const current = await call("/v2/deposit/terms", { tolerateNotFound: true });
+      const parsed = termsSchema.safeParse(
+        current === NOT_FOUND ? await call("/v1/deposit/terms") : current,
+      );
       if (!parsed.success) throw new DepositSponsorError("BAD_ANSWER", BAD_ANSWER);
       try {
         return {
@@ -192,7 +206,7 @@ export function sponsorPinRefusal(pin: SponsorPin): string | null {
     : null;
 }
 
-/** Why the service's terms are not the ones this build pins, or null: its sponsor must be the pinned key and its fee within the pinned maximum. */
+/** Why the service's terms are not the ones this build pins, or null: its sponsor must be the pinned key, its fees within the pinned maximums, and the compute units it allows no more than Solana's own maximum. The wallet may set the limit and the price per unit up to those terms, which bound what a change can cost the service. */
 export function termsRefusal(pin: SponsorPin, terms: DepositTerms): string | null {
   if (!terms.sponsor.equals(pin.sponsor)) {
     return "The deposit service names a different sponsor than this app expects, so nothing was started. Nothing was sent.";
@@ -203,7 +217,7 @@ export function termsRefusal(pin: SponsorPin, terms: DepositTerms): string | nul
   if (terms.rentFeeAtoms > pin.maxRentFeeAtoms) {
     return "The deposit service asks a higher account setup fee than this app allows, so nothing was started. Nothing was sent.";
   }
-  if (terms.maxComputeUnits > SPONSOR_MAX_COMPUTE_UNITS) {
+  if (terms.maxComputeUnits > MAX_COMPUTE_UNITS) {
     return "The deposit service allows more network work than this app accepts, so nothing was started. Nothing was sent.";
   }
   return null;

@@ -17,24 +17,90 @@ const reply = (status: number, body: unknown) =>
 const api = (fetchFn: typeof fetch) =>
   createDepositSponsorApi({ baseUrl: "https://sim.test/", fetch: fetchFn });
 
+const termsBody = {
+  sponsor: sponsor.toBase58(),
+  feeAtoms: "100000",
+  rentFeeAtoms: "400000",
+  minAtoms: "1000000",
+  maxComputeUnits: 50000,
+  maxMicroLamportsPerCu: 50000,
+};
+
+const okTerms = () => new Response(JSON.stringify(termsBody), { status: 200 });
+
+const html404 = () =>
+  new Response("<html><body>404 Not Found</body></html>", {
+    status: 404,
+    headers: { "content-type": "text/html" },
+  });
+
+const scripted = (answers: Record<string, () => Response>) => {
+  const urls: string[] = [];
+  const fetchFn = (async (url: string) => {
+    urls.push(url);
+    const answer = answers[new URL(url).pathname];
+    if (!answer) throw new Error("unexpected request");
+    return answer();
+  }) as unknown as typeof fetch;
+  return { urls, fetchFn };
+};
+
 describe("the deposit service client", () => {
-  it("reads the terms", async () => {
-    const terms = await api(
-      reply(200, {
-        sponsor: sponsor.toBase58(),
-        feeAtoms: "100000",
-        rentFeeAtoms: "400000",
-        minAtoms: "1000000",
-        maxComputeUnits: 200000,
-        maxMicroLamportsPerCu: 1000000,
-      }),
-    ).terms();
+  it("reads the terms from the v2 path", async () => {
+    const highCaps = () =>
+      new Response(
+        JSON.stringify({ ...termsBody, maxComputeUnits: 200000, maxMicroLamportsPerCu: 1000000 }),
+        { status: 200 },
+      );
+    const { urls, fetchFn } = scripted({ "/v2/deposit/terms": highCaps });
+    const terms = await api(fetchFn).terms();
+    expect(urls).toEqual(["https://sim.test/v2/deposit/terms"]);
     expect(terms).toMatchObject({
       feeAtoms: 100_000n,
       rentFeeAtoms: 400_000n,
       minAtoms: 1_000_000n,
+      maxComputeUnits: 200_000,
+      maxMicroLamportsPerCu: 1_000_000,
     });
     expect(terms.sponsor.equals(sponsor)).toBe(true);
+  });
+
+  describe("when the service predates the v2 terms path", () => {
+    it("reads v1 when v2 answers 404 with an HTML page", async () => {
+      const { urls, fetchFn } = scripted({
+        "/v2/deposit/terms": html404,
+        "/v1/deposit/terms": okTerms,
+      });
+      const terms = await api(fetchFn).terms();
+      expect(urls).toEqual([
+        "https://sim.test/v2/deposit/terms",
+        "https://sim.test/v1/deposit/terms",
+      ]);
+      expect(terms.maxComputeUnits).toBe(50_000);
+    });
+
+    it("gives v1's failure when v1 fails too", async () => {
+      const { fetchFn } = scripted({
+        "/v2/deposit/terms": html404,
+        "/v1/deposit/terms": () => new Response("{}", { status: 429 }),
+      });
+      const error = await api(fetchFn)
+        .terms()
+        .catch((caught: unknown) => caught);
+      expect((error as DepositSponsorError).code).toBe("RATE_LIMITED");
+    });
+
+    it("does not read v1 when v2 fails any other way", async () => {
+      for (const status of [503, 500]) {
+        const { urls, fetchFn } = scripted({
+          "/v2/deposit/terms": () => new Response("{}", { status }),
+        });
+        await api(fetchFn)
+          .terms()
+          .catch(() => undefined);
+        expect(urls, String(status)).toEqual(["https://sim.test/v2/deposit/terms"]);
+      }
+    });
   });
 
   it("sends the owner, and for a return the key as well", async () => {

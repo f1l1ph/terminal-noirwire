@@ -172,7 +172,7 @@ const browserClock: Clock = {
  * the rollup validator, with the token's decimals; the exchange's collateral
  * token must be that mint (`createTransferEnv` refuses otherwise). The owner
  * signs only through the guarded signer, and every signature is checked with
- * `signedDiffers` (inside `signChecked`) after the flow has compared the
+ * `signedRefusal` (inside `signChecked`) after the flow has compared the
  * transaction with the one it means to send. A signer that is not the guarded
  * one is refused outright.
  */
@@ -222,8 +222,7 @@ export async function createMainnetTransferEnv(parts: MainnetTransferParts): Pro
     depositSponsor,
     journal: parts.journal ?? createJournal(indexedDbStorage()),
     lock: (owner) => tryLockOwner(owner),
-    signChecked: (transaction, chain, unitCap) =>
-      signChecked(parts.signer, transaction, chain, unitCap),
+    signChecked: (transaction, chain, caps) => signChecked(parts.signer, transaction, chain, caps),
     clock: parts.clock ?? browserClock,
     newId: parts.newId ?? (() => crypto.randomUUID()),
   });

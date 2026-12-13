@@ -1,7 +1,9 @@
 import { Transaction, type Connection, type TransactionInstruction } from "@solana/web3.js";
+import { track } from "../analytics";
+import type { ComputeCaps } from "../transfer/computeBudget";
 import type { MainnetChain, OwnerSigner } from "../wallet/ownerSigner";
 import { redactToken } from "./redact";
-import { signedDiffers } from "./signedCheck";
+import { signedChangeShape, signedRefusal } from "./signedCheck";
 
 /** The wallet returned something other than the transaction it was given. Nothing was sent. */
 export class SignedTransactionRefused extends Error {
@@ -16,37 +18,41 @@ export class SignedTransactionRefused extends Error {
 }
 
 /**
- * The owner's signature on `built`, accepted only when what the signer hands
- * back is that very transaction: the message is serialized before the signer
- * is asked, and the result is compared against those bytes (`signedDiffers`).
- * Every transaction an external wallet signs goes through here. Only a
- * `chain` of Solana mainnet tolerates the wallet's assertion instructions; a
- * rollup transaction, signed with no chain, tolerates no change at all.
+ * The owner's signature on `built`, accepted only when `signedRefusal` finds
+ * nothing wrong with what the signer hands back, judged against the message
+ * serialized before the signer is asked. Every transaction an external wallet
+ * signs goes through here. A `chain` of Solana mainnet tolerates the wallet's
+ * assertion instructions and bounded changes to our compute budget values
+ * (`caps`); a rollup transaction, signed with no chain, tolerates no change.
  */
 export async function signChecked(
   signer: OwnerSigner,
   built: Transaction,
   chain?: MainnetChain,
-  /** The most compute units a wallet may raise the transaction's limit to, when the sponsor of the transaction allows less than the default allowance. */
-  unitCap?: number,
+  caps?: ComputeCaps,
 ): Promise<Transaction> {
   const builtMessage = built.serializeMessage();
   const signed = await (chain
     ? signer.signTransaction(built, chain)
     : signer.signTransaction(built));
-  const reason = signedDiffers(
+  const refusal = signedRefusal(
     built,
     builtMessage,
     signed,
     signer.publicKey,
     chain === "solana:mainnet",
-    unitCap,
+    caps,
   );
-  if (reason) {
+  if (refusal) {
     if (chain === "solana:mainnet" || process.env.NODE_ENV !== "production") {
-      logRefusedCapture(reason, chain, builtMessage, signed);
+      logRefusedCapture(refusal.reason, chain, builtMessage, signed);
     }
-    throw new SignedTransactionRefused(reason);
+    track("wallet_tx_changed", {
+      rule: refusal.rule,
+      chain: chain ? "mainnet" : "rollup",
+      ...signedChangeShape(builtMessage, signed),
+    });
+    throw new SignedTransactionRefused(refusal.reason);
   }
   return signed;
 }

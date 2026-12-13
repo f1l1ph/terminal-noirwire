@@ -19,9 +19,66 @@ export const FAILURE_REASONS = [
   "rate_limited",
   "daily_cap",
   "key_storage_unavailable",
+  "wallet_changed_tx",
   "other",
 ] as const;
 export type FailureReason = (typeof FAILURE_REASONS)[number];
+
+export const WALLET_TX_RULES = [
+  "fee_payer",
+  "blockhash",
+  "signers",
+  "account_flags",
+  "unknown_program",
+  "instruction_changed",
+  "limit_over_cap",
+  "price_over_cap",
+  "assertion_names_fee_payer",
+  "unparsable",
+  "owner_signature",
+  "other_signature",
+  "same_object",
+] as const;
+export type WalletTxRule = (typeof WALLET_TX_RULES)[number];
+
+const WALLET_TX_CHAINS = ["mainnet", "rollup"] as const;
+const WALLET_TX_ADDED = ["0", "1", "2", "3", "4_plus", "removed"] as const;
+export type WalletTxAdded = (typeof WALLET_TX_ADDED)[number];
+const WALLET_TX_LIGHTHOUSE = ["yes", "no"] as const;
+export type WalletTxLighthouse = (typeof WALLET_TX_LIGHTHOUSE)[number];
+const WALLET_TX_LIMITS = [
+  "unchanged",
+  "none",
+  "up_to_50k",
+  "50k_to_100k",
+  "100k_to_200k",
+  "over_200k",
+] as const;
+export type WalletTxLimit = (typeof WALLET_TX_LIMITS)[number];
+
+export const WALLET_KINDS = [
+  "phantom",
+  "solflare",
+  "backpack",
+  "jupiter",
+  "okx",
+  "coinbase",
+  "trust",
+  "magic_eden",
+  "glow",
+  "other",
+] as const;
+export type WalletKind = (typeof WALLET_KINDS)[number];
+
+const NAMED_WALLET_PATTERNS = WALLET_KINDS.filter((kind) => kind !== "other").map(
+  (kind) => [new RegExp(`^${kind.replace("_", " ")}\\b`), kind] as const,
+);
+
+/** The wallet a Wallet Standard name stands for, as a closed list: any wallet not listed is "other", and the name itself is never sent. */
+export function walletKindOf(name: string | null | undefined): WalletKind {
+  const lowered = (name ?? "").trim().toLowerCase();
+  return NAMED_WALLET_PATTERNS.find(([pattern]) => pattern.test(lowered))?.[1] ?? "other";
+}
 
 export const TOOK_BUCKETS = ["under_5s", "5_30s", "30_120s", "over_120s"] as const;
 export type TookBucket = (typeof TOOK_BUCKETS)[number];
@@ -126,7 +183,14 @@ const STEP_HOW = ["now", "already"] as const;
  * list is sent as "other", and a key not listed is dropped.
  */
 export const EVENT_SCHEMA = {
-  wallet_connected: {},
+  wallet_connected: { wallet: WALLET_KINDS },
+  wallet_tx_changed: {
+    rule: WALLET_TX_RULES,
+    chain: WALLET_TX_CHAINS,
+    added: WALLET_TX_ADDED,
+    lighthouse: WALLET_TX_LIGHTHOUSE,
+    limit: WALLET_TX_LIMITS,
+  },
   wallet_verified: {},
   account_opened: {},
   keys_ready: {},
