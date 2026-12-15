@@ -1,6 +1,7 @@
 import { PublicKey, Transaction } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { z } from "zod";
+import type { DepositRefusal } from "../analytics";
 import { MAINNET_DEPOSIT_SPONSOR, DEPOSIT_SPONSOR_UNSET } from "../rollup/pins";
 import { MAX_COMPUTE_UNITS } from "./computeBudget";
 
@@ -39,12 +40,39 @@ export type DepositSponsorErrorCode =
 /** The deposit service could not do what was asked. `message` is plain text safe to show, and says nothing was sent. */
 export class DepositSponsorError extends Error {
   readonly code: DepositSponsorErrorCode;
+  /** Which kind of refusal the service gave, for analytics: set only on a refusal, a rate limit or a pause. */
+  readonly refusal?: DepositRefusal;
 
-  constructor(code: DepositSponsorErrorCode, message: string) {
+  constructor(code: DepositSponsorErrorCode, message: string, refusal?: DepositRefusal) {
     super(message);
     this.name = "DepositSponsorError";
     this.code = code;
+    this.refusal = refusal;
   }
+}
+
+const REFUSAL_PHRASES: ReadonlyArray<readonly [RegExp, DepositRefusal]> = [
+  [/priority fee/, "priority_fee"],
+  [/compute unit/, "compute_limit"],
+  [/as many deposit keys/, "key_limit"],
+  [/must be (exactly|at least) \d+ atoms/, "amount_or_fee"],
+  [/solana would refuse/, "simulation"],
+];
+
+/** The kind of refusal the service's own words stand for, matched on fixed phrases of its texts; anything else is "other", and the text itself is never kept. */
+export function depositRefusalOf(text: string): DepositRefusal {
+  const lowered = text.toLowerCase();
+  return REFUSAL_PHRASES.find(([phrase]) => phrase.test(lowered))?.[1] ?? "other";
+}
+
+/** The data of the `deposit_result` event for an outcome: its status, and for a refusal by the deposit service the kind of refusal. */
+export function depositResultData<Status extends string>(outcome: {
+  status: Status;
+  sponsorRefusal?: DepositRefusal;
+}): { result: Status; refusal?: DepositRefusal } {
+  return outcome.status === "refused" && outcome.sponsorRefusal
+    ? { result: outcome.status, refusal: outcome.sponsorRefusal }
+    : { result: outcome.status };
 }
 
 /**
@@ -134,7 +162,9 @@ export function createDepositSponsorApi(options: DepositSponsorOptions): Deposit
     } catch {
       throw new DepositSponsorError("UNREACHABLE", UNREACHABLE);
     }
-    if (response.status === 429) throw new DepositSponsorError("RATE_LIMITED", RATE_LIMITED);
+    if (response.status === 429) {
+      throw new DepositSponsorError("RATE_LIMITED", RATE_LIMITED, "rate_limited");
+    }
     if (tolerateNotFound && response.status === 404) return NOT_FOUND;
     let answer: unknown;
     try {
@@ -148,10 +178,12 @@ export function createDepositSponsorApi(options: DepositSponsorOptions): Deposit
       throw new DepositSponsorError(
         "REFUSED",
         `The deposit service refused it: ${plainReason(reason.data.error)} Nothing was sent.`,
+        depositRefusalOf(reason.data.error),
       );
     }
-    if (response.status === 503 && reason.success)
-      throw new DepositSponsorError("PAUSED", UNAVAILABLE);
+    if (response.status === 503 && reason.success) {
+      throw new DepositSponsorError("PAUSED", UNAVAILABLE, "sponsor_unavailable");
+    }
     throw new DepositSponsorError("UNAVAILABLE", UNAVAILABLE);
   }
 

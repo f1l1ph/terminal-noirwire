@@ -14,7 +14,12 @@ import { actionsOf, attentionOf } from "@/lib/transfer/attention";
 import { MAX_COMPUTE_UNITS, SPONSORED_COMPUTE_UNITS } from "@/lib/transfer/computeBudget";
 import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
 import { fundSponsoredInstructions } from "@/lib/transfer/depositKey";
-import { DepositSponsorError } from "@/lib/transfer/depositSponsor";
+import {
+  DepositSponsorError,
+  createDepositSponsorApi,
+  depositResultData,
+} from "@/lib/transfer/depositSponsor";
+import { track } from "@/lib/analytics";
 import { signableRefusal, type TransferShape } from "@/lib/transfer/guard";
 import { outcomeLine } from "@/lib/transfer/outcomeCopy";
 import { PaymentsError } from "@/lib/transfer/payments";
@@ -968,5 +973,82 @@ describe("the sponsored compute limit", () => {
 
   it("stays within the most Solana lets a transaction ask for", () => {
     expect(SPONSORED_COMPUTE_UNITS).toBeLessThanOrEqual(MAX_COMPUTE_UNITS);
+  });
+});
+
+describe("a mainnet deposit under the deposit service's v2 terms", () => {
+  const V2_TERMS = {
+    sponsor: PublicKey.unique().toBase58(),
+    maxComputeUnits: 1_400_000,
+    maxMicroLamportsPerCu: 1_000_000_000_000,
+    feeAtoms: "10000",
+    rentFeeAtoms: "150000",
+    minAtoms: "1000000",
+  };
+
+  const worldWithV2Terms = async () => {
+    const world = makeWorld();
+    const parsed = await createDepositSponsorApi({
+      baseUrl: "https://deposit.test",
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({ ...V2_TERMS, sponsor: sponsorKey(world).toBase58() }),
+        )) as unknown as typeof fetch,
+    }).terms();
+    world.depositSponsor.feeAtoms = parsed.feeAtoms;
+    world.depositSponsor.rentFeeAtoms = parsed.rentFeeAtoms;
+    world.depositSponsor.minAtoms = parsed.minAtoms;
+    world.depositSponsor.maxComputeUnits = parsed.maxComputeUnits;
+    world.depositSponsor.maxMicroLamportsPerCu = parsed.maxMicroLamportsPerCu;
+    return world;
+  };
+
+  it("accepts Phantom appending one Lighthouse instruction and raising the limit to 71,119", async () => {
+    const world = await worldWithV2Terms();
+    world.walletBehaviour.replace = phantomLike(world, { units: 71_119, assertions: 1 });
+    world.sponsoredDepositLands(ATOMS);
+    expect(await deposit(world.env, { amount: AMOUNT })).toMatchObject({ status: "done" });
+    expect(world.unitCaps).toEqual([1_400_000]);
+    expect(world.priceCaps).toEqual([1_000_000_000_000]);
+  });
+
+  it("accepts Solflare adding two Lighthouse instructions, raising the limit to 100,000 and the price to 500,000", async () => {
+    const world = await worldWithV2Terms();
+    world.walletBehaviour.replace = phantomLike(world, {
+      units: 100_000,
+      assertions: 2,
+      price: 500_000,
+    });
+    world.sponsoredDepositLands(ATOMS);
+    expect(await deposit(world.env, { amount: AMOUNT })).toMatchObject({ status: "done" });
+    expect(world.unitCaps).toEqual([1_400_000]);
+    expect(world.priceCaps).toEqual([1_000_000_000_000]);
+  });
+});
+
+describe("a refusal by the deposit service", () => {
+  it("reports which kind of refusal it was on the deposit_result event, and never its text", async () => {
+    const world = makeWorld();
+    world.depositSponsor.sponsor = async () => {
+      throw new DepositSponsorError(
+        "REFUSED",
+        "The deposit service refused it: the priority fee is too high. Nothing was sent.",
+        "priority_fee",
+      );
+    };
+    const outcome = await deposit(world.env, { amount: AMOUNT });
+    expect(outcome).toMatchObject({ status: "refused", sponsorRefusal: "priority_fee" });
+    const tracking = captureTracking();
+    track("deposit_result", depositResultData(outcome));
+    expect(tracking).toHaveBeenCalledWith("deposit_result", {
+      result: "refused",
+      refusal: "priority_fee",
+      v: "dev",
+    });
+  });
+
+  it("sends no refusal for a transfer that was not refused by the service", () => {
+    expect(depositResultData({ status: "busy" })).toEqual({ result: "busy" });
+    expect(depositResultData({ status: "refused" })).toEqual({ result: "refused" });
   });
 });
