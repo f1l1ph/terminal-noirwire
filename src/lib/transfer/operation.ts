@@ -7,6 +7,7 @@ import {
 } from "@magicblock-labs/ephemeral-rollups-sdk";
 import type { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { PACKET_DATA_SIZE, Transaction } from "@solana/web3.js";
+import type { DepositRefusal } from "../analytics";
 import type { KeyWithdrawal } from "../trading/types";
 import type { MainnetChain } from "../wallet/ownerSigner";
 import { depositKeyAccount, depositKeyBalance } from "./depositKey";
@@ -247,6 +248,8 @@ export interface Refused {
   status: "refused";
   reason: Refusal;
   message: string;
+  /** Set when the deposit service's own deposit route declined the transaction: which kind of refusal it gave. */
+  sponsorRefusal?: DepositRefusal;
   /** Set when the collateral already left the account and the stop was in the step that takes it to the wallet, so the USDC is in the rollup balance and not where it started. */
   inRollup?: true;
   /** Set when the wallet's payment to the deposit key landed and the stop was in the key's move into the rollup, so the USDC waits in the deposit key and not in the wallet. */

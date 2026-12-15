@@ -21,6 +21,7 @@ import { deposit, recoverDepositKey } from "@/lib/transfer/deposit";
 import { depositKeyLeftover, depositKeyOnSolana } from "@/lib/transfer/leftover";
 import {
   createDepositSponsorApi,
+  depositResultData,
   mainnetSponsorPin,
   sponsorPinRefusal,
   termsRefusal,
@@ -560,7 +561,7 @@ export default function FundsSection({
               freeCollateral: freeCollateral ?? 0n,
               intent: { kind: "new" },
             });
-      if (kind === "deposit") track("deposit_result", { result: outcome.status });
+      if (kind === "deposit") track("deposit_result", depositResultData(outcome));
       setResult(outcomeLine(kind, outcome, QUOTE_DECIMALS));
       if (outcome.status === "done") {
         setText("");

@@ -4,6 +4,7 @@ import { DEPOSIT_SPONSOR_UNSET, MAINNET_DEPOSIT_SPONSOR } from "@/lib/rollup/pin
 import {
   DepositSponsorError,
   createDepositSponsorApi,
+  depositRefusalOf,
   mainnetSponsorPin,
   sponsorPinRefusal,
   termsRefusal,
@@ -165,6 +166,68 @@ describe("the deposit service client", () => {
       .terms()
       .catch((error: unknown) => error);
     expect((bad as DepositSponsorError).code).toBe("BAD_ANSWER");
+  });
+});
+
+describe("depositRefusalOf", () => {
+  const cases: Array<[string, string]> = [
+    [
+      "the priority fee (compute unit limit times price) must be at most 1000000 lamports",
+      "priority_fee",
+    ],
+    ["the compute unit limit must be between 1 and 1400000", "compute_limit"],
+    ["the first instruction must set the compute unit limit", "compute_limit"],
+    ["the second instruction must set the compute unit price", "compute_limit"],
+    ["this wallet already has as many deposit keys as the sponsor allows", "key_limit"],
+    ["the fee transfer must be exactly 10000 atoms to the sponsor", "amount_or_fee"],
+    ["the deposit must be at least 1000000 atoms", "amount_or_fee"],
+    [
+      "the transfer that pays for the account must be exactly 150000 atoms to the sponsor",
+      "amount_or_fee",
+    ],
+    [
+      'Solana would refuse this transaction ({"InstructionError":[4,"ComputationalBudgetExceeded"]}): Program log: out of compute',
+      "simulation",
+    ],
+    [
+      "the transaction must be signed by exactly the sponsor and the wallet, and on a deposit also the deposit key",
+      "other",
+    ],
+    ["the sponsor must be the fee payer", "other"],
+    ["a wallet assertion may not name the sponsor", "other"],
+    ["the transaction must hold 5 instructions, besides wallet assertions", "other"],
+    ["the third instruction must create the receiving USDC account (idempotent)", "other"],
+    ["a transfer must be a USDC TransferChecked with 6 decimals", "other"],
+    ["a version 0 transaction is not accepted: send a legacy transaction", "other"],
+    ["the transaction cannot be read as a Solana transaction", "other"],
+    ["this deposit key was made for another wallet", "other"],
+    ["the wallet address is not a valid address", "other"],
+    ["the transaction's blockhash is too old: build it again and sign it again", "other"],
+    ['Solana would refuse this transaction ("AccountNotFound")', "simulation"],
+    ["something nobody wrote yet", "other"],
+  ];
+
+  it.each(cases)("buckets %j as %s", (text, bucket) => {
+    expect(depositRefusalOf(text)).toBe(bucket);
+  });
+
+  it("carries the bucket on the error for a refusal, a rate limit and a pause, and on nothing else", async () => {
+    const caught = async (status: number, body: unknown) =>
+      (await api(reply(status, body))
+        .sponsor(sponsor, "tx")
+        .catch((error: unknown) => error)) as DepositSponsorError;
+    expect(
+      (await caught(400, { error: "the compute unit limit must be between 1 and 5" })).refusal,
+    ).toBe("compute_limit");
+    expect((await caught(429, { error: "x" })).refusal).toBe("rate_limited");
+    expect(
+      (
+        await caught(503, {
+          error: "deposits cannot be sponsored right now: the sponsor is low on SOL",
+        })
+      ).refusal,
+    ).toBe("sponsor_unavailable");
+    expect((await caught(502, { error: "x" })).refusal).toBeUndefined();
   });
 });
 

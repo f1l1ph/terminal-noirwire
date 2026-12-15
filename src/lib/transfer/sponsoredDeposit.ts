@@ -272,7 +272,10 @@ export async function beginSponsoredDeposit(
     if (!(error instanceof DepositSponsorError)) throw error;
     if (!declinedUnsigned(error)) return unanswered(id, error.message);
     await env.journal.finish(env.owner.toBase58(), id);
-    return refuse("sponsor-unavailable", error.message);
+    return {
+      ...refuse("sponsor-unavailable", error.message),
+      ...(error.refusal ? { sponsorRefusal: error.refusal } : {}),
+    };
   }
   let returned: Transaction;
   try {

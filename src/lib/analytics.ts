@@ -41,6 +41,18 @@ export const WALLET_TX_RULES = [
 ] as const;
 export type WalletTxRule = (typeof WALLET_TX_RULES)[number];
 
+export const DEPOSIT_REFUSALS = [
+  "priority_fee",
+  "compute_limit",
+  "simulation",
+  "amount_or_fee",
+  "key_limit",
+  "sponsor_unavailable",
+  "rate_limited",
+  "other",
+] as const;
+export type DepositRefusal = (typeof DEPOSIT_REFUSALS)[number];
+
 const WALLET_TX_CHAINS = ["mainnet", "rollup"] as const;
 const WALLET_TX_ADDED = ["0", "1", "2", "3", "4_plus", "removed"] as const;
 export type WalletTxAdded = (typeof WALLET_TX_ADDED)[number];
@@ -199,7 +211,11 @@ export const EVENT_SCHEMA = {
   account_open_result: { result: OPEN_RESULTS },
   deposit_opened: { from: DEPOSIT_SOURCES },
   deposit_submitted: {},
-  deposit_result: { result: DEPOSIT_RESULTS, reason: FAILURE_REASONS },
+  deposit_result: {
+    result: DEPOSIT_RESULTS,
+    reason: FAILURE_REASONS,
+    refusal: DEPOSIT_REFUSALS,
+  },
   deposit_below_minimum: {},
   deposit_stop_reason: { answer: STOP_ANSWERS },
   order_submitted: { type: ORDER_TYPES },
