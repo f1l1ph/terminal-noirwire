@@ -8,16 +8,16 @@ import {
   LineStyle,
   type CandlestickData,
   type IChartApi,
-  type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type LineData,
+  type LineWidth,
   type MouseEventParams,
   type SeriesMarker,
   type Time,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { formatDecimal } from "@/lib/format";
 import { priceDecimalsOf } from "@/lib/market-data/precision";
 import {
@@ -76,6 +76,59 @@ interface Readout {
   time: number;
 }
 
+interface ChartParts {
+  chart: IChartApi;
+  area: ISeriesApi<"Area">;
+  candles: ISeriesApi<"Candlestick">;
+  tripwires: TripwirePrimitive[];
+  markers: ISeriesMarkersPluginApi<Time>[];
+  removed: boolean;
+}
+
+interface PriceLine {
+  price: number;
+  color: string;
+  lineWidth: LineWidth;
+  dashed: boolean;
+  title?: string;
+}
+
+/**
+ * Draws `line` on both series while it is set. A removed chart took its lines
+ * with it, and removing one from it afterwards would schedule a paint on a
+ * disposed canvas, so a line is only removed while its chart is still live.
+ */
+function usePriceLine(
+  partsRef: RefObject<ChartParts | null>,
+  line: PriceLine | null,
+  marketId: string | undefined,
+): void {
+  const price = line?.price;
+  const color = line?.color;
+  const lineWidth = line?.lineWidth;
+  const dashed = line?.dashed;
+  const title = line?.title ?? "";
+  useEffect(() => {
+    const parts = partsRef.current;
+    if (!parts || price === undefined || color === undefined || lineWidth === undefined) return;
+    const options = {
+      price,
+      color,
+      lineWidth,
+      lineStyle: dashed ? LineStyle.Dashed : LineStyle.Solid,
+      axisLabelVisible: true,
+      title,
+    };
+    const areaLine = parts.area.createPriceLine(options);
+    const candleLine = parts.candles.createPriceLine(options);
+    return () => {
+      if (parts.removed) return;
+      parts.area.removePriceLine(areaLine);
+      parts.candles.removePriceLine(candleLine);
+    };
+  }, [partsRef, price, color, lineWidth, dashed, title, marketId]);
+}
+
 export function MarketChart({
   market,
   candles,
@@ -101,11 +154,7 @@ export function MarketChart({
   markStale?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const chartRef = useRef<IChartApi | null>(null);
-  const areaRef = useRef<ISeriesApi<"Area"> | null>(null);
-  const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
-  const tripwireRef = useRef<TripwirePrimitive[]>([]);
-  const markersRef = useRef<ISeriesMarkersPluginApi<Time>[]>([]);
+  const partsRef = useRef<ChartParts | null>(null);
   const tripwireMood = useTripwireMood();
   const priceDecimals = market ? priceDecimalsOf(market) : 2;
   const priceDecimalsRef = useRef(priceDecimals);
@@ -213,12 +262,16 @@ export function MarketChart({
     const tripwires = [new TripwirePrimitive(), new TripwirePrimitive()];
     area.attachPrimitive(tripwires[0]);
     candleSeries.attachPrimitive(tripwires[1]);
-    tripwireRef.current = tripwires;
-    markersRef.current = [createSeriesMarkers(area), createSeriesMarkers(candleSeries)];
 
-    chartRef.current = chart;
-    areaRef.current = area;
-    candleRef.current = candleSeries;
+    const parts: ChartParts = {
+      chart,
+      area,
+      candles: candleSeries,
+      tripwires,
+      markers: [createSeriesMarkers(area), createSeriesMarkers(candleSeries)],
+      removed: false,
+    };
+    partsRef.current = parts;
 
     const stopResizing = observeResizeNextFrame([container], (entries) => {
       const entry = entries[0];
@@ -228,27 +281,27 @@ export function MarketChart({
 
     return () => {
       stopResizing();
+      parts.removed = true;
+      partsRef.current = null;
       chart.remove();
-      chartRef.current = null;
-      areaRef.current = null;
-      candleRef.current = null;
-      tripwireRef.current = [];
-      markersRef.current = [];
     };
   }, [market?.id]);
 
   useEffect(() => {
-    areaRef.current?.applyOptions({
+    const parts = partsRef.current;
+    if (!parts) return;
+    parts.area.applyOptions({
       visible: mode === "area",
       lineColor: trendColor,
       topColor: `${trendColor}40`,
       bottomColor: `${trendColor}00`,
     });
-    candleRef.current?.applyOptions({ visible: mode === "candles" });
+    parts.candles.applyOptions({ visible: mode === "candles" });
   }, [mode, trendColor, market?.id]);
 
   useEffect(() => {
-    if (!areaRef.current || !candleRef.current) return;
+    const parts = partsRef.current;
+    if (!parts) return;
     const lastTime = series.at(-1)?.time ?? 0;
     const markTime = toUtcSeconds(mark?.time ?? 0);
     const areaPoints = series.map((candle) => ({
@@ -259,8 +312,8 @@ export function MarketChart({
       areaPoints.push({ time: markTime, value: markValue });
     }
     try {
-      areaRef.current.setData(areaPoints);
-      candleRef.current.setData(
+      parts.area.setData(areaPoints);
+      parts.candles.setData(
         series.map((candle) => ({
           time: candle.time as UTCTimestamp,
           open: candle.open,
@@ -269,95 +322,45 @@ export function MarketChart({
           close: candle.close,
         })),
       );
-      if (areaPoints.length > 0) chartRef.current?.timeScale().fitContent();
+      if (areaPoints.length > 0) parts.chart.timeScale().fitContent();
     } catch {
       // Out-of-order or malformed points are dropped rather than throwing.
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [series, mark, market?.id]);
 
-  useEffect(() => {
-    const area = areaRef.current;
-    const candleSeries = candleRef.current;
-    if (!area || !candleSeries || !hasSeries || !hasMark) return;
-    const options = {
-      price: markValue,
-      color: markStale ? MARK_LINE_STALE : MARK_LINE,
-      lineWidth: 1 as const,
-      lineStyle: LineStyle.Dashed,
-      axisLabelVisible: true,
-      title: "",
-    };
-    const lines: [ISeriesApi<"Area"> | ISeriesApi<"Candlestick">, IPriceLine][] = [
-      [area, area.createPriceLine(options)],
-      [candleSeries, candleSeries.createPriceLine(options)],
-    ];
-    return () => {
-      for (const [owner, line] of lines) owner.removePriceLine(line);
-    };
-  }, [markValue, markStale, hasSeries, hasMark, market?.id]);
+  usePriceLine(
+    partsRef,
+    hasSeries && hasMark
+      ? {
+          price: markValue,
+          color: markStale ? MARK_LINE_STALE : MARK_LINE,
+          lineWidth: 1,
+          dashed: true,
+        }
+      : null,
+    market?.id,
+  );
 
-  const limitPrice = limitLine?.price ?? null;
-  const limitSide = limitLine?.side ?? null;
-  useEffect(() => {
-    const area = areaRef.current;
-    const candleSeries = candleRef.current;
-    if (!area || !candleSeries || !hasSeries || limitPrice === null) return;
-    const options = {
-      price: limitPrice,
-      color: limitSide === "sell" ? DOWN : UP,
-      lineWidth: 1 as const,
-      lineStyle: LineStyle.Dashed,
-      axisLabelVisible: true,
-      title: "",
-    };
-    const lines: [ISeriesApi<"Area"> | ISeriesApi<"Candlestick">, IPriceLine][] = [
-      [area, area.createPriceLine(options)],
-      [candleSeries, candleSeries.createPriceLine(options)],
-    ];
-    return () => {
-      for (const [owner, line] of lines) owner.removePriceLine(line);
-    };
-  }, [limitPrice, limitSide, hasSeries, market?.id]);
+  usePriceLine(
+    partsRef,
+    hasSeries && limitLine
+      ? {
+          price: limitLine.price,
+          color: limitLine.side === "sell" ? DOWN : UP,
+          lineWidth: 1,
+          dashed: true,
+        }
+      : null,
+    market?.id,
+  );
 
   const wire = tripwireLine(tripwireMood, market?.id);
+  usePriceLine(partsRef, hasSeries ? wire : null, market?.id);
+
   const wirePrice = wire?.price ?? null;
   const wireColor = wire?.color ?? null;
-  const wireWidth = wire?.lineWidth ?? null;
-  const wireDashed = wire?.dashed ?? null;
-  const wireTitle = wire?.title ?? null;
   const wireIntensity = tripwireMood?.intensity ?? 0;
-  useEffect(() => {
-    const area = areaRef.current;
-    const candleSeries = candleRef.current;
-    if (
-      !area ||
-      !candleSeries ||
-      !hasSeries ||
-      wirePrice === null ||
-      wireColor === null ||
-      wireWidth === null ||
-      wireTitle === null
-    ) {
-      return;
-    }
-    const options = {
-      price: wirePrice,
-      color: wireColor,
-      lineWidth: wireWidth,
-      lineStyle: wireDashed ? LineStyle.Dashed : LineStyle.Solid,
-      axisLabelVisible: true,
-      title: wireTitle,
-    };
-    const lines: [ISeriesApi<"Area"> | ISeriesApi<"Candlestick">, IPriceLine][] = [
-      [area, area.createPriceLine(options)],
-      [candleSeries, candleSeries.createPriceLine(options)],
-    ];
-    return () => {
-      for (const [owner, line] of lines) owner.removePriceLine(line);
-    };
-  }, [wirePrice, wireColor, wireWidth, wireDashed, wireTitle, hasSeries, market?.id]);
-
   useEffect(() => {
     const shade =
       wirePrice !== null && wireColor !== null && hasMark
@@ -368,7 +371,7 @@ export function MarketChart({
             intensity: wireIntensity,
           }
         : null;
-    for (const primitive of tripwireRef.current) primitive.setShade(shade);
+    for (const primitive of partsRef.current?.tripwires ?? []) primitive.setShade(shade);
   }, [wirePrice, wireColor, wireIntensity, markValue, hasMark, market?.id]);
 
   const ownMarkers = useMemo(() => {
@@ -399,11 +402,11 @@ export function MarketChart({
 
   useEffect(() => {
     try {
-      for (const markers of markersRef.current) markers.setMarkers(ownMarkers);
+      for (const markers of partsRef.current?.markers ?? []) markers.setMarkers(ownMarkers);
     } catch {
       // Markers are decorative; a malformed set is dropped rather than throwing.
     }
-  }, [ownMarkers]);
+  }, [ownMarkers, market?.id]);
 
   const noSeries = !hasSeries;
   const waiting = noSeries && (reference.status === "loading" || loading);
