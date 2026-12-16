@@ -1,6 +1,11 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "./support/test";
-import { createAndFundWallet, createWallet } from "./support/actions";
+import { test, expect, throwsOnPurpose } from "./support/test";
+import {
+  createAndFundWallet,
+  createWallet,
+  expectOrderFilled,
+  placeOrder,
+} from "./support/actions";
 import { EVENT_SCHEMA } from "../src/lib/analytics";
 
 type Recorded = [string, Record<string, unknown> | undefined];
@@ -32,8 +37,6 @@ function named(events: Recorded[], name: string): Recorded[] {
 }
 
 test.describe("Analytics: what the terminal sends", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("sends ticket, blocked, submitted and result events, and nothing private", async ({
     page,
   }) => {
@@ -64,11 +67,8 @@ test.describe("Analytics: what the terminal sends", () => {
     expect(blocked).toHaveLength(1);
     expect(blocked[0][1]).toMatchObject({ reason: "over_available" });
 
-    await amount.fill("200");
-    await page.getByRole("button", { name: "Place test long", exact: true }).first().click();
-    const dialog = page.getByRole("dialog", { name: "Confirm order" });
-    await dialog.getByRole("button", { name: "Place test long", exact: true }).click();
-    await expect(page.getByText("Filled", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await placeOrder(page, "200", "Place test long");
+    await expectOrderFilled(page);
 
     const events = await recorded(page);
     expect(named(events, "ticket_seen")).toHaveLength(1);
@@ -82,45 +82,47 @@ test.describe("Analytics: what the terminal sends", () => {
     console.log("RECORDED_ORDER_RUN " + JSON.stringify(events));
   });
 
-  test("counts uncaught errors and rejections by kind, at most three per page load", async ({
-    page,
-  }) => {
-    await installUmamiStub(page);
-    await page.goto("/");
-    await expect(page.getByText("SOL-PERP").first()).toBeVisible();
-    await createWallet(page);
+  test(
+    "counts uncaught errors and rejections by kind, at most three per page load",
+    { annotation: throwsOnPurpose(/^(secret \d+ boom|rejected \d+|again \d)$/) },
+    async ({ page }) => {
+      await installUmamiStub(page);
+      await page.goto("/");
+      await expect(page.getByText("SOL-PERP").first()).toBeVisible();
+      await createWallet(page);
 
-    await page.evaluate(() => {
-      setTimeout(() => {
-        throw new Error("secret 12345678901234567890 boom");
-      }, 0);
-    });
-    await expect.poll(async () => named(await recorded(page), "app_error").length).toBe(1);
-    await page.evaluate(() => {
-      setTimeout(() => {
-        void Promise.reject(new Error("rejected 9999999999999"));
-      }, 0);
-    });
-    await expect.poll(async () => named(await recorded(page), "app_error").length).toBe(2);
-
-    await page.evaluate(() => {
-      for (let i = 0; i < 5; i += 1) {
+      await page.evaluate(() => {
         setTimeout(() => {
-          throw new Error(`again ${i}`);
-        }, i * 5);
-      }
-    });
-    await page.waitForTimeout(800);
+          throw new Error("secret 12345678901234567890 boom");
+        }, 0);
+      });
+      await expect.poll(async () => named(await recorded(page), "app_error").length).toBe(1);
+      await page.evaluate(() => {
+        setTimeout(() => {
+          void Promise.reject(new Error("rejected 9999999999999"));
+        }, 0);
+      });
+      await expect.poll(async () => named(await recorded(page), "app_error").length).toBe(2);
 
-    const errors = named(await recorded(page), "app_error");
-    expect(errors).toHaveLength(3);
-    expect(errors[0][1]).toMatchObject({ kind: "uncaught" });
-    expect(errors[1][1]).toMatchObject({ kind: "rejection" });
-    expect(errors[2][1]).toMatchObject({ kind: "uncaught" });
+      await page.evaluate(() => {
+        for (let i = 0; i < 5; i += 1) {
+          setTimeout(() => {
+            throw new Error(`again ${i}`);
+          }, i * 5);
+        }
+      });
+      await page.waitForTimeout(800);
 
-    assertPrivate(await recorded(page));
-    console.log("RECORDED_ERROR_RUN " + JSON.stringify(await recorded(page)));
-  });
+      const errors = named(await recorded(page), "app_error");
+      expect(errors).toHaveLength(3);
+      expect(errors[0][1]).toMatchObject({ kind: "uncaught" });
+      expect(errors[1][1]).toMatchObject({ kind: "rejection" });
+      expect(errors[2][1]).toMatchObject({ kind: "uncaught" });
+
+      assertPrivate(await recorded(page));
+      console.log("RECORDED_ERROR_RUN " + JSON.stringify(await recorded(page)));
+    },
+  );
 });
 
 /** Every recorded payload carries only its event's schema keys plus `v`, each value from its closed list, and nothing shaped like an amount, address or id. */

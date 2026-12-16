@@ -2,8 +2,6 @@ import { test, expect } from "./support/test";
 import { shot } from "./support/screenshot";
 
 test.describe("Public view carries no private rows", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("an unsigned fetch shows the public shape only, including the tag field, and the account dock asks for a wallet first", async ({
     page,
   }) => {

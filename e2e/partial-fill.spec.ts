@@ -1,5 +1,5 @@
 import { test, expect } from "./support/test";
-import { createAndFundWallet, submitOrder } from "./support/actions";
+import { createAndFundWallet, placeOrder } from "./support/actions";
 import { shot } from "./support/screenshot";
 
 const PARTIAL_FILL_THRESHOLD = 3;
@@ -12,14 +12,11 @@ const PARTIAL_FILL_THRESHOLD = 3;
  * as a missing state.
  */
 test.describe("A partial fill", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("fills part of the order now and rests the remainder, both visible", async ({ page }) => {
     await page.goto("/");
     await createAndFundWallet(page);
 
-    await page.getByLabel("Amount (nUSD)").fill("750");
-    await submitOrder(page, "Place test long");
+    await placeOrder(page, "750", "Place test long");
     await expect(page.getByText("Partially filled", { exact: true })).toBeVisible({
       timeout: 15_000,
     });

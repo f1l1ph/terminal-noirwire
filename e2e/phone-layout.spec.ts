@@ -1,8 +1,10 @@
 import { test, expect } from "./support/test";
+import { expectNoHorizontalScroll } from "./support/layout";
 import { shot } from "./support/screenshot";
+import { PHONE } from "./support/viewports";
 
 test.describe("Phone layout at 390 wide", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ viewport: PHONE });
 
   test("no horizontal scroll, and the Trade / Market segmented control works", async ({ page }) => {
     await page.goto("/");
@@ -10,15 +12,12 @@ test.describe("Phone layout at 390 wide", () => {
     await expect(page.getByRole("button", { name: "Market", exact: true })).toBeVisible();
     await shot(page, "01-trade-view");
 
-    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
-    const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
-    expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1);
+    await expectNoHorizontalScroll(page);
 
     await page.getByRole("button", { name: "Market", exact: true }).click();
     await expect(page.getByTestId("market-chart")).toBeVisible();
     await shot(page, "02-market-view");
 
-    const scrollWidthMarket = await page.evaluate(() => document.documentElement.scrollWidth);
-    expect(scrollWidthMarket).toBeLessThanOrEqual(clientWidth + 1);
+    await expectNoHorizontalScroll(page);
   });
 });

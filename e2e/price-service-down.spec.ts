@@ -4,8 +4,6 @@ import { shot } from "./support/screenshot";
 const KEPT_SETTINGS_NOTICE = /Price service unreachable\. Using the last market settings/;
 
 test.describe("Price service down on page load", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("a browser that saw the market settings before still opens the terminal, and says so", async ({
     page,
   }) => {

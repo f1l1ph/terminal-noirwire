@@ -1,7 +1,7 @@
 import type {
+  IPrimitivePaneRenderer,
+  IPrimitivePaneView,
   ISeriesPrimitive,
-  ISeriesPrimitivePaneRenderer,
-  ISeriesPrimitivePaneView,
   SeriesAttachedParameter,
   SeriesType,
   Time,
@@ -33,9 +33,9 @@ export class TripwirePrimitive implements ISeriesPrimitive<Time> {
   private shade: TripwireShade | null = null;
   private attachedTo: SeriesAttachedParameter<Time, SeriesType> | null = null;
 
-  private readonly paneView: ISeriesPrimitivePaneView = {
+  private readonly paneView: IPrimitivePaneView = {
     zOrder: () => "bottom",
-    renderer: (): ISeriesPrimitivePaneRenderer | null => {
+    renderer: (): IPrimitivePaneRenderer | null => {
       const attached = this.attachedTo;
       const shade = this.shade;
       if (!attached || !shade || !attached.series.options().visible) return null;
@@ -80,7 +80,7 @@ export class TripwirePrimitive implements ISeriesPrimitive<Time> {
     this.attachedTo = null;
   }
 
-  paneViews(): readonly ISeriesPrimitivePaneView[] {
+  paneViews(): readonly IPrimitivePaneView[] {
     return [this.paneView];
   }
 

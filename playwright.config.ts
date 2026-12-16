@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { FAKE_SIM_PORT, FAKE_SIM_URL, FAKE_SIM_WS_URL } from "./e2e/support/fakeSim";
 import { withQuestDialogDismissed } from "./e2e/support/questDialog";
+import { DESKTOP } from "./e2e/support/viewports";
 
 // The suite runs against its own production build on its own port, built
 // with NEXT_PUBLIC_SIM_URL / NEXT_PUBLIC_SIM_WS_URL pointing at the fake sim
@@ -49,7 +50,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      use: { ...devices["Desktop Chrome"] },
+      use: { ...devices["Desktop Chrome"], viewport: DESKTOP },
     },
   ],
   webServer: [

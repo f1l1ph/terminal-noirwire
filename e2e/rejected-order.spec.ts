@@ -1,10 +1,8 @@
 import { test, expect } from "./support/test";
-import { createAndFundWallet, submitOrder } from "./support/actions";
+import { createAndFundWallet, expectOrderFilled, placeOrder, submitOrder } from "./support/actions";
 import { shot } from "./support/screenshot";
 
 test.describe("A rejected order", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("reduce-only in the wrong direction is rejected by the venue, with a plain reason, never a fill", async ({
     page,
   }) => {
@@ -14,9 +12,8 @@ test.describe("A rejected order", () => {
     // Open a long first: the local estimate cannot predict a reduce-only
     // mismatch (the venue decides that from position direction), so this
     // is a genuine venue rejection, not a client-side pre-block.
-    await page.getByLabel("Amount (nUSD)").fill("200");
-    await submitOrder(page, "Place test long");
-    await expect(page.getByText("Filled", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await placeOrder(page, "200", "Place test long");
+    await expectOrderFilled(page);
     // Wait for the position poll to land: only then does the venue (and this
     // form) know there is something to reduce.
     await expect(page.getByLabel(/Reduce only/)).toBeEnabled({ timeout: 15_000 });

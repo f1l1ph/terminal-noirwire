@@ -3,8 +3,6 @@ import { fakeSim } from "./support/fakeSim";
 import { shot } from "./support/screenshot";
 
 test.describe("Connection lost and recovered", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("shows connection lost when the stream drops, and recovers on its own", async ({ page }) => {
     await page.goto("/");
     const status = page.getByRole("status", { name: "Connected" });
