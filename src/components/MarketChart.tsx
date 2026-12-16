@@ -1,12 +1,16 @@
 "use client";
 
 import {
+  AreaSeries,
+  CandlestickSeries,
   createChart,
+  createSeriesMarkers,
   LineStyle,
   type CandlestickData,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
   type LineData,
   type MouseEventParams,
   type SeriesMarker,
@@ -101,6 +105,7 @@ export function MarketChart({
   const areaRef = useRef<ISeriesApi<"Area"> | null>(null);
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const tripwireRef = useRef<TripwirePrimitive[]>([]);
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time>[]>([]);
   const tripwireMood = useTripwireMood();
   const priceDecimals = market ? priceDecimalsOf(market) : 2;
   const priceDecimalsRef = useRef(priceDecimals);
@@ -175,14 +180,14 @@ export function MarketChart({
       handleScroll: false,
       handleScale: false,
     });
-    const area = chart.addAreaSeries({
+    const area = chart.addSeries(AreaSeries, {
       lineWidth: 2,
       priceLineVisible: false,
       lastValueVisible: false,
       crosshairMarkerRadius: 4,
       priceFormat,
     });
-    const candleSeries = chart.addCandlestickSeries({
+    const candleSeries = chart.addSeries(CandlestickSeries, {
       upColor: UP,
       downColor: DOWN,
       borderVisible: false,
@@ -209,6 +214,7 @@ export function MarketChart({
     area.attachPrimitive(tripwires[0]);
     candleSeries.attachPrimitive(tripwires[1]);
     tripwireRef.current = tripwires;
+    markersRef.current = [createSeriesMarkers(area), createSeriesMarkers(candleSeries)];
 
     chartRef.current = chart;
     areaRef.current = area;
@@ -227,6 +233,7 @@ export function MarketChart({
       areaRef.current = null;
       candleRef.current = null;
       tripwireRef.current = [];
+      markersRef.current = [];
     };
   }, [market?.id]);
 
@@ -392,8 +399,7 @@ export function MarketChart({
 
   useEffect(() => {
     try {
-      areaRef.current?.setMarkers(ownMarkers);
-      candleRef.current?.setMarkers(ownMarkers);
+      for (const markers of markersRef.current) markers.setMarkers(ownMarkers);
     } catch {
       // Markers are decorative; a malformed set is dropped rather than throwing.
     }
