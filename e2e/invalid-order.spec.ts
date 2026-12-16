@@ -9,8 +9,6 @@ import { shot } from "./support/screenshot";
  * Second design review, section 5: captured as a missing state.
  */
 test.describe("An invalid order (below the minimum lot size)", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("is blocked locally, with a plain reason, before it ever reaches the venue", async ({
     page,
   }) => {

@@ -30,8 +30,6 @@ async function chartPanelBox(page: Page) {
  * keep the panel mounted rather than remount it.
  */
 test.describe("Layout changes never reset the order ticket", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("a typed amount survives dragging the ticket, a sash drag, maximize/restore, and a tab switch", async ({
     page,
   }) => {
@@ -97,8 +95,6 @@ test.describe("Layout changes never reset the order ticket", () => {
 });
 
 test.describe("The layout persists and recovers", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("survives a page reload", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("tab", { name: "Chart" }).waitFor();

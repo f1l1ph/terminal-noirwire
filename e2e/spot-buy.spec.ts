@@ -1,10 +1,8 @@
 import { test, expect } from "./support/test";
-import { createAndFundWallet, submitOrder } from "./support/actions";
+import { createAndFundWallet, expectOrderFilled, placeOrder } from "./support/actions";
 import { shot } from "./support/screenshot";
 
 test.describe("A spot buy", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("a filled spot buy updates the base asset balance", async ({ page }) => {
     await page.goto("/");
     await createAndFundWallet(page);
@@ -16,10 +14,9 @@ test.describe("A spot buy", () => {
     );
     await expect(page.getByRole("button", { name: "Buy", exact: true })).toBeVisible();
 
-    await page.getByLabel("Amount (nUSD)").fill("200");
-    await submitOrder(page, "Place test buy");
+    await placeOrder(page, "200", "Place test buy");
 
-    await expect(page.getByText("Filled", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expectOrderFilled(page);
 
     await page.getByRole("tab", { name: "Balances" }).click();
     await expect(page.getByRole("tabpanel").getByText("SOL")).toBeVisible({ timeout: 15_000 });

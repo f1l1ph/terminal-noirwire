@@ -25,3 +25,13 @@ export async function submitOrder(page: Page, submitLabel: string): Promise<void
   const dialog = page.getByRole("dialog", { name: "Confirm order" });
   await dialog.getByRole("button", { name: submitLabel, exact: true }).click();
 }
+
+/** Fills the "Amount (nUSD)" field, then submits and confirms the order. */
+export async function placeOrder(page: Page, amount: string, submitLabel: string): Promise<void> {
+  await page.getByLabel("Amount (nUSD)").fill(amount);
+  await submitOrder(page, submitLabel);
+}
+
+export async function expectOrderFilled(page: Page): Promise<void> {
+  await expect(page.getByText("Filled", { exact: true })).toBeVisible({ timeout: 15_000 });
+}

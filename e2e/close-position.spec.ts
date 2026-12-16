@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./support/test";
-import { createAndFundWallet, submitOrder } from "./support/actions";
+import { createAndFundWallet, expectOrderFilled, placeOrder } from "./support/actions";
 import { shot } from "./support/screenshot";
 
 interface SentOrder {
@@ -24,9 +24,8 @@ function recordOrders(page: Page): SentOrder[] {
 
 async function openPosition(page: Page, side: "Long" | "Short"): Promise<string> {
   await page.getByRole("group", { name: "Side" }).getByRole("button", { name: side }).click();
-  await page.getByLabel("Amount (nUSD)").fill("200");
-  await submitOrder(page, `Place test ${side.toLowerCase()}`);
-  await expect(page.getByText("Filled", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await placeOrder(page, "200", `Place test ${side.toLowerCase()}`);
+  await expectOrderFilled(page);
   const row = page.getByRole("listitem").filter({ hasText: "Close position" });
   await expect(row.getByText(side, { exact: true })).toBeVisible({ timeout: 15_000 });
   const sizeText = await row.getByText(/^[\d.]+ SOL$/).innerText();
@@ -34,8 +33,6 @@ async function openPosition(page: Page, side: "Long" | "Short"): Promise<string>
 }
 
 test.describe("Closing and reducing a position", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   for (const { opened, closing, closeWord } of [
     { opened: "Long", closing: "sell", closeWord: "Short" },
     { opened: "Short", closing: "buy", closeWord: "Long" },

@@ -1,9 +1,8 @@
 import { test, expect } from "./support/test";
+import { createWallet, expectOrderFilled, fundWallet } from "./support/actions";
 import { shot } from "./support/screenshot";
 
 test.describe("First minute: wallet, funds, a filled market long", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("creates a wallet, gets test funds, and places a market long that fills", async ({
     page,
   }) => {
@@ -12,12 +11,10 @@ test.describe("First minute: wallet, funds, a filled market long", () => {
     await expect(page.getByRole("button", { name: "Create test wallet" })).toBeVisible();
     await shot(page, "01-arrival");
 
-    await page.getByRole("button", { name: "Create test wallet" }).click();
-    await expect(page.getByRole("button", { name: "Get test funds" })).toBeVisible();
+    await createWallet(page);
     await shot(page, "02-wallet-created");
 
-    await page.getByRole("button", { name: "Get test funds" }).click();
-    await expect(page.getByText("Grant used · 5,000.00 nUSD available")).toBeVisible();
+    await fundWallet(page);
     await shot(page, "03-funded");
 
     await page.getByLabel("Amount (nUSD)").fill("200");
@@ -30,7 +27,7 @@ test.describe("First minute: wallet, funds, a filled market long", () => {
     await dialog.getByRole("button", { name: "Place test long", exact: true }).click();
 
     await expect(page.getByText("Confirmed", { exact: true })).toBeVisible();
-    await expect(page.getByText("Filled", { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expectOrderFilled(page);
     await shot(page, "05-filled-rail");
 
     await page.getByRole("tab", { name: "Positions" }).click();

@@ -1,72 +1,8 @@
-import type { Page } from "@playwright/test";
 import { test, expect } from "./support/test";
+import { expectChartFillsContainer } from "./support/chart";
 import { center, dragMouse, sashBetween } from "./support/dockview";
 
-/**
- * lightweight-charts draws its plot in several canvases side by side inside
- * `[data-testid="market-chart"]` (the main pane, the price-axis strip, the
- * time-axis strip, each doubled for the crosshair layer) - comparing a
- * single canvas's width to the container's is not the right check, since
- * the price-axis strip alone is only a few dozen pixels wide. The bounding
- * box that encloses every canvas is what "the chart fills its panel" means,
- * and that is what must track the container after a layout change.
- */
-const TOLERANCE_PX = 4;
-
-async function settle(page: Page): Promise<void> {
-  // ResizeObserver callbacks run before the next paint, and the chart then
-  // resizes on the frame after that - three animation frames is the reliable
-  // way to wait for both to have definitely run.
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        );
-      }),
-  );
-}
-
-interface ChartFit {
-  containerWidth: number;
-  containerHeight: number;
-  filledWidth: number;
-  filledHeight: number;
-}
-
-async function chartFit(page: Page): Promise<ChartFit> {
-  return page.evaluate(() => {
-    const container = document.querySelector('[data-testid="market-chart"]') as HTMLElement;
-    const canvases = Array.from(container.querySelectorAll("canvas"));
-    const rect = container.getBoundingClientRect();
-    let right = 0;
-    let bottom = 0;
-    for (const canvas of canvases) {
-      const canvasRect = canvas.getBoundingClientRect();
-      right = Math.max(right, canvasRect.right - rect.left);
-      bottom = Math.max(bottom, canvasRect.bottom - rect.top);
-    }
-    return {
-      containerWidth: rect.width,
-      containerHeight: rect.height,
-      filledWidth: right,
-      filledHeight: bottom,
-    };
-  });
-}
-
-/** Waits for the chart to settle, then asserts its canvases fill the container within a few pixels - never short of it, never past it. */
-async function expectChartFillsContainer(page: Page): Promise<ChartFit> {
-  await settle(page);
-  const fit = await chartFit(page);
-  expect(Math.abs(fit.filledWidth - fit.containerWidth)).toBeLessThanOrEqual(TOLERANCE_PX);
-  expect(Math.abs(fit.filledHeight - fit.containerHeight)).toBeLessThanOrEqual(TOLERANCE_PX);
-  return fit;
-}
-
 test.describe("The chart canvas always fills its panel", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("after a column sash drag, a row sash drag, shrinking both back, and maximize/restore", async ({
     page,
   }) => {

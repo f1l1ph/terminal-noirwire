@@ -1,5 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./support/test";
+import { expectNoHorizontalScroll } from "./support/layout";
+import { PHONE } from "./support/viewports";
 import {
   SWITCH_DEVICE_STEPS,
   SWITCH_DEVICE_TITLE,
@@ -14,8 +16,6 @@ async function openSettings(page: Page) {
 }
 
 test.describe("Settings menu", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
   test("sits at the far right of the header and holds the display switches", async ({ page }) => {
     const { cog, menu } = await openSettings(page);
     await expect(menu).toBeVisible();
@@ -144,7 +144,7 @@ test.describe("Settings menu", () => {
 });
 
 test.describe("Settings menu on a phone", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ viewport: PHONE });
 
   test("fits the screen, has no Reset layout, and the old Fun buttons are gone", async ({
     page,
@@ -154,11 +154,9 @@ test.describe("Settings menu on a phone", () => {
 
     const box = await menu.boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(12 - 1);
-    expect(box!.x + box!.width).toBeLessThanOrEqual(390 - 12 + 1);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(PHONE.width - 12 + 1);
 
-    const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
-    const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
-    expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 1);
+    await expectNoHorizontalScroll(page);
 
     await expect(menu.getByRole("button", { name: "Reset layout" })).toHaveCount(0);
     await expect(menu.getByRole("switch", { name: "Fun mode" })).toBeVisible();
