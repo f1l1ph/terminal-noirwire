@@ -23,6 +23,7 @@ import { depositKeyAccount } from "@/lib/transfer/depositKey";
 import { isStaged } from "@/lib/transfer/journal";
 import {
   TOKEN_ACCOUNT_BYTES,
+  DELEGATION_PROGRAM_LAMPORTS_PER_BYTE,
   SHUTTLE_CHARGE_LAMPORTS,
   keyMoveAccountBytes,
   keyMoveLamports,
@@ -153,6 +154,20 @@ describe("the SOL the wallet sends the deposit key", () => {
     world.env.sealed = true;
     withEscrow(world);
     expect(await sentFor(world)).toBe(rentOf([72, 72, 96, 125, 72, 72, 96, 104]) + FEES + OWN_RENT);
+  });
+
+  it("prices the delegation program's accounts at its own rate when the network's rent is lower", async () => {
+    const halvedRent = {
+      getMinimumBalanceForRentExemption: async (bytes: number) => (128 + bytes) * 2_575,
+    };
+    const spent = await keyMoveLamports(halvedRent, {
+      first: true,
+      vaultMissing: false,
+      sealed: false,
+    });
+    const balanceAccountAndBuffer = 2 * (128 + 72) * 2_575;
+    const recordAndMetadata = (128 + 96 + 128 + 125) * DELEGATION_PROGRAM_LAMPORTS_PER_BYTE;
+    expect(spent).toBe(balanceAccountAndBuffer + recordAndMetadata + FEES);
   });
 
   it("is what the move needs less what the key holds", async () => {
