@@ -79,6 +79,35 @@ test.describe("Price for your size, with the house maker's prices shown", () => 
     });
   }
 
+  for (const { viewport, visibleRows } of [
+    { viewport: WIDE, visibleRows: ROUND_SIZES + 1 },
+    { viewport: LAPTOP, visibleRows: 4 },
+  ]) {
+    test(`shows its rows without scrolling at ${viewport.width}x${viewport.height}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await openTicket(page, false);
+      await amount(page).fill(WITHIN_SHOWN_DEPTH);
+
+      const rows = sizePanel(page).locator("tbody tr");
+      await expect(rows).toHaveCount(ROUND_SIZES + 1);
+      const hidden = await rows.evaluateAll((all) =>
+        all.map((row) => {
+          const rect = row.getBoundingClientRect();
+          let frame: HTMLElement | null = row.parentElement;
+          while (frame && getComputedStyle(frame).overflowY === "visible") {
+            frame = frame.parentElement;
+          }
+          const room = (frame ?? document.documentElement).getBoundingClientRect();
+          return rect.bottom > room.bottom + 1 || rect.height > 30;
+        }),
+      );
+      expect(hidden.filter((cut) => !cut).length).toBeGreaterThanOrEqual(visibleRows);
+      expect(hidden.slice(0, visibleRows).every((cut) => !cut)).toBe(true);
+    });
+  }
+
   test("says how much of a size beyond the shown prices has one", async ({ page }) => {
     await page.setViewportSize(LAPTOP);
     await openTicket(page, false);

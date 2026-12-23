@@ -27,6 +27,7 @@ export function ticketSizePrice(input: {
   side: Side;
   orderType: OrderType;
   quantity: bigint | null;
+  /** A limit order's price, or a market order's worst price ("Fills up to"); levels beyond it are not priced. */
   limitPrice: bigint | null;
   priceDecimals: number;
   quoteDecimals: number;
@@ -34,8 +35,8 @@ export function ticketSizePrice(input: {
   const { curve, side, orderType, quantity, limitPrice, priceDecimals, quoteDecimals } = input;
   if (!curve || quantity === null || quantity <= 0n) return null;
   if (levelsFor(curve, side).length === 0) return null;
-  const limit = orderType === "limit" ? limitPrice : null;
-  if (orderType === "limit" && (limit === null || limit <= 0n)) return null;
+  const limit = limitPrice !== null && limitPrice > 0n ? limitPrice : null;
+  if (orderType === "limit" && limit === null) return null;
   const estimate = priceForSize({
     curve,
     side,

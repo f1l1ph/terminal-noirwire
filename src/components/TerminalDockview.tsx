@@ -34,6 +34,7 @@ import {
   MIN_CHART_HEIGHT,
   MIN_CHART_WIDTH,
   MIN_TICKET_WIDTH,
+  MIN_WITNESS_COLUMN_PANEL_HEIGHT,
   PANEL_TITLES,
   PRICE_FOR_SIZE_PANEL_ID,
   PUBLIC_VIEW_PANEL_ID,
@@ -293,11 +294,11 @@ function applyDefaultSizes(layout: SerializedDockview, sizes: DockviewDefaultSiz
 
   const witnessColumn = topRowChildren.find((child) => subtreeHasPanel(child, WITNESS_PANEL_ID));
   if (witnessColumn && witnessColumn.type === "branch") {
-    sizeChildContaining(
-      witnessColumn.data as GridNode[],
-      PRICE_FOR_SIZE_PANEL_ID,
-      sizes.priceForSizeHeight,
-    );
+    for (const child of witnessColumn.data as GridNode[]) {
+      child.size = subtreeHasPanel(child, PRICE_FOR_SIZE_PANEL_ID)
+        ? sizes.priceForSizeHeight
+        : sizes.witnessColumnOtherHeight;
+    }
   }
 }
 
@@ -344,6 +345,7 @@ function buildDefaultLayout(api: DockviewApi, windowWidthPx: number, windowHeigh
     renderer: "always",
     position: { referencePanel: CHART_PANEL_ID, direction: "right" },
     initialWidth: sizes.witnessColumnWidth,
+    minimumHeight: MIN_WITNESS_COLUMN_PANEL_HEIGHT,
   });
   api.addPanel({
     id: TICKET_PANEL_ID,
@@ -382,6 +384,7 @@ function buildDefaultLayout(api: DockviewApi, windowWidthPx: number, windowHeigh
     title: PANEL_TITLES[PUBLIC_VIEW_PANEL_ID],
     renderer: "always",
     position: { referencePanel: WITNESS_PANEL_ID, direction: "below" },
+    minimumHeight: MIN_WITNESS_COLUMN_PANEL_HEIGHT,
   });
   api.addPanel({
     id: VENUE_TIMING_PANEL_ID,

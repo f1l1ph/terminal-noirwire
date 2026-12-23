@@ -1,26 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NO_SHOWN_PRICES, PriceForSizePanel } from "@/components/PriceForSizePanel";
-import type { CurveLevel, PriceCurve } from "@/lib/market-data/curve";
+import type { PriceCurve } from "@/lib/market-data/curve";
 import type { MarketInfo } from "@/lib/market-data/types";
 import { toFixedPoint } from "@/lib/trading/decimal";
 import { LADDER_VALUES, sizeLadder } from "@/lib/trading/sizeLadder";
 import type { TicketSize } from "@/lib/trading/ticketSizePrice";
+import { SOL } from "./support/curveFixtures";
 
 const fp = toFixedPoint;
 const NOW = new Date(2026, 11, 23, 10, 0).getTime();
-
-function levels(...pairs: [string, string][]): CurveLevel[] {
-  return pairs.map(([price, size]) => ({ price: fp(price), size: fp(size) }));
-}
-
-const SOL: PriceCurve = {
-  sequence: 1,
-  referencePrice: fp("150"),
-  reason: null,
-  asks: levels(["150.08", "0.333"], ["150.16", "0.333"], ["150.24", "0.333"]),
-  bids: levels(["149.92", "0.333"], ["149.84", "0.333"], ["149.76", "0.333"]),
-};
 
 const MARKET: MarketInfo = {
   id: "NSOL-PERP",
@@ -125,7 +114,14 @@ describe("the price for your size panel", () => {
 
   it("for a value beyond every level says how much of it is shown", () => {
     const thousand = bodyRows(panel(SOL)).at(-1) ?? "";
-    expect(thousand).toContain("only 150 shown");
+    expect(thousand).toContain("150 only");
+  });
+
+  it("keeps each row to one line, a price with its signed distance from the market price", () => {
+    const first = bodyRows(panel(SOL))[0];
+    expect(first).toContain("+0.06%");
+    expect(first).toContain("-0.06%");
+    expect(first).not.toContain("block");
   });
 
   it("prices only the side that has levels", () => {

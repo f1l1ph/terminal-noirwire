@@ -235,11 +235,16 @@ describe("asking the service for a curve", () => {
     expect((await fetchCurve("https://sim.example", "NSOL-PERP"))?.sequence).toBe(5);
   });
 
-  it("is nothing from a service that has published none (503) or publishes none (404)", async () => {
+  it("is nothing from a service that has published none yet (503)", async () => {
     answering(503, { error: "no curve has been published yet" });
     expect(await fetchCurve("https://sim.example", "NSOL-PERP")).toBeNull();
+  });
+
+  it("fails with the status from a service that has no curve route (404)", async () => {
     answering(404, { message: "Route GET:/v1/curve not found" });
-    expect(await fetchCurve("https://sim.example", "NSOL-PERP")).toBeNull();
+    await expect(fetchCurve("https://sim.example", "NSOL-PERP")).rejects.toMatchObject({
+      status: 404,
+    });
   });
 
   it("fails on any other refusal or a malformed answer, so the caller asks again later", async () => {

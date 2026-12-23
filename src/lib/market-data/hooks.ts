@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { fetchCandles, fetchCurve, fetchMarkets, fetchStats, fetchTape } from "./client";
-import { curvePollDelayMs } from "./curve";
+import { pollCurve } from "./curvePoll";
 import { browserLocalStorage } from "../wallet/index";
 import { loadMarketList } from "./marketList";
 import { loadWithRetry } from "./retry";
@@ -40,7 +40,10 @@ export function useMarketDataConnection(
   selectedMarket: string,
   interval: CandleInterval,
 ): void {
+  const curveOffered = useRef(true);
+
   useEffect(() => {
+    curveOffered.current = true;
     let cancelled = false;
     const isCancelled = () => cancelled;
     void loadMarketList({
@@ -92,30 +95,14 @@ export function useMarketDataConnection(
   // only confirmed by the service, so the route is asked again and again to
   // keep it from going stale here.
   useEffect(() => {
-    if (!selectedMarket) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let failures = 0;
-    const ask = () => {
-      fetchCurve(simUrl, selectedMarket).then(
-        (answer) => {
-          if (stopped) return;
-          failures = 0;
-          store.setCurve(selectedMarket, answer);
-          timer = setTimeout(ask, curvePollDelayMs(failures));
-        },
-        () => {
-          if (stopped) return;
-          failures += 1;
-          timer = setTimeout(ask, curvePollDelayMs(failures));
-        },
-      );
-    };
-    ask();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
+    if (!selectedMarket || !curveOffered.current) return;
+    return pollCurve({
+      ask: () => fetchCurve(simUrl, selectedMarket),
+      onAnswer: (answer) => store.setCurve(selectedMarket, answer),
+      onNotOffered: () => {
+        curveOffered.current = false;
+      },
+    });
   }, [store, simUrl, selectedMarket]);
 
   useEffect(() => {

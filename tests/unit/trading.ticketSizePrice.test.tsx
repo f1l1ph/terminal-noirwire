@@ -2,23 +2,11 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { OrderSummary } from "@/components/OrderSummary";
 import { PriceForSizeLine, SHOWN_PRICES_SOURCE } from "@/components/PriceForSizeLine";
-import type { CurveLevel, PriceCurve } from "@/lib/market-data/curve";
 import { toFixedPoint } from "@/lib/trading/decimal";
 import { ticketSizePrice, type TicketSizePrice } from "@/lib/trading/ticketSizePrice";
+import { SOL } from "./support/curveFixtures";
 
 const fp = toFixedPoint;
-
-function levels(...pairs: [string, string][]): CurveLevel[] {
-  return pairs.map(([price, size]) => ({ price: fp(price), size: fp(size) }));
-}
-
-const SOL: PriceCurve = {
-  sequence: 1,
-  referencePrice: fp("150"),
-  reason: null,
-  asks: levels(["150.08", "0.333"], ["150.16", "0.333"], ["150.24", "0.333"]),
-  bids: levels(["149.92", "0.333"], ["149.84", "0.333"], ["149.76", "0.333"]),
-};
 
 type Input = Parameters<typeof ticketSizePrice>[0];
 
@@ -54,6 +42,25 @@ describe("what the ticket says about its size at the shown prices", () => {
     const result = decide({ quantity: fp("2") });
     expect(result?.fill).toBe("partial");
     expect(result?.estimate?.uncovered).toBe(fp("2") - fp("0.999"));
+  });
+
+  it("counts a market order's levels only up to its worst price, at the bound and a tick either side", () => {
+    const at = (bound: string) => decide({ quantity: fp("0.999"), limitPrice: fp(bound) });
+    const below = at("150.23");
+    expect(below?.fill).toBe("partial");
+    expect(below?.estimate?.filledBase).toBe(fp("0.666"));
+    expect(below?.estimate?.worstPrice).toBe(fp("150.16"));
+    expect(at("150.24")?.fill).toBe("full");
+    expect(at("150.24")?.estimate?.worstPrice).toBe(fp("150.24"));
+    expect(at("150.25")?.fill).toBe("full");
+  });
+
+  it("bounds a market sell from below, and says nothing when no level is inside the bound", () => {
+    const sell = (bound: string) =>
+      decide({ side: "sell", quantity: fp("0.666"), limitPrice: fp(bound) });
+    expect(sell("149.84")?.fill).toBe("full");
+    expect(sell("149.85")?.fill).toBe("partial");
+    expect(decide({ limitPrice: fp("150.07") })).toBeNull();
   });
 
   it("says nothing for a limit order until it has a price", () => {

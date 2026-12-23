@@ -1,16 +1,19 @@
 "use client";
 
 import { useId, useState } from "react";
-import { formatDecimal, formatMoney } from "@/lib/format";
+import { formatFixedPoint, formatMoney } from "@/lib/format";
 import { fromFixedPoint } from "@/lib/trading/decimal";
-import { bpsAsPercent, distanceDirection, type PriceForSize } from "@/lib/trading/priceForSize";
+import {
+  QUOTE_DISPLAY_DECIMALS,
+  bpsAsPercent,
+  distanceDirection,
+  type PriceForSize,
+} from "@/lib/trading/priceForSize";
 import type { TicketSizePrice } from "@/lib/trading/ticketSizePrice";
 import type { Side } from "@/lib/trading/types";
 
 /** Said under every estimate, so none reads as a promise. */
 export const SHOWN_PRICES_SOURCE = "Estimate from the venue's shown prices, not a guarantee.";
-
-const QUOTE_DECIMALS = 2;
 
 interface Units {
   baseName: string;
@@ -20,11 +23,11 @@ interface Units {
 }
 
 function priceText(value: bigint, units: Units): string {
-  return formatDecimal(fromFixedPoint(value, units.priceDecimals), units.priceDecimals);
+  return formatFixedPoint(value, units.priceDecimals);
 }
 
 function sizeText(value: bigint, units: Units): string {
-  return formatDecimal(fromFixedPoint(value, units.sizeDecimals), units.sizeDecimals);
+  return formatFixedPoint(value, units.sizeDecimals);
 }
 
 function distanceFromMarket(side: Side, bps: bigint): string {
@@ -75,7 +78,10 @@ function breakdown(
       label: "Cost against the market price",
       value:
         estimate.distanceCost > 0n
-          ? formatMoney(fromFixedPoint(estimate.distanceCost, QUOTE_DECIMALS), units.quoteUnit)
+          ? formatMoney(
+              fromFixedPoint(estimate.distanceCost, QUOTE_DISPLAY_DECIMALS),
+              units.quoteUnit,
+            )
           : "None",
     });
   }

@@ -5,6 +5,8 @@
  * "Unavailable" label for anything stale or unknown.
  */
 
+import { fromFixedPoint } from "@/lib/trading/decimal";
+
 export const UNAVAILABLE = "Unavailable";
 
 function toNumber(value: string | number): number {
@@ -23,6 +25,11 @@ export function formatDecimal(value: string | number, decimals: number): string 
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   }).format(num);
+}
+
+/** A trading-scale fixed-point amount (`trading/decimal.ts`) at `decimals`. */
+export function formatFixedPoint(value: bigint, decimals: number): string {
+  return formatDecimal(fromFixedPoint(value, decimals), decimals);
 }
 
 /**

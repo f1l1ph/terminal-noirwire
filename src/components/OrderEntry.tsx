@@ -100,6 +100,7 @@ import { ConfirmOrderDialog, RealMoneyDialog, type FrozenOrder } from "@/compone
 import { OrderSummary, type SummaryRow } from "@/components/OrderSummary";
 import { PriceForSizeLine } from "@/components/PriceForSizeLine";
 import type { PriceCurve } from "@/lib/market-data/curve";
+import { QUOTE_DISPLAY_DECIMALS } from "@/lib/trading/priceForSize";
 import { ticketSizePrice, type TicketSize } from "@/lib/trading/ticketSizePrice";
 import { TransferControl, type TransferFn } from "@/components/TransferControl";
 import {
@@ -747,7 +748,7 @@ export function OrderEntry({
         quantity: ticketQuantity,
         limitPrice: typedLimitPrice > 0n ? typedLimitPrice : null,
         priceDecimals: shownDecimals,
-        quoteDecimals: 2,
+        quoteDecimals: QUOTE_DISPLAY_DECIMALS,
       });
   const accountUnknown = hasWallet && (!!accountError || !accountLoaded);
   const noFunds =

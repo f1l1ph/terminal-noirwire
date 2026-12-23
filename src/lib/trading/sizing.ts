@@ -208,7 +208,7 @@ export function unknownCollateralBlocks(params: {
   );
 }
 
-export const VIEW_ONLY_NOTICE = "You can follow this market here, but not trade it.";
+const VIEW_ONLY_NOTICE = "You can follow this market here, but not trade it.";
 
 /**
  * The one sentence that stops every order in this market, or null while

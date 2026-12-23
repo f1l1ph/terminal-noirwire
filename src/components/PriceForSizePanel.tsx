@@ -1,10 +1,14 @@
-import { formatDecimal } from "@/lib/format";
+import { formatFixedPoint } from "@/lib/format";
 import type { PriceCurve } from "@/lib/market-data/curve";
 import { shownPriceDecimals } from "@/lib/market-data/precision";
 import { sessionAt } from "@/lib/market-data/session";
 import type { MarketInfo } from "@/lib/market-data/types";
-import { fromFixedPoint } from "@/lib/trading/decimal";
-import { bpsAsPercent, distanceDirection, type PriceForSize } from "@/lib/trading/priceForSize";
+import {
+  QUOTE_DISPLAY_DECIMALS,
+  bpsAsPercent,
+  distanceDirection,
+  type PriceForSize,
+} from "@/lib/trading/priceForSize";
 import { sizeLadder } from "@/lib/trading/sizeLadder";
 import type { TicketSize } from "@/lib/trading/ticketSizePrice";
 import type { Side } from "@/lib/trading/types";
@@ -14,18 +18,13 @@ import { sectionLabel } from "@/components/ui/styles";
 export const NO_SHOWN_PRICES =
   "No shown prices right now. Your order still goes to the private book.";
 
-const QUOTE_DECIMALS = 2;
-
-function wholeQuote(value: bigint, decimals: number): string {
-  return formatDecimal(fromFixedPoint(value, decimals), decimals);
-}
-
-/** Under a price: how much of the size has one when not all of it does, else its distance from the market price. */
+/** Beside a price: how much of the size has one when not all of it does, else its signed distance from the market price (plus is above it). */
 function cellNote(estimate: PriceForSize, side: Side): string | null {
-  if (estimate.uncovered > 0n) return `only ${wholeQuote(estimate.filledQuote, 0)} shown`;
+  if (estimate.uncovered > 0n) return `${formatFixedPoint(estimate.filledQuote, 0)} only`;
   if (estimate.distanceBps === null) return null;
   const direction = distanceDirection(side, estimate.distanceBps);
-  return direction ? `${bpsAsPercent(estimate.distanceBps)} ${direction}` : "at market";
+  const percent = bpsAsPercent(estimate.distanceBps);
+  return direction === null ? percent : `${direction === "above" ? "+" : "-"}${percent}`;
 }
 
 function PriceCell({
@@ -37,12 +36,21 @@ function PriceCell({
   side: Side;
   priceDecimals: number;
 }) {
-  if (!estimate) return <td className="text-faint py-1.5 text-right align-top">No price</td>;
+  if (!estimate) return <td className="text-faint py-1 text-right whitespace-nowrap">No price</td>;
   const note = cellNote(estimate, side);
   return (
-    <td className="py-1.5 text-right align-top">
-      <span className="text-ink block">{wholeQuote(estimate.averagePrice, priceDecimals)}</span>
-      {note && <span className="text-faint block text-[11px]">{note}</span>}
+    <td className="py-1 text-right whitespace-nowrap">
+      <span className="text-ink">{formatFixedPoint(estimate.averagePrice, priceDecimals)}</span>
+      {note && (
+        <span
+          className="text-faint ml-0.5 text-[10px]"
+          title={
+            estimate.uncovered > 0n ? "Only this much of the size has a shown price" : undefined
+          }
+        >
+          {note}
+        </span>
+      )}
     </td>
   );
 }
@@ -82,13 +90,13 @@ export function PriceForSizePanel({
         </p>
       )}
       {live ? (
-        <div className="flex flex-col gap-2 p-3">
+        <div className="flex flex-col gap-1.5 px-1.5 py-2">
           {live.referencePrice !== null && (
             <p className="text-faint tnum text-[11px]">
-              Market price {wholeQuote(live.referencePrice, priceDecimals)} {quoteSymbol}
+              Market price {formatFixedPoint(live.referencePrice, priceDecimals)} {quoteSymbol}
             </p>
           )}
-          <table className="tnum w-full text-[12px]">
+          <table className="tnum w-full text-[11px]">
             <thead>
               <tr className="text-faint text-[11px]">
                 <th scope="col" className="pb-1 text-left font-normal">
@@ -103,18 +111,18 @@ export function PriceForSizePanel({
               </tr>
             </thead>
             <tbody>
-              {sizeLadder(live, ticketSize, priceDecimals, QUOTE_DECIMALS).map((row) => (
+              {sizeLadder(live, ticketSize, priceDecimals, QUOTE_DISPLAY_DECIMALS).map((row) => (
                 <tr
                   key={`${row.yours ? "yours" : "round"}-${row.value}`}
                   aria-current={row.yours ? "true" : undefined}
                   className={`border-line-subtle border-t ${row.yours ? "bg-elevated" : ""}`}
                 >
-                  <th scope="row" className="py-1.5 text-left align-top font-normal">
+                  <th scope="row" className="py-1 text-left font-normal whitespace-nowrap">
                     <span className="text-ink">
-                      {wholeQuote(row.value, row.yours ? QUOTE_DECIMALS : 0)}
+                      {formatFixedPoint(row.value, row.yours ? QUOTE_DISPLAY_DECIMALS : 0)}
                     </span>
                     {row.yours && (
-                      <span className="text-ink-strong border-line-strong ml-1.5 rounded-full border px-1.5 py-0.5 text-[10px]">
+                      <span className="text-ink-strong border-line-strong ml-1 rounded-full border px-1 text-[10px]">
                         yours
                       </span>
                     )}
@@ -126,8 +134,8 @@ export function PriceForSizePanel({
             </tbody>
           </table>
           <p className="text-faint text-[11px]">
-            Estimates from the venue&apos;s shown prices, not a guarantee. Other traders&apos;
-            orders are private and not included.
+            Estimates from the venue&apos;s shown prices, not a guarantee. The percent is the
+            distance from the market price. Other traders&apos; orders are private and not included.
           </p>
         </div>
       ) : (

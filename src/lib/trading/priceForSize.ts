@@ -9,6 +9,9 @@ import type { Side } from "./types";
  * the walk it comes from.
  */
 
+/** The decimals the quote currency's sizes and costs are shown at. */
+export const QUOTE_DISPLAY_DECIMALS = 2;
+
 /** A size in the market's base units, or as a value in its quote currency. */
 export interface SizeAmount {
   unit: "base" | "quote";

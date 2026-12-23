@@ -78,22 +78,17 @@ export async function fetchCandles(
   return candlesResponseSchema.parse(await getJson(baseUrl, path)).candles;
 }
 
-/** 503: no curve published yet. 404: a service that publishes none. */
-const NO_CURVE_STATUSES: ReadonlySet<number> = new Set([404, 503]);
-
-/** The house maker's latest curve for one market, or null when the service has none to give. */
+/**
+ * The house maker's latest curve for one market, or null while the service has
+ * published none yet (503). A service without the route (404) fails with its
+ * status so the caller can stop asking.
+ */
 export async function fetchCurve(baseUrl: string, market: string): Promise<CurveResponse | null> {
   const path = `/v1/curve?market=${encodeURIComponent(market)}`;
   try {
     return curveResponseSchema.parse(await getJson(baseUrl, path));
   } catch (error) {
-    if (
-      error instanceof MarketDataRequestError &&
-      error.status !== undefined &&
-      NO_CURVE_STATUSES.has(error.status)
-    ) {
-      return null;
-    }
+    if (error instanceof MarketDataRequestError && error.status === 503) return null;
     throw error;
   }
 }

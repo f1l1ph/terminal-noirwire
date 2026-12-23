@@ -739,6 +739,22 @@ async function readJsonBody(
   return raw ? JSON.parse(raw) : {};
 }
 
+const CONTROL_PREFIX = "/__control/";
+const controls: Record<string, () => void> = {
+  reset: resetState,
+  "markets/all": () => listMarkets(ALL_MARKETS),
+  "curves/on": () => (curveMode = "on"),
+  "curves/off": () => (curveMode = "off"),
+  "curves/stale": () => (curveMode = "stale"),
+  disconnect: () => {
+    wsBlocked = true;
+    for (const socket of sockets.keys()) socket.close();
+  },
+  reconnect: () => {
+    wsBlocked = false;
+  },
+};
+
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
   const path = url.pathname;
@@ -856,34 +872,9 @@ const server = createServer((req, res) => {
     return;
   }
 
-  if (req.method === "POST" && path === "/__control/reset") {
-    resetState();
-    send(res, 200, { ok: true });
-    return;
-  }
-
-  if (req.method === "POST" && path === "/__control/markets/all") {
-    listMarkets(ALL_MARKETS);
-    send(res, 200, { ok: true });
-    return;
-  }
-
-  const curveControl = /^\/__control\/curves\/(on|off|stale)$/.exec(path);
-  if (req.method === "POST" && curveControl) {
-    curveMode = curveControl[1] as CurveMode;
-    send(res, 200, { ok: true });
-    return;
-  }
-
-  if (req.method === "POST" && path === "/__control/disconnect") {
-    wsBlocked = true;
-    for (const socket of sockets.keys()) socket.close();
-    send(res, 200, { ok: true });
-    return;
-  }
-
-  if (req.method === "POST" && path === "/__control/reconnect") {
-    wsBlocked = false;
+  const controlName = path.startsWith(CONTROL_PREFIX) ? path.slice(CONTROL_PREFIX.length) : "";
+  if (req.method === "POST" && Object.hasOwn(controls, controlName)) {
+    controls[controlName]();
     send(res, 200, { ok: true });
     return;
   }

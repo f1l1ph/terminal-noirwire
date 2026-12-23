@@ -79,6 +79,8 @@ export function activePanelIds(mainnet: boolean, tools: boolean): readonly Panel
 export const MIN_CHART_WIDTH = 320;
 export const MIN_CHART_HEIGHT = 200;
 export const MIN_TICKET_WIDTH = 280;
+/** The witness rail and the tab group under it keep a header and a line or two, so the price-for-size panel above them can have the room its rows need. */
+export const MIN_WITNESS_COLUMN_PANEL_HEIGHT = 70;
 
 const DEFAULT_MARKETS_WIDTH = 200;
 /** The witness/tab-group column has no stated minimum pixel width - a reasonable starting share, freely resizable afterwards. */
@@ -89,9 +91,11 @@ const WIDE_WIDTH_BREAKPOINT = 1800;
 const DEFAULT_ACCOUNT_HEIGHT = 240;
 const SHORT_ACCOUNT_HEIGHT = 200;
 const SHORT_HEIGHT_BREAKPOINT = 800;
-/** The price-for-size panel at the top of the witness column: every row on a tall window, the smaller sizes on a short one (it scrolls). */
+/** The price-for-size panel at the top of the witness column: every row on a tall window, four of them on a short one (the rest scroll). */
 const DEFAULT_PRICE_FOR_SIZE_HEIGHT = 320;
-const SHORT_PRICE_FOR_SIZE_HEIGHT = 200;
+const SHORT_PRICE_FOR_SIZE_HEIGHT = 205;
+/** What the window keeps for its header, market bar, footer and gaps, so the height left for the top row is the window's less this and the account dock. */
+const WINDOW_CHROME_HEIGHT = 160;
 
 /** The chart's share of the centre column's height at the default layout; the tape gets the rest. */
 const DEFAULT_CHART_HEIGHT_FRACTION = 0.7;
@@ -143,6 +147,8 @@ export interface DockviewDefaultSizes {
   accountHeight: number;
   tapeHeight: number;
   priceForSizeHeight: number;
+  /** Each of the two panels under it in the witness column, so the column's heights add up to its room and none is scaled away from what it was given. */
+  witnessColumnOtherHeight: number;
 }
 
 /** Picks the default panel sizes for a window size, per the task's breakpoints (ticket widens at 1800px, the account dock shortens under 800px tall). */
@@ -150,17 +156,18 @@ export function defaultPanelSizes(
   windowWidthPx: number,
   windowHeightPx: number,
 ): DockviewDefaultSizes {
+  const short = windowHeightPx < SHORT_HEIGHT_BREAKPOINT;
+  const accountHeight = short ? SHORT_ACCOUNT_HEIGHT : DEFAULT_ACCOUNT_HEIGHT;
+  const priceForSizeHeight = short ? SHORT_PRICE_FOR_SIZE_HEIGHT : DEFAULT_PRICE_FOR_SIZE_HEIGHT;
+  const columnHeight = windowHeightPx - WINDOW_CHROME_HEIGHT - accountHeight;
   return {
     marketsWidth: DEFAULT_MARKETS_WIDTH,
     witnessColumnWidth: DEFAULT_WITNESS_COLUMN_WIDTH,
     ticketWidth: windowWidthPx >= WIDE_WIDTH_BREAKPOINT ? WIDE_TICKET_WIDTH : DEFAULT_TICKET_WIDTH,
-    accountHeight:
-      windowHeightPx < SHORT_HEIGHT_BREAKPOINT ? SHORT_ACCOUNT_HEIGHT : DEFAULT_ACCOUNT_HEIGHT,
+    accountHeight,
     tapeHeight: Math.round(ASSUMED_CENTRE_COLUMN_HEIGHT * (1 - DEFAULT_CHART_HEIGHT_FRACTION)),
-    priceForSizeHeight:
-      windowHeightPx < SHORT_HEIGHT_BREAKPOINT
-        ? SHORT_PRICE_FOR_SIZE_HEIGHT
-        : DEFAULT_PRICE_FOR_SIZE_HEIGHT,
+    priceForSizeHeight,
+    witnessColumnOtherHeight: Math.round((columnHeight - priceForSizeHeight) / 2),
   };
 }
 
