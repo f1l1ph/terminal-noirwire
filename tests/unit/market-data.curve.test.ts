@@ -22,7 +22,6 @@ function wire(overrides: Partial<WireCurve> = {}): WireCurve {
     market: "NSOL-PERP",
     sequence: 5,
     referencePrice: "150.000000",
-    asOfMs: 1_000,
     reason: null,
     bids: [{ price: "149.920000", size: "0.333000" }],
     asks: [{ price: "150.080000", size: "0.333000" }],
@@ -122,6 +121,21 @@ describe("the curve to price from", () => {
     const oneSided = readCurve(wire({ bids: [] }))!;
     expect(currentCurve(held(oneSided), 0)).toBe(oneSided);
   });
+
+  it("is none while an ask sits below the live mark or a bid above it, and the curve with the mark between them", () => {
+    expect(currentCurve(held(CURVE), 0, fp("150.09"))).toBeNull();
+    expect(currentCurve(held(CURVE), 0, fp("149.91"))).toBeNull();
+    expect(currentCurve(held(CURVE), 0, fp("150.08"))).toBe(CURVE);
+    expect(currentCurve(held(CURVE), 0, fp("149.92"))).toBe(CURVE);
+    expect(currentCurve(held(CURVE), 0, null)).toBe(CURVE);
+  });
+
+  it("is none when its best bid is at or above its best ask", () => {
+    const touching = readCurve(wire({ bids: [{ price: "150.08", size: "1" }] }))!;
+    expect(currentCurve(held(touching), 0)).toBeNull();
+    const crossed = readCurve(wire({ bids: [{ price: "150.10", size: "1" }] }))!;
+    expect(currentCurve(held(crossed), 0)).toBeNull();
+  });
 });
 
 describe("a new curve arriving", () => {
@@ -214,6 +228,25 @@ describe("the market data store's curves", () => {
     expect(store.getState().curvesByMarket["NSOL-PERP"]?.confirmedAtMs).toBe(1_000);
     store.applyMessage({ type: "curve", ...wire({ sequence: 3 }) });
     expect(store.getState().curvesByMarket["NSOL-PERP"]).toBeUndefined();
+  });
+
+  it("keeps a newer pushed curve when an older answer arrives late", () => {
+    const store = storeAt([1_000, 2_000]);
+    store.applyMessage({ type: "curve", ...wire({ sequence: 9 }) });
+    store.setCurve("NSOL-PERP", answer({ sequence: 8 }));
+    expect(currentCurve(store.getState().curvesByMarket["NSOL-PERP"], 2_000)?.sequence).toBe(9);
+  });
+
+  it("takes an older answer as a restart once the held curve is past its limit or called stale", () => {
+    const aged = storeAt([1_000, 11_001]);
+    aged.applyMessage({ type: "curve", ...wire({ sequence: 9 }) });
+    aged.setCurve("NSOL-PERP", answer({ sequence: 2 }));
+    expect(aged.getState().curvesByMarket["NSOL-PERP"]).toBeUndefined();
+
+    const called = storeAt([1_000, 2_000]);
+    called.setCurve("NSOL-PERP", answer({ sequence: 9, stale: true }));
+    called.setCurve("NSOL-PERP", answer({ sequence: 2 }));
+    expect(called.getState().curvesByMarket["NSOL-PERP"]).toBeUndefined();
   });
 
   it("does not notify anyone when there was nothing to drop", () => {

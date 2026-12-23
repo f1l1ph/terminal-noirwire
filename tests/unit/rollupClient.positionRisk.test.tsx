@@ -61,7 +61,10 @@ const DEPLOYMENT: PublicDeployment = {
 
 const emptySlot = { base: 0n, quote: 0n, openBidLots: 0n, openAskLots: 0n };
 
-function stateFor(maintenance: ReadonlyMap<number, number> | undefined): Promise<TraderState> {
+function stateFor(
+  maintenance: ReadonlyMap<number, number> | undefined,
+  { settings = SOL, base = 10_000n }: { settings?: MarketInfo; base?: bigint } = {},
+): Promise<TraderState> {
   const view = {
     orderKeys: [],
     resultsWritten: 1,
@@ -72,7 +75,7 @@ function stateFor(maintenance: ReadonlyMap<number, number> | undefined): Promise
       seat: {
         collateral: 500n * USDC,
         spot: [],
-        positions: [{ ...emptySlot, marketId: 0, base: 10_000n, quote: -1000n * USDC }],
+        positions: [{ ...emptySlot, marketId: 0, base, quote: -1000n * USDC }],
       },
       marketId: 0,
       orders: [],
@@ -107,7 +110,7 @@ function stateFor(maintenance: ReadonlyMap<number, number> | undefined): Promise
     simUrl: "http://sim.test",
     storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     now: () => NOW,
-    marketSettingsLookup: (id) => (id === SOL.id ? SOL : undefined),
+    marketSettingsLookup: (id) => (id === SOL.id ? settings : undefined),
     buildSession: async () => session(),
   }).fetchState(WALLET);
 }
@@ -118,7 +121,8 @@ function dockFor(
     tab = "positions",
     exposureUnreadable = false,
     unseated = false,
-  }: { tab?: Tab; exposureUnreadable?: boolean; unseated?: boolean } = {},
+    settings = SOL,
+  }: { tab?: Tab; exposureUnreadable?: boolean; unseated?: boolean; settings?: MarketInfo } = {},
 ): string {
   return renderToStaticMarkup(
     <AccountDock
@@ -131,7 +135,7 @@ function dockFor(
       ownFills={[]}
       balances={[]}
       collateral={state.collateral ?? null}
-      marketSettings={(id) => (id === SOL.id ? SOL : undefined)}
+      marketSettings={(id) => (id === SOL.id ? settings : undefined)}
       marksByMarket={{ [SOL.id]: { price: "150.000000", time: NOW } }}
       now={NOW}
       hasWallet
@@ -144,6 +148,15 @@ function dockFor(
     />,
   );
 }
+
+describe("a rollup position's size", () => {
+  it("is read, closed and shown at the on-chain market's lot, not the lot the service lists", async () => {
+    const coarse = { ...SOL, lotSize: "0.010000" };
+    const state = await stateFor(new Map([[0, 500]]), { settings: coarse, base: 1_234n });
+    expect(state.positions["NSOL-PERP"]?.size).toBe("1.234");
+    expect(dockFor(state, { settings: coarse })).toContain("1.234 SOL");
+  });
+});
 
 describe("a mapped rollup position carries what the program computes margin from", () => {
   it("carries the slot's quote and the market's maintenance margin", async () => {

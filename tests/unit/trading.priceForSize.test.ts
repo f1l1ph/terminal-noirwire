@@ -240,6 +240,41 @@ describe("without a reference price", () => {
   });
 });
 
+describe("the market price a distance is measured from", () => {
+  const LAGGING: PriceCurve = {
+    ...SOL,
+    referencePrice: fp("150"),
+    asks: levels(["150.06", "0.5"]),
+    bids: levels(["149.94", "0.5"]),
+  };
+
+  it("measures the distance from the live mark when the curve's reference lags it", () => {
+    const result = walk({ curve: LAGGING, markPrice: fp("149.83") });
+    expect(result?.distanceBps).toBe(16n);
+    expect(result?.distanceCost).toBe(fp("0.08"));
+    expect(result?.marketPrice).toBe(fp("149.83"));
+  });
+
+  it("measures a seller's distance from a live mark above the reference", () => {
+    const result = walk({ curve: LAGGING, side: "sell", markPrice: fp("150.2") });
+    expect(result?.marketPrice).toBe(fp("150.2"));
+    expect(result?.distanceBps).toBe(18n);
+  });
+
+  it("keeps the reference when the live mark is better for the trader", () => {
+    expect(walk({ curve: LAGGING, markPrice: fp("150.03") })?.marketPrice).toBe(fp("150"));
+    const sold = walk({ curve: LAGGING, side: "sell", markPrice: fp("149.97") });
+    expect(sold?.marketPrice).toBe(fp("150"));
+    expect(sold?.distanceBps).toBe(4n);
+  });
+
+  it("measures from the live mark alone when the curve has no reference", () => {
+    const result = walk({ curve: { ...LAGGING, referencePrice: null }, markPrice: fp("150.03") });
+    expect(result?.marketPrice).toBe(fp("150.03"));
+    expect(result?.distanceBps).toBe(2n);
+  });
+});
+
 describe("how a distance reads", () => {
   it("is a two-decimal percent without its sign", () => {
     expect(bpsAsPercent(8n)).toBe("0.08%");

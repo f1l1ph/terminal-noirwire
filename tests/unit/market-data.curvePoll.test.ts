@@ -26,15 +26,31 @@ describe("asking for the curve again", () => {
     stop();
   });
 
-  it("stops for good when the service has no curve route", async () => {
+  it("asks a service with no curve route again only after ten minutes", async () => {
     const ask = vi
       .fn()
       .mockRejectedValue(new MarketDataRequestError("not found", "https://sim/v1/curve", 404));
-    const { onNotOffered, onAnswer } = start(ask);
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    const { onNotOffered, onAnswer, stop } = start(ask);
+    await vi.advanceTimersByTimeAsync(10 * 60_000 - 1);
     expect(ask).toHaveBeenCalledTimes(1);
     expect(onNotOffered).toHaveBeenCalledTimes(1);
     expect(onAnswer).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ask).toHaveBeenCalledTimes(2);
+    stop();
+  });
+
+  it("goes back to asking every five seconds once a missing route answers", async () => {
+    const ask = vi
+      .fn()
+      .mockRejectedValueOnce(new MarketDataRequestError("not found", "https://sim/v1/curve", 404))
+      .mockResolvedValue(ANSWER);
+    const { onAnswer, stop } = start(ask);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(ask).toHaveBeenCalledTimes(3);
+    stop();
   });
 
   it("backs off up to a minute while the service has no curve yet (503)", async () => {

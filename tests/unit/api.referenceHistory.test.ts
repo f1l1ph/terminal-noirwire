@@ -26,6 +26,16 @@ describe("GET /api/reference-history", () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
+  it("rejects a market id that names an inherited property with 400 and never calls upstream", async () => {
+    const upstream = vi.fn();
+    vi.stubGlobal("fetch", upstream);
+    for (const market of ["constructor", "toString", "__proto__"]) {
+      const response = await GET(request(`?range=1D&market=${market}`));
+      expect(response.status).toBe(400);
+    }
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
   it("returns only validated, ascending candles with the cache headers", async () => {
     vi.useFakeTimers({ now: 1_700_000_400_000, toFake: ["Date"] });
     const upstream = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(UPSTREAM_ROWS)));

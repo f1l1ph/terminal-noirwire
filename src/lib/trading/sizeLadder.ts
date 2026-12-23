@@ -21,16 +21,29 @@ export interface LadderRow {
 /**
  * The price for a few sizes on each side of the house maker's curve, smallest
  * first: the round values, and the ticket's own size where it has one (in
- * place of a round value it equals).
+ * place of a round value it equals). On the ticket's own side its own size is
+ * priced only up to the ticket's price, as the ticket prices it. Every
+ * distance is measured from `markPrice` where that is worse for the trader
+ * than the curve's reference (`marketPriceFor`).
  */
 export function sizeLadder(
   curve: PriceCurve,
   ticket: TicketSize | null,
   priceDecimals: number,
   quoteDecimals: number,
+  markPrice: bigint | null = null,
 ): LadderRow[] {
   const row = (value: bigint, size: SizeAmount, yours: boolean): LadderRow => {
-    const at = (side: Side) => priceForSize({ curve, side, size, priceDecimals, quoteDecimals });
+    const at = (side: Side) =>
+      priceForSize({
+        curve,
+        side,
+        size,
+        limitPrice: yours && side === ticket?.side ? ticket.limitPrice : null,
+        markPrice,
+        priceDecimals,
+        quoteDecimals,
+      });
     return { value, yours, buy: at("buy"), sell: at("sell") };
   };
   const own = ticket !== null && ticket.quantity > 0n ? ticket : null;

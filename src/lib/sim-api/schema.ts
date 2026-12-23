@@ -73,10 +73,18 @@ export const marketInfoSchema = z.object({
 });
 export type MarketInfo = z.infer<typeof marketInfoSchema>;
 
+/** A market listed twice is kept as it first appears; every reader keys markets by id. */
+function firstOfEachId(markets: MarketInfo[]): MarketInfo[] {
+  const seen = new Set<string>();
+  return markets.filter((market) => !seen.has(market.id) && seen.add(market.id));
+}
+
+export const marketListSchema = z.array(marketInfoSchema).transform(firstOfEachId);
+
 export const marketsResponseSchema = z.object({
   network: z.string(),
   simulated: z.boolean(),
-  markets: z.array(marketInfoSchema),
+  markets: marketListSchema,
 });
 
 export const publicFillSchema = z.object({
@@ -171,7 +179,6 @@ const curveFields = {
   market: z.string(),
   sequence: z.number().int().nonnegative().safe(),
   referencePrice: z.string().nullable(),
-  asOfMs: z.number(),
   reason: z.string().nullable(),
   bids: z.array(curveLevelSchema),
   asks: z.array(curveLevelSchema),

@@ -338,7 +338,7 @@ function PositionsTable({
           const size = Number(position.size);
           const long = size > 0;
           const priceDecimals = settings ? shownPriceDecimals(settings) : 2;
-          const sizeDecimals = settings ? sizeDecimalsOf(settings) : 4;
+          const sizeDecimals = position.sizeDecimals ?? (settings ? sizeDecimalsOf(settings) : 4);
           const mark = marksByMarket[position.market] ?? null;
           const markUsable = mark && !isStale(mark.time, now, STALE_MARK_MS);
           const session = settings ? sessionAt(settings, now) : null;

@@ -11,6 +11,7 @@ import {
 } from "@/lib/market-data/hooks";
 import {
   candlesLoadingKey,
+  freshMarkPrice,
   isStale,
   marketsWithNewerMark,
   marketWithLiveMark,
@@ -195,7 +196,7 @@ export function Terminal() {
   // sim-noirwire's own deployment description (no wallet needed; this is
   // the same cached fetch `RollupTradingClient` makes once a wallet
   // exists), so a speed figure never claims "local" for a public network
-  // or vice versa (second design review, item 3).
+  // or vice versa.
   // The session's own deployment wins once it exists, and so is retried with
   // the session; this one fetch only covers the time before a wallet connects.
   const [fetchedDeployment, setFetchedDeployment] = useState<PublicDeployment | null>(null);
@@ -226,7 +227,7 @@ export function Terminal() {
   );
 
   // One session per market, not one session total: switching markets must
-  // not erase what happened in another one (second design review, item 5).
+  // not erase what happened in another one.
   const [orderSessions, setOrderSessions] = useState<Record<string, OrderSession>>({});
   const [clientDurationMs, setClientDurationMs] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -321,7 +322,7 @@ export function Terminal() {
     // A filled spot buy is the purchase the trader just watched happen; the
     // dock should already be on Balances so the new holding is on screen
     // without a click, the same courtesy the collateral-to-spot transfer
-    // already gets (third design review, must-fix 4).
+    // already gets.
     const filledStatuses = new Set(["filled", "partiallyFilled"]);
     if (
       marketSettings(descriptor.market)?.kind === "spot" &&
@@ -581,7 +582,8 @@ export function Terminal() {
   // The connection dot reports the socket only; the price header shows how
   // old the price is.
   const markStale = isStale(mark?.time, now, STALE_MARK_MS);
-  const priceCurve = currentCurve(data.curvesByMarket[selectedMarketId], now);
+  const liveMarkPrice = freshMarkPrice(mark, now);
+  const priceCurve = currentCurve(data.curvesByMarket[selectedMarketId], now, liveMarkPrice);
   const tape = data.tapeByMarket[selectedMarketId] ?? [];
   const candles = data.candlesByMarket[selectedMarketId]?.[CANDLE_INTERVAL] ?? [];
   const candlesLoading =
@@ -777,8 +779,8 @@ export function Terminal() {
     ? ownFillsForMarket.filter((fill) => fill.tag === relevantSession.trackedTag)
     : [];
 
-  // Review 3, section 3 item 2: while this session's own order rests, the
-  // dock shows Open orders without a click, and returns to the trader's own
+  // While this session's own order rests, the dock shows Open orders
+  // without a click, and returns to the trader's own
   // last choice once the order is gone (filled or cancelled). `lastManualTabRef`
   // tracks only tabs the trader picked by hand (via `handleDockTabChange`),
   // never this effect's own auto-switch, so a trader who clicks to Open
@@ -803,8 +805,8 @@ export function Terminal() {
 
   // Turns a resting/filled transition into a stable, local-clock step the
   // moment it is first observed - not recomputed every render from a
-  // venue-reported timestamp, which was the second design review's
-  // "impossible chronology" (Filled showing before Submitted). The venue's
+  // venue-reported timestamp, which can put the steps in an impossible
+  // order (Filled showing before Submitted). The venue's
   // own event time is still shown, but separately and labelled, on each
   // fill row in WitnessRail. Syncing this session's own step history to an
   // external signal (trading state arriving from the venue) is the
@@ -993,6 +995,7 @@ export function Terminal() {
     <PriceForSizePanel
       market={market}
       curve={priceCurve}
+      markPrice={liveMarkPrice}
       ticketSize={ticketSize}
       quoteSymbol={quoteSymbol}
       now={now}

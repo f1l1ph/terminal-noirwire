@@ -24,8 +24,10 @@ const REFERENCE_PRODUCTS: Readonly<Record<string, string>> = {
   "NETH-PERP": "ETH-USD",
 };
 
+/** The market's reference product, read from the table's own entries only (an id such as "constructor" is no market). */
 export function referenceProductOf(marketId: string | undefined): string | null {
-  return marketId === undefined ? null : (REFERENCE_PRODUCTS[marketId] ?? null);
+  if (marketId === undefined || !Object.hasOwn(REFERENCE_PRODUCTS, marketId)) return null;
+  return REFERENCE_PRODUCTS[marketId];
 }
 
 /** The pair as a trader reads it: SOL-USD is SOL/USD. */

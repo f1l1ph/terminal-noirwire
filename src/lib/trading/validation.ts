@@ -1,7 +1,7 @@
 import type { MarketInfo } from "../market-data/types";
 import { marketDisplayName } from "../market-data/displayName";
 import { isStale, STALE_MARK_MS } from "../market-data/selectors";
-import { mulFixedPoint, toFixedPoint } from "./decimal";
+import { mulFixedPoint, parseFixed, toFixedPoint } from "./decimal";
 import type { MarketLimits, NewOrderInput, Side } from "./types";
 
 export type OrderFieldError =
@@ -194,14 +194,6 @@ export function validateOrder(
   return { valid: Object.keys(errors).length === 0, errors };
 }
 
-function readableAmount(text: string): bigint | null {
-  try {
-    return toFixedPoint(text);
-  } catch {
-    return null;
-  }
-}
-
 /**
  * The smallest order value the market takes, in its quote asset: the larger
  * of the minimum the market list states and the one its account states, or
@@ -213,7 +205,7 @@ export function minimumOrderValue(
 ): string | null {
   let largest: { text: string; value: bigint } | null = null;
   for (const text of [market.minOrderNotional, limits?.minNotional]) {
-    const value = text === undefined ? null : readableAmount(text);
+    const value = text === undefined ? null : parseFixed(text);
     if (text !== undefined && value !== null && (largest === null || value > largest.value)) {
       largest = { text, value };
     }

@@ -1,4 +1,5 @@
 import { isMainnetBuild } from "@/lib/network";
+import { parseFixed } from "@/lib/trading/decimal";
 import { MIN_LATENCY_SAMPLE_SIZE, type MarketInfo, type StatsResponse } from "./types";
 
 export function candlesLoadingKey(market: string, interval: string): string {
@@ -19,7 +20,7 @@ export function marketsWithNewerMark(
 }
 
 /**
- * The market row is fetched once; live marks arrive afterwards over the
+ * The market row is fetched only now and then; live marks arrive over the
  * websocket and land in the store's mark map. This returns the market with
  * its mark taken from whichever of the two is newer (a live mark wins a tie),
  * so a reader of the row never prices from a mark the venue has long replaced.
@@ -67,6 +68,15 @@ export function isStale(
 ): boolean {
   const age = ageMs(updatedAt, now);
   return age === null ? true : age > thresholdMs;
+}
+
+/** The mark's price as fixed-point while it is fresh, else null. */
+export function freshMarkPrice(
+  mark: { price: string; time: number } | null | undefined,
+  now: number,
+): bigint | null {
+  if (!mark || isStale(mark.time, now, STALE_MARK_MS)) return null;
+  return parseFixed(mark.price);
 }
 
 export type LatencyDisplay =

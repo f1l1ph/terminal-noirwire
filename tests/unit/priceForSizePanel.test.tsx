@@ -26,17 +26,24 @@ const MARKET: MarketInfo = {
   openInterest: "0",
 };
 
-const TICKET: TicketSize = { quantity: fp("1.666"), notional: fp("249.9") };
+const TICKET: TicketSize = {
+  side: "buy",
+  quantity: fp("1.666"),
+  notional: fp("249.9"),
+  limitPrice: null,
+};
 
 function panel(
   curve: PriceCurve | null,
   ticketSize: TicketSize | null = null,
   market: MarketInfo = MARKET,
+  markPrice: bigint | null = null,
 ) {
   return renderToStaticMarkup(
     <PriceForSizePanel
       market={market}
       curve={curve}
+      markPrice={markPrice}
       ticketSize={ticketSize}
       quoteSymbol="nUSD"
       now={NOW}
@@ -72,9 +79,27 @@ describe("the size ladder", () => {
   });
 
   it("shows the ticket's size once when it equals a round value", () => {
-    const rows = sizeLadder(SOL, { quantity: fp("0.666"), notional: fp("100") }, 2, 2);
+    const rows = sizeLadder(SOL, { ...TICKET, quantity: fp("0.666"), notional: fp("100") }, 2, 2);
     expect(rows).toHaveLength(LADDER_VALUES.length);
     expect(rows.filter((row) => row.value === fp("100")).map((row) => row.yours)).toEqual([true]);
+  });
+
+  it("prices the ticket's own size within its limit or worst price, on its own side only", () => {
+    const bounded = { ...TICKET, quantity: fp("0.999"), limitPrice: fp("150.16") };
+    const yours = sizeLadder(SOL, bounded, 2, 2).find((row) => row.yours);
+    expect(yours?.buy?.filledBase).toBe(fp("0.666"));
+    expect(yours?.buy?.uncovered).toBe(fp("0.333"));
+    expect(yours?.sell?.filledBase).toBe(fp("0.999"));
+    const selling = { ...bounded, side: "sell" as const, limitPrice: fp("149.84") };
+    const sold = sizeLadder(SOL, selling, 2, 2).find((row) => row.yours);
+    expect(sold?.sell?.filledBase).toBe(fp("0.666"));
+    expect(sold?.buy?.filledBase).toBe(fp("0.999"));
+  });
+
+  it("measures every row from the live mark where it is worse for the trader than the reference", () => {
+    const [first] = sizeLadder(SOL, null, 2, 2, fp("149.9"));
+    expect(first.buy?.marketPrice).toBe(fp("149.9"));
+    expect(first.sell?.marketPrice).toBe(fp("150"));
   });
 
   it("leaves a side with no levels unpriced", () => {
@@ -122,6 +147,17 @@ describe("the price for your size panel", () => {
     expect(first).toContain("+0.06%");
     expect(first).toContain("-0.06%");
     expect(first).not.toContain("block");
+  });
+
+  it("names both prices the percents are measured from while the live mark and the reference differ", () => {
+    const prices = (mark: bigint | null) =>
+      panel(SOL, null, MARKET, mark)
+        .split("<table")[0]
+        .match(/\d+\.\d{2}/g);
+    expect(prices(fp("149.9"))).toEqual(["149.90", "150.00"]);
+    expect(prices(fp("150.02"))).toEqual(["150.00", "150.02"]);
+    expect(prices(fp("150"))).toEqual(["150.00"]);
+    expect(prices(null)).toEqual(["150.00"]);
   });
 
   it("prices only the side that has levels", () => {

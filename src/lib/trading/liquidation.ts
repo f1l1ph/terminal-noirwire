@@ -1,4 +1,4 @@
-import { FIXED_POINT_SCALE } from "./decimal";
+import { FIXED_POINT_SCALE, ceilDiv, floorDiv } from "./decimal";
 
 /**
  * Liquidation price, break-even and P&L of an open perpetual position, from
@@ -40,17 +40,6 @@ export type LiquidationEstimate =
 
 function abs(value: bigint): bigint {
   return value < 0n ? -value : value;
-}
-
-function floorDiv(numerator: bigint, denominator: bigint): bigint {
-  const quotient = numerator / denominator;
-  return numerator % denominator !== 0n && numerator < 0n !== denominator < 0n
-    ? quotient - 1n
-    : quotient;
-}
-
-function ceilDiv(numerator: bigint, denominator: bigint): bigint {
-  return -floorDiv(-numerator, denominator);
 }
 
 /**

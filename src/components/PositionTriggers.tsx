@@ -229,7 +229,7 @@ export function TriggerEditor({
   const long = positionIsLong(position.size);
   const priceDecimals = priceDecimalsOf(settings);
   const shownDecimals = shownPriceDecimals(settings);
-  const sizeDecimals = sizeDecimalsOf(settings);
+  const sizeDecimals = position.sizeDecimals ?? sizeDecimalsOf(settings);
   const heldSize = withoutSign(position.size);
   const statuses = controls.statusesFor(position.market);
   const local = controls.localFor(position.market);

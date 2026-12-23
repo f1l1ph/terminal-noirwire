@@ -4,6 +4,7 @@ import {
   formatDecimal,
   formatDuration,
   formatFee,
+  formatFixedPoint,
   formatMoney,
   formatRelativeAge,
   formatShortAddress,
@@ -32,6 +33,23 @@ describe("formatDecimal", () => {
 
   it("accepts a decimal string", () => {
     expect(formatDecimal("42.1", 4)).toBe("42.1000");
+  });
+});
+
+describe("formatFixedPoint", () => {
+  it("keeps every digit of an amount too large for a JavaScript number", () => {
+    expect(formatFixedPoint(123_456_789_012_345_678_123_456_789n, 2)).toBe(
+      "123,456,789,012,345,678.12",
+    );
+  });
+
+  it("cuts toward zero by default and rounds up when asked, at the given decimals", () => {
+    expect(formatFixedPoint(150_087_000_000n, 2)).toBe("150.08");
+    expect(formatFixedPoint(150_087_000_000n, 2, "up")).toBe("150.09");
+    expect(formatFixedPoint(150_080_000_000n, 2, "up")).toBe("150.08");
+    expect(formatFixedPoint(1_234_500_000_000n, 0)).toBe("1,234");
+    expect(formatFixedPoint(1n, 2, "up")).toBe("0.01");
+    expect(formatFixedPoint(0n, 2)).toBe("0.00");
   });
 });
 

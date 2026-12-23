@@ -60,6 +60,33 @@ test.describe("The markets list, with every market the service lists", () => {
     });
   }
 
+  test("closes once Tab takes focus out of it, so no control underneath is reached while it covers it", async ({
+    page,
+  }) => {
+    await page.setViewportSize(LAPTOP);
+    await page.goto("/");
+    await expect(page.getByTestId("market-chart")).toBeVisible();
+
+    const trigger = page.getByRole("button", { name: "Market SOL-PERP" });
+    const list = page.getByRole("dialog", { name: "Choose a market" });
+    const focusInList = () =>
+      page.evaluate(
+        () => document.activeElement?.closest('[aria-label="Choose a market"]') != null,
+      );
+    await trigger.click();
+    await expect(list.getByRole("searchbox", { name: "Search markets" })).toBeFocused();
+    for (let step = 0; step < 20 && (await focusInList()); step += 1) {
+      await page.keyboard.press("Tab");
+    }
+    expect(await focusInList()).toBe(false);
+    await expect(list).toHaveCount(0);
+
+    await trigger.click();
+    await list.getByRole("heading", { name: "Stocks" }).click();
+    await expect(list).toBeVisible();
+    expect(await focusInList()).toBe(true);
+  });
+
   test("a closed market can be viewed, and its ticket sends no order", async ({ page }) => {
     await page.setViewportSize(LAPTOP);
     await page.goto("/");

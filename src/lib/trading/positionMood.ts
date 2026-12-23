@@ -1,5 +1,5 @@
 import { isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
-import { fromFixedPoint, toFixedPoint } from "./decimal";
+import { fromFixedPoint, parseFixed } from "./decimal";
 import { positionRisks, unknownPositionRisks } from "./positionRisk";
 import type { Position, TriggerKind } from "./types";
 
@@ -108,14 +108,6 @@ export interface MoodInput {
    * compute a liquidation from, so the tint follows the number on screen.
    */
   entryLiquidation: (position: Position) => string | null;
-}
-
-function parseFixed(value: string): bigint | null {
-  try {
-    return toFixedPoint(value);
-  } catch {
-    return null;
-  }
 }
 
 export function clamp01(value: number): number {

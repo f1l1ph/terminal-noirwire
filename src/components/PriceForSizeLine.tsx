@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId } from "react";
 import { formatFixedPoint, formatMoney } from "@/lib/format";
 import { fromFixedPoint } from "@/lib/trading/decimal";
 import {
@@ -22,8 +22,18 @@ interface Units {
   sizeDecimals: number;
 }
 
-function priceText(value: bigint, units: Units): string {
-  return formatFixedPoint(value, units.priceDecimals);
+function priceText(value: bigint, units: Units, rounding: "down" | "up" = "down"): string {
+  return formatFixedPoint(value, units.priceDecimals, rounding);
+}
+
+/** A level the size reaches is rounded the way worse for the trader, like the average: up for a buyer, down for a seller. */
+function againstTrader(side: Side): "down" | "up" {
+  return side === "buy" ? "up" : "down";
+}
+
+/** The market price is rounded the other way, so the distance from it never reads smaller than it is. */
+function inTradersFavour(side: Side): "down" | "up" {
+  return side === "buy" ? "down" : "up";
 }
 
 function sizeText(value: bigint, units: Units): string {
@@ -39,32 +49,52 @@ function headline(result: TicketSizePrice, side: Side, quantity: bigint, units: 
   const { estimate } = result;
   const of = (filled: bigint) =>
     `${sizeText(filled, units)} of ${sizeText(quantity, units)} ${units.baseName}`;
-  if (!estimate) return "No shown price reaches your limit, so it would not fill now.";
+  if (!estimate) {
+    return result.orderType === "limit"
+      ? "No shown price reaches your limit, so it would not fill now."
+      : "No shown price is inside your worst price, so there is no estimate for this size.";
+  }
   if (result.orderType === "limit") {
     return result.fill === "partial"
       ? `At the shown prices only ${of(estimate.filledBase)} would fill now.`
       : `At the shown prices it would fill now in full, at about ${priceText(estimate.averagePrice, units)} per ${units.baseName}.`;
   }
-  if (result.fill === "partial")
-    return `Only ${of(estimate.filledBase)} has a shown price right now.`;
+  if (result.fill === "partial") {
+    return result.cutByPrice
+      ? `Only ${of(estimate.filledBase)} fits inside your worst price at the shown prices.`
+      : `Only ${of(estimate.filledBase)} has a shown price right now.`;
+  }
   const distance =
     estimate.distanceBps === null ? "" : `, ${distanceFromMarket(side, estimate.distanceBps)}`;
   return `About ${priceText(estimate.averagePrice, units)} per ${units.baseName} for this size${distance}.`;
+}
+
+function uncoveredLabel(result: TicketSizePrice): string {
+  if (result.orderType === "limit") return "Not filling now";
+  return result.cutByPrice ? "Outside your worst price" : "Without a shown price";
 }
 
 function breakdown(
   result: TicketSizePrice,
   estimate: PriceForSize,
   side: Side,
-  referencePrice: bigint | null,
   units: Units,
 ): { label: string; value: string }[] {
-  const priced = (value: bigint) => `${priceText(value, units)} ${units.quoteUnit}`.trim();
+  const priced = (value: bigint, rounding: "down" | "up" = "down") =>
+    `${priceText(value, units, rounding)} ${units.quoteUnit}`.trim();
   const rows = [
     { label: "Average price", value: priced(estimate.averagePrice) },
-    { label: "Furthest price reached", value: priced(estimate.worstPrice) },
+    {
+      label: "Furthest price reached",
+      value: priced(estimate.worstPrice, againstTrader(side)),
+    },
   ];
-  if (referencePrice !== null) rows.push({ label: "Market price", value: priced(referencePrice) });
+  if (estimate.marketPrice !== null) {
+    rows.push({
+      label: "Market price",
+      value: priced(estimate.marketPrice, inTradersFavour(side)),
+    });
+  }
   if (estimate.distanceBps !== null) {
     const direction = distanceDirection(side, estimate.distanceBps);
     const magnitude = estimate.distanceBps < 0n ? -estimate.distanceBps : estimate.distanceBps;
@@ -87,7 +117,7 @@ function breakdown(
   }
   if (estimate.uncovered > 0n) {
     rows.push({
-      label: result.orderType === "limit" ? "Not filling now" : "Without a shown price",
+      label: uncoveredLabel(result),
       value: `${sizeText(estimate.uncovered, units)} ${units.baseName}`,
     });
   }
@@ -96,26 +126,28 @@ function breakdown(
 
 /**
  * The order ticket's one line on the price its size gets at the house maker's
- * shown prices, with the figures behind it one click away.
+ * shown prices, with the figures behind it one click away. Whether those
+ * figures are open is kept by the ticket, so they stay open while the line
+ * briefly has no curve to show.
  */
 export function PriceForSizeLine({
   result,
   side,
   quantity,
-  referencePrice,
   baseName,
   quoteUnit,
   priceDecimals,
   sizeDecimals,
+  detailsOpen: open,
+  onDetailsOpenChange,
 }: {
   result: TicketSizePrice;
   side: Side;
   /** The ticket's size in base units. */
   quantity: bigint;
-  /** The price the curve was quoted around. */
-  referencePrice: bigint | null;
+  detailsOpen: boolean;
+  onDetailsOpenChange: (open: boolean) => void;
 } & Units) {
-  const [open, setOpen] = useState(false);
   const detailsId = useId();
   const units = { baseName, quoteUnit, priceDecimals, sizeDecimals };
   const { estimate } = result;
@@ -130,7 +162,7 @@ export function PriceForSizeLine({
             className="text-faint hover:text-ink shrink-0 text-[11px] underline"
             aria-expanded={open}
             aria-controls={detailsId}
-            onClick={() => setOpen((value) => !value)}
+            onClick={() => onDetailsOpenChange(!open)}
           >
             Details
           </button>
@@ -139,7 +171,7 @@ export function PriceForSizeLine({
       {estimate && open && (
         <div id={detailsId} className="bg-surface-raised rounded-tile flex flex-col gap-1.5 p-2">
           <dl className="flex flex-col gap-1 text-[12px]">
-            {breakdown(result, estimate, side, referencePrice, units).map((row) => (
+            {breakdown(result, estimate, side, units).map((row) => (
               <div key={row.label} className="flex justify-between gap-3">
                 <dt className="text-faint">{row.label}</dt>
                 <dd className="tnum text-ink text-right">{row.value}</dd>

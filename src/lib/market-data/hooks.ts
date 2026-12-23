@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useReducer, useRef, useSyncExternalStore } from "react";
 import { fetchCandles, fetchCurve, fetchMarkets, fetchStats, fetchTape } from "./client";
 import { pollCurve } from "./curvePoll";
 import { browserLocalStorage } from "../wallet/index";
-import { loadMarketList } from "./marketList";
+import { followMarketList } from "./marketList";
 import { loadWithRetry } from "./retry";
 import { MarketSocket, type WebSocketLike } from "./socket";
 import { MarketDataStore, type MarketDataState } from "./store";
@@ -41,21 +41,21 @@ export function useMarketDataConnection(
   interval: CandleInterval,
 ): void {
   const curveOffered = useRef(true);
+  const [curveRecheck, recheckCurve] = useReducer((count: number) => count + 1, 0);
 
   useEffect(() => {
     curveOffered.current = true;
-    let cancelled = false;
-    const isCancelled = () => cancelled;
-    void loadMarketList({
+    return followMarketList({
       store,
       simUrl,
       storage: browserLocalStorage(),
       fetchMarkets,
-      isCancelled,
+      onRefreshed: () => {
+        if (curveOffered.current) return;
+        curveOffered.current = true;
+        recheckCurve();
+      },
     });
-    return () => {
-      cancelled = true;
-    };
   }, [store, simUrl]);
 
   useEffect(() => {
@@ -93,17 +93,22 @@ export function useMarketDataConnection(
 
   // A changed curve is pushed over the websocket below; an unchanged one is
   // only confirmed by the service, so the route is asked again and again to
-  // keep it from going stale here.
+  // keep it from going stale here. A service without the route is asked
+  // again after a long wait or once a fresh market list arrives; a market
+  // switch in between does not ask it.
   useEffect(() => {
     if (!selectedMarket || !curveOffered.current) return;
     return pollCurve({
       ask: () => fetchCurve(simUrl, selectedMarket),
-      onAnswer: (answer) => store.setCurve(selectedMarket, answer),
+      onAnswer: (answer) => {
+        curveOffered.current = true;
+        store.setCurve(selectedMarket, answer);
+      },
       onNotOffered: () => {
         curveOffered.current = false;
       },
     });
-  }, [store, simUrl, selectedMarket]);
+  }, [store, simUrl, selectedMarket, curveRecheck]);
 
   useEffect(() => {
     if (!selectedMarket) return;

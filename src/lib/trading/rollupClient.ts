@@ -100,7 +100,7 @@ import {
   quoteAtomsToAmount,
   sizeToLots,
 } from "../rollup/units";
-import { priceDecimalsOf, sizeDecimalsOf } from "../market-data/precision";
+import { decimalPlaces, priceDecimalsOf } from "../market-data/precision";
 import { isStale, STALE_MARK_MS } from "../market-data/selectors";
 import { summarizeMargin, type PerpExposure } from "./accountMargin";
 import { reduceOnlyLots } from "./closeSize";
@@ -223,6 +223,7 @@ interface MarketBinding {
   marketId: string;
   numericId: number;
   units: MarketUnits;
+  /** The decimals of the on-chain lot, the one signed orders are sized in. */
   sizeDecimals: number;
   priceDecimals: number;
   isPerp: boolean;
@@ -366,11 +367,12 @@ function bindMarkets(
     const settings = marketSettingsLookup(market.symbol);
     const baseDecimals = pinnedBaseDecimals(market.symbol);
     if (!settings || baseDecimals === null) continue;
+    const units = marketUnitsFromChain(BigInt(market.lotSize), baseDecimals);
     bindings.set(market.symbol, {
       marketId: market.symbol,
       numericId: market.marketId,
-      units: marketUnitsFromChain(BigInt(market.lotSize), baseDecimals),
-      sizeDecimals: sizeDecimalsOf(settings),
+      units,
+      sizeDecimals: decimalPlaces(lotsToSize(units, 1n)),
       priceDecimals: priceDecimalsOf(settings),
       isPerp: market.kind === "perp",
       quoteTokenSymbol: market.quoteToken.symbol,
@@ -2328,6 +2330,7 @@ export class RollupTradingClient implements TradingClient {
       positions[binding.marketId] = {
         market: binding.marketId,
         size: lotsToSize(binding.units, slot.base, binding.sizeDecimals),
+        sizeDecimals: binding.sizeDecimals,
         entryPrice,
         quote: quoteAtomsToAmount(slot.quote),
         maintenanceMarginBps: session.maintenanceMarginBps?.get(binding.numericId),

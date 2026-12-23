@@ -10,7 +10,7 @@ import {
   formatRelativeAge,
   UNAVAILABLE,
 } from "@/lib/format";
-import { ageMs, isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
+import { ageMs, freshMarkPrice, isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
 import { priceDecimalsOf, shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import type { MarketInfo } from "@/lib/market-data/types";
 import { isMainnetBuild } from "@/lib/network";
@@ -37,7 +37,7 @@ import {
   walletlessAction,
   type TradeGate,
 } from "@/lib/trading/uiRules";
-import { fromFixedPoint, toFixedPoint, withoutSign } from "@/lib/trading/decimal";
+import { fromFixedPoint, parseFixed, toFixedPoint, withoutSign } from "@/lib/trading/decimal";
 import { marketOrderBound } from "@/lib/trading/marketBound";
 import { displayOrderCost, estimateOrderCost } from "@/lib/trading/risk";
 import {
@@ -142,11 +142,7 @@ const REASON_TONE_CLASS: Record<ReasonTone, string> = {
 };
 
 function fixedPointOrZero(text: string): bigint {
-  try {
-    return toFixedPoint(text);
-  } catch {
-    return 0n;
-  }
+  return parseFixed(text) ?? 0n;
 }
 
 /**
@@ -244,9 +240,9 @@ export function OrderEntry({
   /**
    * This wallet has already asked for its one-time grant, on this browser
    * or (learned from an `alreadyFunded` answer) elsewhere. Never offer the
-   * grant action or an "already received" notice again once this is true
-   * (third design review, must-fix 2); show "Grant used" in the account
-   * details instead, whatever the current balance is.
+   * grant action or an "already received" notice again once this is true;
+   * show "Grant used" in the account details instead, whatever the current
+   * balance is.
    */
   grantAlreadyUsed: boolean;
   /** The service said this deployment hands out no test funds: the grant action is never offered again on this page. */
@@ -377,8 +373,7 @@ export function OrderEntry({
     // Limit: default to a plausible resting price on the passive side of
     // the mark (a buy below it, a sell above it), tick-aligned, so the
     // field never opens on an off-tick test fixture or a price that would
-    // simply cross the spread and fill at once (third design review,
-    // must-fix 6).
+    // simply cross the spread and fill at once.
     const passive = side === "buy" ? base * 0.995 : base * 1.005;
     const tick = Number(market.tickSize);
     const aligned = tick > 0 ? Math.round(passive / tick) * tick : passive;
@@ -551,13 +546,15 @@ export function OrderEntry({
   const typedQuantity = fixedPointOrZero(quantityText);
   const ticketQuantity = typedQuantity > 0n ? typedQuantity : null;
   const ticketNotional = estimate?.notional ?? null;
+  const typedLimitPrice = fixedPointOrZero(priceText);
+  const ticketLimitPrice = typedLimitPrice > 0n ? typedLimitPrice : null;
   useEffect(() => {
     onSizeChange?.(
       ticketQuantity !== null && ticketNotional !== null
-        ? { quantity: ticketQuantity, notional: ticketNotional }
+        ? { side, quantity: ticketQuantity, notional: ticketNotional, limitPrice: ticketLimitPrice }
         : null,
     );
-  }, [onSizeChange, ticketQuantity, ticketNotional]);
+  }, [onSizeChange, side, ticketQuantity, ticketNotional, ticketLimitPrice]);
   useEffect(() => () => onSizeChange?.(null), [onSizeChange]);
 
   const markPrice = mark?.price;
@@ -739,7 +736,7 @@ export function OrderEntry({
     reduceOnly,
     reduceOnlyGrows: funds?.reduceOnlyGrows,
   });
-  const typedLimitPrice = fixedPointOrZero(priceText);
+  const [sizePriceDetailsOpen, setSizePriceDetailsOpen] = useState(false);
   const sizePrice = marketBlock
     ? null
     : ticketSizePrice({
@@ -747,7 +744,8 @@ export function OrderEntry({
         side,
         orderType,
         quantity: ticketQuantity,
-        limitPrice: typedLimitPrice > 0n ? typedLimitPrice : null,
+        limitPrice: ticketLimitPrice,
+        markPrice: freshMarkPrice(mark, now),
         priceDecimals: shownDecimals,
         quoteDecimals: QUOTE_DISPLAY_DECIMALS,
       });
@@ -1099,10 +1097,10 @@ export function OrderEntry({
         setQuantityOverride(null);
         setPriceOverride(null);
       }
-      // The panel must always start at its top (the side/type buttons were
-      // found scrolled out of view after a fill in the second-pass review):
-      // a fill grows the summary above the button, which can leave the
-      // scroll position mid-panel on the next render.
+      // The panel must always start at its top, or the side and type buttons
+      // can end up scrolled out of view: a fill grows the summary above the
+      // button, which can leave the scroll position mid-panel on the next
+      // render.
       containerRef.current?.parentElement?.scrollTo({ top: 0 });
     } catch (error) {
       track("order_result", { result: "error", reason: failureReasonOf(error) });
@@ -1577,11 +1575,12 @@ export function OrderEntry({
               result={sizePrice}
               side={side}
               quantity={ticketQuantity}
-              referencePrice={priceCurve?.referencePrice ?? null}
               baseName={baseName}
               quoteUnit={quoteUnit}
               priceDecimals={shownDecimals}
               sizeDecimals={sizeDecimals}
+              detailsOpen={sizePriceDetailsOpen}
+              onDetailsOpenChange={setSizePriceDetailsOpen}
             />
           )
         }
@@ -1611,7 +1610,7 @@ export function OrderEntry({
         {/* Only a genuine problem (rate limit, error) ever shows here now, and
           only while it is still true: `noFunds` turning false (funds
           landed) retires it instead of leaving it under the button
-          alongside a working order form (third design review, must-fix 2). */}
+          alongside a working order form. */}
         {fundMessage && noFunds && (
           <p className="text-warning text-center text-[12px]">{fundMessage}</p>
         )}

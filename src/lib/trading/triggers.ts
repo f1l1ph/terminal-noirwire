@@ -1,4 +1,4 @@
-import { fromFixedPoint, mulFixedPoint, toFixedPoint } from "./decimal";
+import { fromFixedPoint, mulFixedPoint, parseFixed } from "./decimal";
 import { DEFAULT_SLIPPAGE_BPS } from "./marketBound";
 import type { LocalTrigger, LocalTriggers } from "./triggerStore";
 import type { TriggerChainState, TriggerKind } from "./types";
@@ -38,14 +38,6 @@ function roundToTick(value: bigint, tick: bigint): bigint {
 function ceilToTick(value: bigint, tick: bigint): bigint {
   const floored = floorToTick(value, tick);
   return floored === value ? value : floored + tick;
-}
-
-function parseFixed(text: string): bigint | null {
-  try {
-    return toFixedPoint(text);
-  } catch {
-    return null;
-  }
 }
 
 /** How far `price` sits from `mark`, in basis points, signed and cut toward zero; null when either cannot be read or the mark is not positive. */

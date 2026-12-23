@@ -5,7 +5,9 @@
  * "Unavailable" label for anything stale or unknown.
  */
 
-import { fromFixedPoint } from "@/lib/trading/decimal";
+import { FIXED_POINT_SCALE } from "@/lib/trading/decimal";
+
+const FIXED_POINT_DECIMALS = FIXED_POINT_SCALE.toString().length - 1;
 
 export const UNAVAILABLE = "Unavailable";
 
@@ -27,9 +29,25 @@ export function formatDecimal(value: string | number, decimals: number): string 
   }).format(num);
 }
 
-/** A trading-scale fixed-point amount (`trading/decimal.ts`) at `decimals`. */
-export function formatFixedPoint(value: bigint, decimals: number): string {
-  return formatDecimal(fromFixedPoint(value, decimals), decimals);
+/**
+ * A trading-scale fixed-point amount (`trading/decimal.ts`) at `decimals`,
+ * worked out in whole numbers so no digit is lost however large it is: cut
+ * toward zero, or rounded away from it with `rounding` "up".
+ */
+export function formatFixedPoint(
+  value: bigint,
+  decimals: number,
+  rounding: "down" | "up" = "down",
+): string {
+  const shown = Math.min(Math.max(Math.trunc(decimals), 0), FIXED_POINT_DECIMALS);
+  const step = 10n ** BigInt(FIXED_POINT_DECIMALS - shown);
+  const magnitude = value < 0n ? -value : value;
+  const steps = rounding === "up" ? (magnitude + step - 1n) / step : magnitude / step;
+  const unit = 10n ** BigInt(shown);
+  const whole = (steps / unit).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const fraction = (steps % unit).toString().padStart(shown, "0").padEnd(decimals, "0");
+  const sign = value < 0n && steps !== 0n ? "-" : "";
+  return decimals > 0 ? `${sign}${whole}.${fraction}` : `${sign}${whole}`;
 }
 
 /**

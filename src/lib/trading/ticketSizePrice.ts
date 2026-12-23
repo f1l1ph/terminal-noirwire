@@ -2,25 +2,28 @@ import type { PriceCurve } from "@/lib/market-data/curve";
 import { levelsFor, priceForSize, type PriceForSize } from "./priceForSize";
 import type { OrderType, Side } from "./types";
 
-/** The order ticket's current size: its base quantity and that quantity's value in the quote currency. */
+/** The order ticket's current size: its side, base quantity, that quantity's value in the quote currency, and the price no level beyond is priced (`ticketSizePrice`'s `limitPrice`). */
 export interface TicketSize {
+  side: Side;
   quantity: bigint;
   notional: bigint;
+  limitPrice: bigint | null;
 }
 
 export interface TicketSizePrice {
   orderType: OrderType;
-  /** A market order: how much of the size has a shown price. A limit order: how much would fill now at the shown prices. */
+  /** A market order: how much of the size has a shown price inside its worst price. A limit order: how much would fill now at the shown prices. */
   fill: "full" | "partial" | "none";
-  /** Null only for a limit order no shown price reaches. */
+  /** True when shown prices beyond the order's own price were left out and the size is not all covered: what does not fit stops at that price, not at the end of the shown prices. */
+  cutByPrice: boolean;
+  /** Null when no shown price is inside the order's own price. */
   estimate: PriceForSize | null;
 }
 
 /**
  * What the ticket says about its order at the house maker's shown prices, or
  * null when it says nothing: no curve, no size, no price on the order's side,
- * or a limit order without a price yet. A market order whose side has prices
- * always gets some of them; a limit order may get none.
+ * or a limit order without a price yet.
  */
 export function ticketSizePrice(input: {
   curve: PriceCurve | null;
@@ -29,22 +32,33 @@ export function ticketSizePrice(input: {
   quantity: bigint | null;
   /** A limit order's price, or a market order's worst price ("Fills up to"); levels beyond it are not priced. */
   limitPrice: bigint | null;
+  /** The live mark, when a fresh one is known. */
+  markPrice?: bigint | null;
   priceDecimals: number;
   quoteDecimals: number;
 }): TicketSizePrice | null {
-  const { curve, side, orderType, quantity, limitPrice, priceDecimals, quoteDecimals } = input;
+  const { curve, side, orderType, quantity, limitPrice, markPrice } = input;
   if (!curve || quantity === null || quantity <= 0n) return null;
-  if (levelsFor(curve, side).length === 0) return null;
+  const shown = levelsFor(curve, side);
+  if (shown.length === 0) return null;
   const limit = limitPrice !== null && limitPrice > 0n ? limitPrice : null;
   if (orderType === "limit" && limit === null) return null;
+  const leftOut = levelsFor(curve, side, limit).length < shown.length;
   const estimate = priceForSize({
     curve,
     side,
     size: { unit: "base", amount: quantity },
     limitPrice: limit,
-    priceDecimals,
-    quoteDecimals,
+    markPrice,
+    priceDecimals: input.priceDecimals,
+    quoteDecimals: input.quoteDecimals,
   });
-  if (!estimate) return orderType === "limit" ? { orderType, fill: "none", estimate: null } : null;
-  return { orderType, fill: estimate.uncovered > 0n ? "partial" : "full", estimate };
+  if (!estimate) return { orderType, fill: "none", cutByPrice: leftOut, estimate: null };
+  const partial = estimate.uncovered > 0n;
+  return {
+    orderType,
+    fill: partial ? "partial" : "full",
+    cutByPrice: partial && leftOut,
+    estimate,
+  };
 }

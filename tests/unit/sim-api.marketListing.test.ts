@@ -65,6 +65,17 @@ describe("a market as /v1/markets lists it", () => {
     expect(parsed.markets.map((market) => market.group)).toEqual([undefined, "bond"]);
   });
 
+  it("keeps the first of each market id the service lists", () => {
+    const parsed = marketsResponseSchema.parse({
+      network: "devnet",
+      simulated: true,
+      markets: [LISTED, BARE, { ...LISTED, name: "Second GameStop" }, { ...BARE, maxLeverage: 2 }],
+    });
+    expect(parsed.markets.map((market) => market.id)).toEqual(["NGME-PERP", "NSOL-PERP"]);
+    expect(parsed.markets[0].name).toBe("GameStop");
+    expect(parsed.markets[1].maxLeverage).toBe(5);
+  });
+
   it("refuses listing fields of the wrong shape", () => {
     expect(marketInfoSchema.safeParse({ ...BARE, priceDecimals: 2.5 }).success).toBe(false);
     expect(marketInfoSchema.safeParse({ ...BARE, priceDecimals: -1 }).success).toBe(false);

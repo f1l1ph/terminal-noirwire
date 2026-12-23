@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState, type FocusEvent } from "react";
 import { useDismissOnOutside } from "@/components/hooks/useDismissOnOutside";
 import { MarketSwitcher } from "@/components/MarketSwitcher";
 import { Dialog } from "@/components/ui/Dialog";
@@ -20,7 +20,9 @@ function ChevronIcon() {
 /**
  * The market on screen as a button that opens the markets list: a popover
  * under it on a desktop, a sheet from the bottom edge on a phone. Picking a
- * market closes the list and hands focus back to the button.
+ * market closes the list and hands focus back to the button. The popover
+ * also closes once focus leaves it, so Tab never reaches a control it covers;
+ * a press on its own surface keeps focus inside it.
  */
 export function MarketMenu({
   market,
@@ -69,8 +71,13 @@ export function MarketMenu({
     />
   );
 
+  function closeWhenFocusLeaves(event: FocusEvent<HTMLDivElement>) {
+    if (placement !== "popover") return;
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) close();
+  }
+
   return (
-    <div ref={rootRef} className="relative shrink-0">
+    <div ref={rootRef} className="relative shrink-0" onBlur={closeWhenFocusLeaves}>
       <button
         ref={triggerRef}
         type="button"
@@ -90,7 +97,8 @@ export function MarketMenu({
           id={listId}
           role="dialog"
           aria-label="Choose a market"
-          className="bg-surface border-line-strong rounded-panel absolute top-full left-0 z-30 mt-1 flex h-[min(70dvh,560px)] w-[22rem] max-w-[calc(100vw-2rem)] flex-col border shadow-lg"
+          tabIndex={-1}
+          className="bg-surface border-line-strong rounded-panel absolute top-full left-0 z-30 mt-1 flex h-[min(70dvh,560px)] w-[22rem] max-w-[calc(100vw-2rem)] flex-col border shadow-lg outline-none"
         >
           {list}
         </div>

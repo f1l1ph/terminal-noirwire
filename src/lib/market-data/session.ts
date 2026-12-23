@@ -7,10 +7,11 @@ const DAY_MS = 24 * 60 * 60_000;
 /**
  * Whether a market is inside its trading session at `now`, from the session
  * the venue listed it with. A market listed without one is open, as every
- * market was before sessions existed. The list is read once, so a change it
- * announced that has since come is taken as made: a closed market past its
- * opening time reads open, and an open one past its closing time reads
- * closed, with no known opening time.
+ * market was before sessions existed. One change the list announced that has
+ * since come is taken as made: a closed market past its opening time reads
+ * open, and an open one past its closing time reads closed with no known
+ * opening time, never open, until a fresh list says when it opens. The list is
+ * asked for again soon after each announced change (`followMarketList`).
  */
 export function sessionAt(market: Pick<MarketInfo, "session">, now: number): SessionNow {
   const session = market.session;

@@ -176,6 +176,8 @@ export interface Balance {
 export interface Position {
   market: string;
   size: string;
+  /** Rollup mode: the decimals of the on-chain lot the size is held in, which the service's listed lot may not match. */
+  sizeDecimals?: number;
   /** Rollup mode: the position's break-even price (`-quote / base`), which is its average entry only until it has been reduced or had funding settled. */
   entryPrice: string;
   /** Rollup mode: the slot's signed net quote cash flow in quote units (`quote`), as the program holds it. */

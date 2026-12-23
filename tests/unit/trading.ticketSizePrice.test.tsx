@@ -4,7 +4,7 @@ import { OrderSummary } from "@/components/OrderSummary";
 import { PriceForSizeLine, SHOWN_PRICES_SOURCE } from "@/components/PriceForSizeLine";
 import { toFixedPoint } from "@/lib/trading/decimal";
 import { ticketSizePrice, type TicketSizePrice } from "@/lib/trading/ticketSizePrice";
-import { SOL } from "./support/curveFixtures";
+import { SOL, levels } from "./support/curveFixtures";
 
 const fp = toFixedPoint;
 
@@ -55,12 +55,27 @@ describe("what the ticket says about its size at the shown prices", () => {
     expect(at("150.25")?.fill).toBe("full");
   });
 
-  it("bounds a market sell from below, and says nothing when no level is inside the bound", () => {
+  it("bounds a market sell from below, and has no estimate when no level is inside the bound", () => {
     const sell = (bound: string) =>
       decide({ side: "sell", quantity: fp("0.666"), limitPrice: fp(bound) });
     expect(sell("149.84")?.fill).toBe("full");
     expect(sell("149.85")?.fill).toBe("partial");
-    expect(decide({ limitPrice: fp("150.07") })).toBeNull();
+    expect(decide({ limitPrice: fp("150.07") })).toMatchObject({ fill: "none", estimate: null });
+  });
+
+  it("tells a size cut short by the order's own price from one the shown prices run out on", () => {
+    expect(decide({ quantity: fp("0.999"), limitPrice: fp("150.23") })?.cutByPrice).toBe(true);
+    expect(decide({ limitPrice: fp("150.07") })?.cutByPrice).toBe(true);
+    expect(decide({ quantity: fp("2") })?.cutByPrice).toBe(false);
+    expect(decide({ quantity: fp("2"), limitPrice: fp("150.50") })?.cutByPrice).toBe(false);
+    expect(decide({ quantity: fp("0.999"), limitPrice: fp("150.24") })?.cutByPrice).toBe(false);
+  });
+
+  it("measures from the live mark when the curve's reference lags it", () => {
+    const lagging = { ...SOL, asks: levels(["150.06", "1"]) };
+    const result = decide({ curve: lagging, quantity: fp("0.5"), markPrice: fp("149.83") });
+    expect(result?.estimate?.marketPrice).toBe(fp("149.83"));
+    expect(result?.estimate?.distanceBps).toBe(16n);
   });
 
   it("says nothing for a limit order until it has a price", () => {
@@ -86,19 +101,31 @@ describe("what the ticket says about its size at the shown prices", () => {
   });
 });
 
-function line(result: TicketSizePrice, quantity = fp("0.666"), side: "buy" | "sell" = "buy") {
+function line(
+  result: TicketSizePrice,
+  quantity = fp("0.666"),
+  side: "buy" | "sell" = "buy",
+  detailsOpen = false,
+) {
   return renderToStaticMarkup(
     <PriceForSizeLine
       result={result}
       side={side}
       quantity={quantity}
-      referencePrice={fp("150")}
       baseName="SOL"
       quoteUnit="nUSD"
       priceDecimals={2}
       sizeDecimals={3}
+      detailsOpen={detailsOpen}
+      onDetailsOpenChange={() => {}}
     />,
   );
+}
+
+/** The breakdown's rows, label to value, as the open details show them. */
+function details(html: string): Record<string, string> {
+  const rows = [...html.matchAll(/<dt[^>]*>(.*?)<\/dt><dd[^>]*>(.*?)<\/dd>/g)];
+  return Object.fromEntries(rows.map(([, label, value]) => [label, value]));
 }
 
 describe("the ticket's price-for-size line", () => {
@@ -128,6 +155,48 @@ describe("the ticket's price-for-size line", () => {
   it("for a sell reads the price it gets", () => {
     const html = line(decide({ side: "sell" })!, fp("0.666"), "sell");
     expect(html).toContain("149.88");
+  });
+
+  it("for a market order with no shown price inside its worst price shows a line and no breakdown", () => {
+    const result = decide({ limitPrice: fp("150.07") });
+    expect(result).not.toBeNull();
+    const html = line(result!);
+    expect(html).toContain("worst price");
+    expect(html).not.toContain("limit");
+    expect(html).not.toContain("Details");
+  });
+
+  it("for a market order cut short by its worst price says only part fits inside it", () => {
+    const result = decide({ quantity: fp("0.999"), limitPrice: fp("150.23") })!;
+    const html = line(result, fp("0.999"), "buy", true);
+    expect(html).toContain("worst price");
+    expect(details(html)["Outside your worst price"]).toBe("0.333 SOL");
+    expect(details(html)["Without a shown price"]).toBeUndefined();
+  });
+
+  it("names the price the distance is measured from as the market price", () => {
+    const lagging = { ...SOL, asks: levels(["150.06", "1"]) };
+    const result = decide({ curve: lagging, quantity: fp("0.5"), markPrice: fp("149.83") })!;
+    const rows = details(line(result, fp("0.5"), "buy", true));
+    expect(rows["Market price"]).toBe("149.83 nUSD");
+    expect(rows["From the market price"]).toContain("16 bps");
+  });
+
+  it("rounds the furthest price and the market price against the trader, like the average", () => {
+    const odd = {
+      ...SOL,
+      referencePrice: fp("150.005"),
+      asks: levels(["150.087", "1"]),
+      bids: levels(["149.913", "1"]),
+    };
+    const bought = details(line(decide({ curve: odd })!, fp("0.666"), "buy", true));
+    expect(bought["Average price"]).toBe("150.09 nUSD");
+    expect(bought["Furthest price reached"]).toBe("150.09 nUSD");
+    expect(bought["Market price"]).toBe("150.00 nUSD");
+    const sold = details(line(decide({ curve: odd, side: "sell" })!, fp("0.666"), "sell", true));
+    expect(sold["Average price"]).toBe("149.91 nUSD");
+    expect(sold["Furthest price reached"]).toBe("149.91 nUSD");
+    expect(sold["Market price"]).toBe("150.01 nUSD");
   });
 });
 

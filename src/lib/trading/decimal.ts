@@ -22,6 +22,28 @@ export function toFixedPoint(decimalString: string): bigint {
   return negative ? -combined : combined;
 }
 
+/** A decimal string as fixed-point, or null when it is not a decimal number. */
+export function parseFixed(decimalString: string): bigint | null {
+  try {
+    return toFixedPoint(decimalString);
+  } catch {
+    return null;
+  }
+}
+
+/** `numerator / denominator` rounded toward minus infinity. */
+export function floorDiv(numerator: bigint, denominator: bigint): bigint {
+  const quotient = numerator / denominator;
+  return numerator % denominator !== 0n && numerator < 0n !== denominator < 0n
+    ? quotient - 1n
+    : quotient;
+}
+
+/** `numerator / denominator` rounded toward plus infinity. */
+export function ceilDiv(numerator: bigint, denominator: bigint): bigint {
+  return -floorDiv(-numerator, denominator);
+}
+
 /** A decimal string without its sign, kept as typed: a tiny size never passes through a floating-point number, so it never turns into "1e-7". */
 export function withoutSign(decimalString: string): string {
   return decimalString.trim().replace(/^[-+]/, "");

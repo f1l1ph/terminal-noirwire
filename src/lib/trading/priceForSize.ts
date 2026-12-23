@@ -1,5 +1,5 @@
 import type { CurveLevel, PriceCurve } from "@/lib/market-data/curve";
-import { BPS_SCALE, FIXED_POINT_SCALE } from "./decimal";
+import { BPS_SCALE, FIXED_POINT_SCALE, ceilDiv } from "./decimal";
 import type { Side } from "./types";
 
 /**
@@ -28,9 +28,11 @@ export interface PriceForSize {
   filledQuote: bigint;
   /** The part of the size, in its own unit, that no shown price covers; zero when all of it is covered. */
   uncovered: bigint;
-  /** The average's distance from the reference price in whole basis points, positive when worse for the trader, rounded toward worse. Null without a reference price. */
+  /** The market price the distance is measured from (`marketPriceFor`). Null without one. */
+  marketPrice: bigint | null;
+  /** The average's distance from the market price in whole basis points, positive when worse for the trader, rounded toward worse. Null without a market price. */
   distanceBps: bigint | null;
-  /** That distance as money over the filled part, rounded toward worse at the quote decimals. Null without a reference price. */
+  /** That distance as money over the filled part, rounded toward worse at the quote decimals. Null without a market price. */
   distanceCost: bigint | null;
 }
 
@@ -40,14 +42,30 @@ export interface PriceForSizeInput {
   size: SizeAmount;
   /** Only levels at this price or better are walked: a limit order's own price. */
   limitPrice?: bigint | null;
+  /** The live mark, when a fresh one is known. */
+  markPrice?: bigint | null;
   priceDecimals: number;
   quoteDecimals: number;
 }
 
-/** `a / b` rounded toward plus infinity, for a positive `b`. */
-function ceilDiv(a: bigint, b: bigint): bigint {
-  const quotient = a / b;
-  return a % b > 0n ? quotient + 1n : quotient;
+/**
+ * The price a trader on `side` is measured against: of the live mark and the
+ * curve's reference, whichever is worse for them (the lower for a buyer, the
+ * higher for a seller), so a reference that lags the mark never makes a fill
+ * look closer to the market than it is. Null with neither.
+ */
+export function marketPriceFor(
+  curve: PriceCurve,
+  side: Side,
+  markPrice?: bigint | null,
+): bigint | null {
+  const known = [curve.referencePrice, markPrice ?? null].filter(
+    (price): price is bigint => price !== null && price > 0n,
+  );
+  if (known.length === 0) return null;
+  return known.reduce((best, price) =>
+    (side === "buy" ? price < best : price > best) ? price : best,
+  );
 }
 
 /** One unit of the last shown decimal, at the trading scale. */
@@ -90,7 +108,7 @@ function takeForQuote(level: CurveLevel, left: bigint, side: Side): bigint {
  * a size of zero or less, or no level to take from.
  */
 export function priceForSize(input: PriceForSizeInput): PriceForSize | null {
-  const { curve, side, size, limitPrice, priceDecimals, quoteDecimals } = input;
+  const { curve, side, size, limitPrice, markPrice, priceDecimals, quoteDecimals } = input;
   if (size.amount <= 0n) return null;
   const target = targetOf(size);
   let filledBase = 0n;
@@ -125,11 +143,11 @@ export function priceForSize(input: PriceForSizeInput): PriceForSize | null {
 
   let distanceBps: bigint | null = null;
   let distanceCost: bigint | null = null;
-  const reference = curve.referencePrice;
-  if (reference !== null && reference > 0n) {
-    const atReference = reference * filledBase;
-    const adverse = side === "buy" ? spent - atReference : atReference - spent;
-    distanceBps = ceilDiv(adverse * BPS_SCALE, atReference);
+  const marketPrice = marketPriceFor(curve, side, markPrice);
+  if (marketPrice !== null) {
+    const atMarket = marketPrice * filledBase;
+    const adverse = side === "buy" ? spent - atMarket : atMarket - spent;
+    distanceBps = ceilDiv(adverse * BPS_SCALE, atMarket);
     const quoteStep = displayStep(quoteDecimals);
     distanceCost = ceilDiv(adverse, quoteStep * FIXED_POINT_SCALE) * quoteStep;
   }
@@ -140,6 +158,7 @@ export function priceForSize(input: PriceForSizeInput): PriceForSize | null {
     filledBase,
     filledQuote,
     uncovered,
+    marketPrice,
     distanceBps,
     distanceCost,
   };
@@ -151,7 +170,7 @@ export function bpsAsPercent(bps: bigint): string {
   return `${magnitude / 100n}.${(magnitude % 100n).toString().padStart(2, "0")}%`;
 }
 
-/** Where the average sits against the reference price: a distance worse for a buyer is above it, worse for a seller below it. Null at the reference price. */
+/** Where the average sits against the market price: a distance worse for a buyer is above it, worse for a seller below it. Null at the market price. */
 export function distanceDirection(side: Side, bps: bigint): "above" | "below" | null {
   if (bps === 0n) return null;
   return bps > 0n === (side === "buy") ? "above" : "below";

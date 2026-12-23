@@ -29,6 +29,12 @@ describe("which reference backs a market's chart", () => {
     expect(referenceProductOf(undefined)).toBeNull();
   });
 
+  it("is none for a market id that names a property every object inherits", () => {
+    for (const id of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      expect(referenceProductOf(id)).toBeNull();
+    }
+  });
+
   it("names the pair it is drawn from", () => {
     expect(referenceLabel("BTC-USD")).toContain("BTC/USD");
   });

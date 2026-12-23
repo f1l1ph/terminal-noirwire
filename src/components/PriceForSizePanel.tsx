@@ -7,6 +7,7 @@ import {
   QUOTE_DISPLAY_DECIMALS,
   bpsAsPercent,
   distanceDirection,
+  marketPriceFor,
   type PriceForSize,
 } from "@/lib/trading/priceForSize";
 import { sizeLadder } from "@/lib/trading/sizeLadder";
@@ -63,6 +64,7 @@ function PriceCell({
 export function PriceForSizePanel({
   market,
   curve,
+  markPrice,
   ticketSize,
   quoteSymbol,
   now,
@@ -71,6 +73,8 @@ export function PriceForSizePanel({
   market: MarketInfo | undefined;
   /** The curve to price from, null while there is none to trust. */
   curve: PriceCurve | null;
+  /** The live mark, null while no fresh one is known. */
+  markPrice: bigint | null;
   ticketSize: TicketSize | null;
   quoteSymbol: string;
   now: number;
@@ -79,6 +83,8 @@ export function PriceForSizePanel({
 }) {
   const live = market && curve && sessionAt(market, now).open ? curve : null;
   const priceDecimals = market ? shownPriceDecimals(market) : 2;
+  const buyFrom = live && marketPriceFor(live, "buy", markPrice);
+  const sellFrom = live && marketPriceFor(live, "sell", markPrice);
   return (
     <section
       aria-label="Price for your size"
@@ -91,9 +97,12 @@ export function PriceForSizePanel({
       )}
       {live ? (
         <div className="flex flex-col gap-1.5 px-1.5 py-2">
-          {live.referencePrice !== null && (
+          {buyFrom && sellFrom && (
             <p className="text-faint tnum text-[11px]">
-              Market price {formatFixedPoint(live.referencePrice, priceDecimals)} {quoteSymbol}
+              Market price {formatFixedPoint(buyFrom, priceDecimals)}
+              {sellFrom !== buyFrom &&
+                ` to ${formatFixedPoint(sellFrom, priceDecimals, "up")}`}{" "}
+              {quoteSymbol}
             </p>
           )}
           <table className="tnum w-full text-[11px]">
@@ -111,31 +120,35 @@ export function PriceForSizePanel({
               </tr>
             </thead>
             <tbody>
-              {sizeLadder(live, ticketSize, priceDecimals, QUOTE_DISPLAY_DECIMALS).map((row) => (
-                <tr
-                  key={`${row.yours ? "yours" : "round"}-${row.value}`}
-                  aria-current={row.yours ? "true" : undefined}
-                  className={`border-line-subtle border-t ${row.yours ? "bg-elevated" : ""}`}
-                >
-                  <th scope="row" className="py-1 text-left font-normal whitespace-nowrap">
-                    <span className="text-ink">
-                      {formatFixedPoint(row.value, row.yours ? QUOTE_DISPLAY_DECIMALS : 0)}
-                    </span>
-                    {row.yours && (
-                      <span className="text-ink-strong border-line-strong ml-1 rounded-full border px-1 text-[10px]">
-                        yours
+              {sizeLadder(live, ticketSize, priceDecimals, QUOTE_DISPLAY_DECIMALS, markPrice).map(
+                (row) => (
+                  <tr
+                    key={`${row.yours ? "yours" : "round"}-${row.value}`}
+                    aria-current={row.yours ? "true" : undefined}
+                    className={`border-line-subtle border-t ${row.yours ? "bg-elevated" : ""}`}
+                  >
+                    <th scope="row" className="py-1 text-left font-normal whitespace-nowrap">
+                      <span className="text-ink">
+                        {formatFixedPoint(row.value, row.yours ? QUOTE_DISPLAY_DECIMALS : 0)}
                       </span>
-                    )}
-                  </th>
-                  <PriceCell estimate={row.buy} side="buy" priceDecimals={priceDecimals} />
-                  <PriceCell estimate={row.sell} side="sell" priceDecimals={priceDecimals} />
-                </tr>
-              ))}
+                      {row.yours && (
+                        <span className="text-ink-strong border-line-strong ml-1 rounded-full border px-1 text-[10px]">
+                          yours
+                        </span>
+                      )}
+                    </th>
+                    <PriceCell estimate={row.buy} side="buy" priceDecimals={priceDecimals} />
+                    <PriceCell estimate={row.sell} side="sell" priceDecimals={priceDecimals} />
+                  </tr>
+                ),
+              )}
             </tbody>
           </table>
           <p className="text-faint text-[11px]">
             Estimates from the venue&apos;s shown prices, not a guarantee. The percent is the
-            distance from the market price. Other traders&apos; orders are private and not included.
+            distance from the market price
+            {sellFrom !== buyFrom && ", for a buy from the lower and for a sell from the higher"}.
+            Other traders&apos; orders are private and not included.
           </p>
         </div>
       ) : (

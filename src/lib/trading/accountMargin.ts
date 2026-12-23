@@ -1,4 +1,4 @@
-import { BPS_SCALE, FIXED_POINT_SCALE, toFixedPoint } from "./decimal";
+import { BPS_SCALE, FIXED_POINT_SCALE, ceilDiv, floorDiv, toFixedPoint } from "./decimal";
 import { impliedInitialMarginBps } from "./risk";
 
 /** One perp market the account has a position or resting orders in, in quote atoms and lots. */
@@ -23,17 +23,6 @@ export type MarginSummary =
 
 function abs(value: bigint): bigint {
   return value < 0n ? -value : value;
-}
-
-function floorDiv(numerator: bigint, denominator: bigint): bigint {
-  const quotient = numerator / denominator;
-  return numerator % denominator !== 0n && numerator < 0n !== denominator < 0n
-    ? quotient - 1n
-    : quotient;
-}
-
-function ceilDiv(numerator: bigint, denominator: bigint): bigint {
-  return -floorDiv(-numerator, denominator);
 }
 
 function markAsFixedPoint(mark: string | null): bigint | null {
