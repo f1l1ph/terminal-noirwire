@@ -1,3 +1,5 @@
+import type { CurveResponse } from "@/lib/sim-api/schema";
+import { receiveCurveAnswer, receivePushedCurve, type HeldCurve } from "./curve";
 import { candlesLoadingKey, isFutureTimestamp } from "./selectors";
 import type { ConnectionState } from "./socket";
 import type {
@@ -30,6 +32,8 @@ export interface MarketDataState {
   marketsUnreachable: boolean;
   /** True while the market list on screen is the one this browser kept, not a live answer. */
   marketsFromKept: boolean;
+  /** The house maker's latest curve per market; a market with none is absent. */
+  curvesByMarket: Record<string, HeldCurve>;
 }
 
 function emptyState(): MarketDataState {
@@ -43,6 +47,7 @@ function emptyState(): MarketDataState {
     candlesLoading: {},
     stats: null,
     connectionState: "closed",
+    curvesByMarket: {},
   };
 }
 
@@ -54,6 +59,9 @@ function emptyState(): MarketDataState {
 export class MarketDataStore {
   private state: MarketDataState = emptyState();
   private readonly listeners = new Set<() => void>();
+
+  /** `clock` times when a curve arrived, which is what its age is measured from. */
+  constructor(private readonly clock: () => number = Date.now) {}
 
   getState(): MarketDataState {
     return this.state;
@@ -120,6 +128,16 @@ export class MarketDataStore {
     this.setState({ stats });
   }
 
+  /** An answer of the curve route for `market`; null is the service saying it has no curve for it. */
+  setCurve(market: string, answer: CurveResponse | null): void {
+    if (answer !== null && answer.market !== market) return;
+    const next =
+      answer === null
+        ? null
+        : receiveCurveAnswer(this.state.curvesByMarket[market] ?? null, answer, this.clock());
+    this.holdCurve(market, next);
+  }
+
   setConnectionState(connectionState: ConnectionState): void {
     if (this.state.connectionState === connectionState) return;
     this.setState({ connectionState });
@@ -158,7 +176,25 @@ export class MarketDataStore {
           },
         });
         return;
+      case "curve":
+        this.holdCurve(
+          message.market,
+          receivePushedCurve(
+            this.state.curvesByMarket[message.market] ?? null,
+            message,
+            this.clock(),
+          ),
+        );
+        return;
     }
+  }
+
+  private holdCurve(market: string, held: HeldCurve | null): void {
+    const curvesByMarket = { ...this.state.curvesByMarket };
+    if (held) curvesByMarket[market] = held;
+    else if (market in curvesByMarket) delete curvesByMarket[market];
+    else return;
+    this.setState({ curvesByMarket });
   }
 
   private applyPrice(market: string, price: string, time: number): void {

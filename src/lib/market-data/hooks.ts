@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { fetchCandles, fetchMarkets, fetchStats, fetchTape } from "./client";
+import { fetchCandles, fetchCurve, fetchMarkets, fetchStats, fetchTape } from "./client";
+import { curvePollDelayMs } from "./curve";
 import { browserLocalStorage } from "../wallet/index";
 import { loadMarketList } from "./marketList";
 import { loadWithRetry } from "./retry";
@@ -22,7 +23,7 @@ export function useMarketDataState(store: MarketDataStore): MarketDataState {
 
 /**
  * Wires one MarketDataStore to the simulation service: fetches markets,
- * tape and candles (asking again, with growing waits, while the service
+ * tape, candles and the house maker's curve (asking again, with growing waits, while the service
  * does not answer), then keeps everything live over one websocket
  * with reconnect and backoff. sim-noirwire's stream is scoped to one
  * market per connection (`WS /v1/stream?market=`), so switching the
@@ -86,6 +87,36 @@ export function useMarketDataConnection(
       cancelled = true;
     };
   }, [store, simUrl]);
+
+  // A changed curve is pushed over the websocket below; an unchanged one is
+  // only confirmed by the service, so the route is asked again and again to
+  // keep it from going stale here.
+  useEffect(() => {
+    if (!selectedMarket) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let failures = 0;
+    const ask = () => {
+      fetchCurve(simUrl, selectedMarket).then(
+        (answer) => {
+          if (stopped) return;
+          failures = 0;
+          store.setCurve(selectedMarket, answer);
+          timer = setTimeout(ask, curvePollDelayMs(failures));
+        },
+        () => {
+          if (stopped) return;
+          failures += 1;
+          timer = setTimeout(ask, curvePollDelayMs(failures));
+        },
+      );
+    };
+    ask();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [store, simUrl, selectedMarket]);
 
   useEffect(() => {
     if (!selectedMarket) return;

@@ -36,6 +36,7 @@ export interface TerminalPanelData {
   orderEntry: ReactNode;
   witnessRail: ReactNode;
   accountDock: ReactNode;
+  priceForSize: ReactNode;
 }
 
 const TerminalPanelContext = createContext<TerminalPanelData | null>(null);

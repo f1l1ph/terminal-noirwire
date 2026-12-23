@@ -98,6 +98,9 @@ import { marketDisplayName } from "@/lib/market-data/displayName";
 import type { OrderDescriptor } from "@/components/WitnessRail";
 import { ConfirmOrderDialog, RealMoneyDialog, type FrozenOrder } from "@/components/OrderDialogs";
 import { OrderSummary, type SummaryRow } from "@/components/OrderSummary";
+import { PriceForSizeLine } from "@/components/PriceForSizeLine";
+import type { PriceCurve } from "@/lib/market-data/curve";
+import { ticketSizePrice, type TicketSize } from "@/lib/trading/ticketSizePrice";
 import { TransferControl, type TransferFn } from "@/components/TransferControl";
 import {
   btnDanger,
@@ -202,7 +205,13 @@ export function OrderEntry({
   viewOnly = false,
   onLimitLineChange,
   onRequestDeposit = null,
+  priceCurve = null,
+  onSizeChange,
 }: {
+  /** The house maker's shown prices for this market, null while there are none to trust: the ticket then says nothing about them. */
+  priceCurve?: PriceCurve | null;
+  /** Told the ticket's size whenever it changes, null while there is none. */
+  onSizeChange?: (size: TicketSize | null) => void;
   /** Given only where deposits are open: with no funds on mainnet the primary button then opens the deposit form. */
   onRequestDeposit?: (() => void) | null;
   /** Told the draft limit price and side while the form is a limit order with a valid price, null otherwise; the chart draws it. */
@@ -538,6 +547,18 @@ export function OrderEntry({
 
   const estimateDisplay = market && estimate ? displayOrderCost(estimate, shownDecimals) : null;
 
+  const typedQuantity = fixedPointOrZero(quantityText);
+  const ticketQuantity = typedQuantity > 0n ? typedQuantity : null;
+  const ticketNotional = estimate?.notional ?? null;
+  useEffect(() => {
+    onSizeChange?.(
+      ticketQuantity !== null && ticketNotional !== null
+        ? { quantity: ticketQuantity, notional: ticketNotional }
+        : null,
+    );
+  }, [onSizeChange, ticketQuantity, ticketNotional]);
+  useEffect(() => () => onSizeChange?.(null), [onSizeChange]);
+
   const markPrice = mark?.price;
   const funds = useMemo(() => {
     if (!market || !priceText || !quantityText.trim()) return null;
@@ -716,6 +737,18 @@ export function OrderEntry({
     reduceOnly,
     reduceOnlyGrows: funds?.reduceOnlyGrows,
   });
+  const typedLimitPrice = fixedPointOrZero(priceText);
+  const sizePrice = marketBlock
+    ? null
+    : ticketSizePrice({
+        curve: priceCurve,
+        side,
+        orderType,
+        quantity: ticketQuantity,
+        limitPrice: typedLimitPrice > 0n ? typedLimitPrice : null,
+        priceDecimals: shownDecimals,
+        quoteDecimals: 2,
+      });
   const accountUnknown = hasWallet && (!!accountError || !accountLoaded);
   const noFunds =
     hasWallet &&
@@ -1527,7 +1560,24 @@ export function OrderEntry({
         </div>
       )}
 
-      <OrderSummary rows={summaryRows} />
+      <OrderSummary
+        rows={summaryRows}
+        footer={
+          sizePrice &&
+          ticketQuantity !== null && (
+            <PriceForSizeLine
+              result={sizePrice}
+              side={side}
+              quantity={ticketQuantity}
+              referencePrice={priceCurve?.referencePrice ?? null}
+              baseName={baseName}
+              quoteUnit={quoteUnit}
+              priceDecimals={shownDecimals}
+              sizeDecimals={sizeDecimals}
+            />
+          )
+        }
+      />
 
       <div className="bg-surface max-[899px]:border-line-subtle max-[899px]:before:from-surface sticky bottom-0 z-10 -mx-3 mt-auto -mb-3 flex flex-col gap-2 px-3 pt-2 pb-3 max-[899px]:border-t max-[899px]:before:pointer-events-none max-[899px]:before:absolute max-[899px]:before:inset-x-0 max-[899px]:before:bottom-full max-[899px]:before:h-6 max-[899px]:before:bg-linear-to-t max-[899px]:before:to-transparent">
         <button

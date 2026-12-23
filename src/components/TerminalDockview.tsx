@@ -35,6 +35,7 @@ import {
   MIN_CHART_WIDTH,
   MIN_TICKET_WIDTH,
   PANEL_TITLES,
+  PRICE_FOR_SIZE_PANEL_ID,
   PUBLIC_VIEW_PANEL_ID,
   TAPE_PANEL_ID,
   TICKET_PANEL_ID,
@@ -168,6 +169,11 @@ function TicketPanel() {
   );
 }
 
+function PriceForSizeDockPanel() {
+  const data = useTerminalPanelData();
+  return <div className="h-full min-h-0 w-full overflow-y-auto">{data.priceForSize}</div>;
+}
+
 function AccountPanel() {
   const data = useTerminalPanelData();
   return <div className="flex h-full min-h-0 w-full flex-col">{data.accountDock}</div>;
@@ -217,6 +223,7 @@ const PANEL_COMPONENTS = {
   [MARKETS_PANEL_ID]: MarketsPanel,
   [CHART_PANEL_ID]: ChartPanel,
   [TAPE_PANEL_ID]: TapePanel,
+  [PRICE_FOR_SIZE_PANEL_ID]: PriceForSizeDockPanel,
   [TICKET_PANEL_ID]: TicketPanel,
   [ACCOUNT_PANEL_ID]: AccountPanel,
   [WITNESS_PANEL_ID]: WitnessPanel,
@@ -283,12 +290,21 @@ function applyDefaultSizes(layout: SerializedDockview, sizes: DockviewDefaultSiz
   if (centreStack && centreStack.type === "branch") {
     sizeChildContaining(centreStack.data as GridNode[], TAPE_PANEL_ID, sizes.tapeHeight);
   }
+
+  const witnessColumn = topRowChildren.find((child) => subtreeHasPanel(child, WITNESS_PANEL_ID));
+  if (witnessColumn && witnessColumn.type === "branch") {
+    sizeChildContaining(
+      witnessColumn.data as GridNode[],
+      PRICE_FOR_SIZE_PANEL_ID,
+      sizes.priceForSizeHeight,
+    );
+  }
 }
 
 /**
  * Builds the default arrangement from scratch: Markets at the left; a
- * centre column of Chart over Public tape; a column of Witness rail over a
- * tab group holding Venue timing and Public view; the Order ticket on the
+ * centre column of Chart over Public tape; a column of Price for your size
+ * over Witness rail over a tab group holding Venue timing and Public view; the Order ticket on the
  * right; Account spanning the full width at the bottom. Every panel renders
  * "always" (see the CRITICAL rule in the module doc below) so a layout
  * change never remounts one.
@@ -349,6 +365,16 @@ function buildDefaultLayout(api: DockviewApi, windowWidthPx: number, windowHeigh
     renderer: "always",
     position: { referencePanel: CHART_PANEL_ID, direction: "below" },
     initialHeight: sizes.tapeHeight,
+  });
+  // Price for your size heads the column between the chart and the ticket,
+  // the place other venues give their order book.
+  api.addPanel({
+    id: PRICE_FOR_SIZE_PANEL_ID,
+    component: PRICE_FOR_SIZE_PANEL_ID,
+    title: PANEL_TITLES[PRICE_FOR_SIZE_PANEL_ID],
+    renderer: "always",
+    position: { referencePanel: WITNESS_PANEL_ID, direction: "above" },
+    initialHeight: sizes.priceForSizeHeight,
   });
   api.addPanel({
     id: PUBLIC_VIEW_PANEL_ID,

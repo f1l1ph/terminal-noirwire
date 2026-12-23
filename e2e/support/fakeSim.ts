@@ -18,6 +18,8 @@ export const fakeSim = {
   reset: () => control("reset"),
   /** Lists eleven perpetuals with every listing field (group, name, decimals, minimum, session), one of them closed. */
   allMarkets: () => control("markets/all"),
+  /** The house maker's curve for every market: served and pushed fresh ("on"), served marked stale ("stale"), or not published at all ("off", the default). */
+  curves: (mode: "on" | "off" | "stale") => control(`curves/${mode}`),
   /** Closes every open websocket and refuses new ones, until reconnect(). */
   disconnect: () => control("disconnect"),
   reconnect: () => control("reconnect"),

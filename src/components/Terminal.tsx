@@ -77,6 +77,9 @@ import { formatClockTime, formatDecimal } from "@/lib/format";
 import { userMessageLine } from "@/lib/userMessage";
 import { priceDecimalsOf, shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { positionEntryEstimate } from "@/lib/trading/entryEstimate";
+import { currentCurve } from "@/lib/market-data/curve";
+import type { TicketSize } from "@/lib/trading/ticketSizePrice";
+import { PriceForSizePanel } from "@/components/PriceForSizePanel";
 
 /**
  * The deposit and withdraw controls and everything they move money with. The
@@ -142,6 +145,7 @@ export function Terminal() {
   const [layoutResetSignal, setLayoutResetSignal] = useState(0);
   const [phoneView, setPhoneView] = useState<PhoneView>("trade");
   const [limitLine, setLimitLine] = useState<LimitLine | null>(null);
+  const [ticketSize, setTicketSize] = useState<TicketSize | null>(null);
   const mainnet = isMainnetBuild();
   const [privacyTools] = usePrivacyTools();
   const toolsOn = !mainnet || privacyTools;
@@ -577,6 +581,7 @@ export function Terminal() {
   // The connection dot reports the socket only; the price header shows how
   // old the price is.
   const markStale = isStale(mark?.time, now, STALE_MARK_MS);
+  const priceCurve = currentCurve(data.curvesByMarket[selectedMarketId], now);
   const tape = data.tapeByMarket[selectedMarketId] ?? [];
   const candles = data.candlesByMarket[selectedMarketId]?.[CANDLE_INTERVAL] ?? [];
   const candlesLoading =
@@ -891,6 +896,8 @@ export function Terminal() {
     <OrderEntry
       key={market.id}
       onLimitLineChange={setLimitLine}
+      priceCurve={priceCurve}
+      onSizeChange={setTicketSize}
       market={market}
       mark={mark}
       now={now}
@@ -979,6 +986,17 @@ export function Terminal() {
           <OrderNotice order={relevantSession?.descriptor ?? null} steps={railSteps} compact />
         ) : null
       }
+    />
+  );
+
+  const priceForSize = (
+    <PriceForSizePanel
+      market={market}
+      curve={priceCurve}
+      ticketSize={ticketSize}
+      quoteSymbol={quoteSymbol}
+      now={now}
+      bordered={!isDesktop}
     />
   );
 
@@ -1093,6 +1111,7 @@ export function Terminal() {
       checkPrivacy={trading.checkPrivacy}
       orderEntry={orderEntry}
       accountDock={accountDock}
+      priceForSize={priceForSize}
     />
   ) : (
     <PhoneLayout
@@ -1108,6 +1127,7 @@ export function Terminal() {
       orderEntry={orderEntry}
       witnessRail={witnessRail}
       accountDock={accountDock}
+      priceForSize={priceForSize}
       candles={candles}
       tape={tape}
       ownSequences={ownSequences}

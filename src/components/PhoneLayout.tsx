@@ -33,6 +33,7 @@ export function PhoneLayout({
   orderEntry,
   witnessRail,
   accountDock,
+  priceForSize,
   candles,
   tape,
   ownSequences,
@@ -66,6 +67,8 @@ export function PhoneLayout({
   orderEntry: ReactNode;
   witnessRail: ReactNode;
   accountDock: ReactNode;
+  /** The price a few sizes get at the venue's shown prices, shown under the ticket on test builds. */
+  priceForSize?: ReactNode;
   candles: Candle[];
   tape: PublicFill[];
   ownSequences: ReadonlySet<number>;
@@ -145,6 +148,7 @@ export function PhoneLayout({
       {phoneView === "trade" && (
         <div className="flex flex-col gap-2">
           {orderEntry}
+          {!mainnet && priceForSize}
           {mainnet ? orderNotice : witnessRail}
           {!mainnet && accountDock}
         </div>

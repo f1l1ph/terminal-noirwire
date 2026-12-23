@@ -4,6 +4,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import {
   cancelAllResponseSchema,
   candlesResponseSchema,
+  curveResponseSchema,
   devOrderResponseSchema,
   fundResponseSchema,
   healthResponseSchema,
@@ -140,6 +141,25 @@ const ALL_MARKETS: MarketConfig[] = [
 
 const STARTUP_MARKETS = process.env.FAKE_SIM_MARKETS === "all" ? ALL_MARKETS : DEFAULT_MARKETS;
 let MARKETS: MarketConfig[] = STARTUP_MARKETS;
+
+/**
+ * The house maker's curve, as sim-noirwire's `/v1/curve` and `curve` stream
+ * message carry it. "off" answers 503 as a service that has published none,
+ * "on" serves and pushes a fresh one every tick, "stale" serves one marked
+ * stale and pushes nothing. Starts as `FAKE_SIM_CURVES` says (off by
+ * default); `POST /__control/curves/<mode>` switches it until a reset.
+ */
+type CurveMode = "on" | "off" | "stale";
+const CURVE_MODES: readonly CurveMode[] = ["on", "off", "stale"];
+const STARTUP_CURVE_MODE: CurveMode =
+  CURVE_MODES.find((mode) => mode === process.env.FAKE_SIM_CURVES) ?? "off";
+let curveMode: CurveMode = STARTUP_CURVE_MODE;
+/** sim-noirwire's `CURVE_MAX_AGE_MS`. */
+const CURVE_MAX_AGE_MS = 10_000;
+/** Like the house maker's mainnet defaults: three levels a side, each worth about 50 of the quote token, about 5 bps apart. */
+const CURVE_LEVELS = 3;
+const CURVE_LEVEL_VALUE = 50;
+const CURVE_STEP_BPS = 5;
 /** When every listed session changes next: a few whole hours after the markets were seeded. */
 let sessionChangeAtMs = 0;
 
@@ -159,6 +179,7 @@ interface MarketState {
   openInterest: number;
   change24h: number;
   sequence: number;
+  curveSequence: number;
 }
 
 interface Balance {
@@ -198,6 +219,7 @@ function resetState(): void {
   orderSeq = 0;
   latenciesMs.length = 0;
   wsBlocked = false;
+  curveMode = STARTUP_CURVE_MODE;
   listMarkets(STARTUP_MARKETS);
   // Seeded so the venue pulse shows a real reading immediately in the suite
   // (sim-noirwire's own /v1/stats never populates this: see docs/BUILD-NOTES.md).
@@ -240,8 +262,37 @@ function listMarkets(markets: MarketConfig[]): void {
       openInterest: market.kind === "perp" ? 20_000 : 0,
       change24h: (Math.random() - 0.5) * 4,
       sequence: 0,
+      curveSequence: 1,
     });
   }
+}
+
+/** The market's curve around its mark now: on its ticks and lots, empty with a reason while the market is closed. */
+function curveOf(market: MarketConfig) {
+  const state = marketStates.get(market.id)!;
+  const closed = isClosed(market);
+  const markTicks = Math.round(state.markPrice / market.tickSize);
+  const stepTicks = Math.max(1, Math.round((markTicks * CURVE_STEP_BPS) / 10_000));
+  const level = (ticks: number) => {
+    const price = ticks * market.tickSize;
+    const lots = Math.floor(CURVE_LEVEL_VALUE / price / market.lotSize);
+    return { price: round(price), size: round(lots * market.lotSize) };
+  };
+  const side = (direction: 1 | -1) =>
+    closed
+      ? []
+      : Array.from({ length: CURVE_LEVELS }, (_, at) =>
+          level(markTicks + direction * (at + 1) * stepTicks),
+        );
+  return {
+    market: market.id,
+    sequence: state.curveSequence,
+    referencePrice: closed ? null : round(state.markPrice),
+    asOfMs: Date.now(),
+    reason: closed ? "market-closed" : null,
+    bids: side(-1),
+    asks: side(1),
+  };
 }
 
 function isClosed(market: MarketConfig): boolean {
@@ -752,6 +803,30 @@ const server = createServer((req, res) => {
     return;
   }
 
+  if (req.method === "GET" && path === "/v1/curve") {
+    const market = MARKETS.find((item) => item.id === url.searchParams.get("market"));
+    if (!market) {
+      send(res, 400, { error: "invalid query" });
+      return;
+    }
+    if (curveMode === "off") {
+      send(res, 503, { error: "no curve has been published yet" });
+      return;
+    }
+    send(
+      res,
+      200,
+      curveResponseSchema.parse({
+        network: "devnet",
+        simulated: true,
+        ...curveOf(market),
+        stale: curveMode === "stale",
+        maxAgeMs: CURVE_MAX_AGE_MS,
+      }),
+    );
+    return;
+  }
+
   if (req.method === "GET" && path === "/v1/dev/trader") {
     const address = url.searchParams.get("address") ?? "";
     send(res, 200, traderStatePayload(address));
@@ -789,6 +864,13 @@ const server = createServer((req, res) => {
 
   if (req.method === "POST" && path === "/__control/markets/all") {
     listMarkets(ALL_MARKETS);
+    send(res, 200, { ok: true });
+    return;
+  }
+
+  const curveControl = /^\/__control\/curves\/(on|off|stale)$/.exec(path);
+  if (req.method === "POST" && curveControl) {
+    curveMode = curveControl[1] as CurveMode;
     send(res, 200, { ok: true });
     return;
   }
@@ -867,6 +949,11 @@ setInterval(() => {
         volume: round(current.volume),
       },
     });
+
+    if (curveMode === "on") {
+      state.curveSequence += 1;
+      broadcast(market.id, { type: "curve", ...curveOf(market) });
+    }
   }
   broadcastToAll({ type: "stats", stats: wsStatsPayload() });
 }, TICK_MS);

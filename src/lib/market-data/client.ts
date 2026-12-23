@@ -1,6 +1,8 @@
 import {
   candlesResponseSchema,
+  curveResponseSchema,
   marketsResponseSchema,
+  type CurveResponse,
   statsResponseSchema,
   tapeResponseSchema,
   type Candle,
@@ -74,6 +76,26 @@ export async function fetchCandles(
 ): Promise<Candle[]> {
   const path = `/v1/candles?market=${encodeURIComponent(market)}&interval=${interval}&limit=${limit}`;
   return candlesResponseSchema.parse(await getJson(baseUrl, path)).candles;
+}
+
+/** 503: no curve published yet. 404: a service that publishes none. */
+const NO_CURVE_STATUSES: ReadonlySet<number> = new Set([404, 503]);
+
+/** The house maker's latest curve for one market, or null when the service has none to give. */
+export async function fetchCurve(baseUrl: string, market: string): Promise<CurveResponse | null> {
+  const path = `/v1/curve?market=${encodeURIComponent(market)}`;
+  try {
+    return curveResponseSchema.parse(await getJson(baseUrl, path));
+  } catch (error) {
+    if (
+      error instanceof MarketDataRequestError &&
+      error.status !== undefined &&
+      NO_CURVE_STATUSES.has(error.status)
+    ) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 export async function fetchStats(baseUrl: string): Promise<StatsResponse> {

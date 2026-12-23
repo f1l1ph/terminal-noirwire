@@ -158,6 +158,44 @@ export const healthResponseSchema = z.object({
 
 const wsActivitySchema = z.object({ orders: z.number(), fills: z.number(), volume: z.string() });
 
+/** One price on the house market maker's curve and the size it stands behind there, in base units. */
+export const curveLevelSchema = z.object({ price: z.string(), size: z.string() });
+
+/**
+ * The house maker's curve as serialize.ts `serializeCurve` writes it: bids
+ * highest first, asks lowest first, either side possibly empty. `reason` says
+ * why there are no levels (null while the curve is live); it stays a plain
+ * string so a reason this build does not know yet still reads as no prices.
+ */
+const curveFields = {
+  market: z.string(),
+  sequence: z.number().int().nonnegative().safe(),
+  referencePrice: z.string().nullable(),
+  asOfMs: z.number(),
+  reason: z.string().nullable(),
+  bids: z.array(curveLevelSchema),
+  asks: z.array(curveLevelSchema),
+};
+
+/**
+ * `GET /v1/curve?market=` (routes/curve.ts). `stale` is the service saying
+ * the maker has not confirmed the curve within `maxAgeMs`. The route answers
+ * 503 before any curve is published, and a service that publishes none has
+ * no such route (404).
+ */
+export const curveResponseSchema = z.object({
+  network: z.string(),
+  simulated: z.boolean(),
+  ...curveFields,
+  stale: z.boolean(),
+  maxAgeMs: z.number().int().positive(),
+});
+export type CurveResponse = z.infer<typeof curveResponseSchema>;
+
+/** The websocket's `curve` message is pushed only when the levels or the reason change, and carries no `stale` or `maxAgeMs`. */
+const wsCurveSchema = z.object({ type: z.literal("curve"), ...curveFields });
+export type WireCurve = Omit<z.infer<typeof wsCurveSchema>, "type">;
+
 /** The websocket's `stats` message carries no `network` field; see hub.ts's `serializeStats`. */
 const wsStatsSchema = z.object({
   user: wsActivitySchema,
@@ -192,6 +230,7 @@ export const wsMessageSchema = z.discriminatedUnion("type", [
     candle: candleSchema,
   }),
   z.object({ type: z.literal("stats"), stats: wsStatsSchema }),
+  wsCurveSchema,
 ]);
 export type WsMessage = z.infer<typeof wsMessageSchema>;
 

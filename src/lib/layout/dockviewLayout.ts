@@ -13,6 +13,7 @@
 export const MARKETS_PANEL_ID = "markets";
 export const CHART_PANEL_ID = "chart";
 export const TAPE_PANEL_ID = "tape";
+export const PRICE_FOR_SIZE_PANEL_ID = "priceForSize";
 export const WITNESS_PANEL_ID = "witness";
 export const VENUE_TIMING_PANEL_ID = "venueTiming";
 export const PUBLIC_VIEW_PANEL_ID = "publicView";
@@ -23,6 +24,7 @@ export const PANEL_IDS = [
   MARKETS_PANEL_ID,
   CHART_PANEL_ID,
   TAPE_PANEL_ID,
+  PRICE_FOR_SIZE_PANEL_ID,
   WITNESS_PANEL_ID,
   VENUE_TIMING_PANEL_ID,
   PUBLIC_VIEW_PANEL_ID,
@@ -36,6 +38,7 @@ export const PANEL_TITLES: Record<PanelId, string> = {
   [MARKETS_PANEL_ID]: "Markets",
   [CHART_PANEL_ID]: "Chart",
   [TAPE_PANEL_ID]: "Public tape",
+  [PRICE_FOR_SIZE_PANEL_ID]: "Price for your size",
   [WITNESS_PANEL_ID]: "Witness rail",
   [VENUE_TIMING_PANEL_ID]: "Venue timing",
   [PUBLIC_VIEW_PANEL_ID]: "Public view",
@@ -86,6 +89,9 @@ const WIDE_WIDTH_BREAKPOINT = 1800;
 const DEFAULT_ACCOUNT_HEIGHT = 240;
 const SHORT_ACCOUNT_HEIGHT = 200;
 const SHORT_HEIGHT_BREAKPOINT = 800;
+/** The price-for-size panel at the top of the witness column: every row on a tall window, the smaller sizes on a short one (it scrolls). */
+const DEFAULT_PRICE_FOR_SIZE_HEIGHT = 320;
+const SHORT_PRICE_FOR_SIZE_HEIGHT = 200;
 
 /** The chart's share of the centre column's height at the default layout; the tape gets the rest. */
 const DEFAULT_CHART_HEIGHT_FRACTION = 0.7;
@@ -136,6 +142,7 @@ export interface DockviewDefaultSizes {
   ticketWidth: number;
   accountHeight: number;
   tapeHeight: number;
+  priceForSizeHeight: number;
 }
 
 /** Picks the default panel sizes for a window size, per the task's breakpoints (ticket widens at 1800px, the account dock shortens under 800px tall). */
@@ -150,6 +157,10 @@ export function defaultPanelSizes(
     accountHeight:
       windowHeightPx < SHORT_HEIGHT_BREAKPOINT ? SHORT_ACCOUNT_HEIGHT : DEFAULT_ACCOUNT_HEIGHT,
     tapeHeight: Math.round(ASSUMED_CENTRE_COLUMN_HEIGHT * (1 - DEFAULT_CHART_HEIGHT_FRACTION)),
+    priceForSizeHeight:
+      windowHeightPx < SHORT_HEIGHT_BREAKPOINT
+        ? SHORT_PRICE_FOR_SIZE_HEIGHT
+        : DEFAULT_PRICE_FOR_SIZE_HEIGHT,
   };
 }
 
