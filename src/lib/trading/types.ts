@@ -294,8 +294,8 @@ export type TransferResult =
  * a single boolean: `notReturned` is the pass case (no data without
  * sign-in); `returned` is a real fail (the read came back with data); a
  * thrown request (timeout, RPC error, transport failure) is `checkFailed`,
- * never silently counted as `notReturned` - the second design review's
- * "a failed or errored unsigned read must never show as empty."
+ * never silently counted as `notReturned`: a failed or errored unsigned
+ * read must never show as empty.
  */
 export type AccountReadOutcome =
   { kind: "notReturned" } | { kind: "returned" } | { kind: "checkFailed"; reason: string };

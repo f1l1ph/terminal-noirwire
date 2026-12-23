@@ -1,4 +1,4 @@
-import { FIXED_POINT_SCALE, ceilDiv, floorDiv } from "./decimal";
+import { FIXED_POINT_SCALE, abs, ceilDiv, floorDiv } from "./decimal";
 
 /**
  * Liquidation price, break-even and P&L of an open perpetual position, from
@@ -37,10 +37,6 @@ export type LiquidationEstimate =
   /** The account is below maintenance margin at the current mark. */
   | { kind: "now" }
   | { kind: "unknown" };
-
-function abs(value: bigint): bigint {
-  return value < 0n ? -value : value;
-}
 
 /**
  * Everything in the account but `positions[index]`'s value at its own mark,

@@ -853,8 +853,8 @@ function MarginTable({
       <table className="tnum w-full text-left text-[13px]">
         <thead className="text-faint text-[11px] uppercase">
           <tr>
-            <th className="font-normal">Market</th>
-            <th className="font-normal">Margin at max leverage (est.)</th>
+            <th className="pr-3 font-normal">Market</th>
+            <th className="pr-3 font-normal">Margin at max leverage (est.)</th>
             <th className="font-normal">
               {risks ? "Est. liquidation" : "Closest est. liquidation"}
             </th>
@@ -877,8 +877,8 @@ function MarginTable({
             if (!display) return null;
             return (
               <tr key={position.market} className="border-line-subtle border-t">
-                <td className="py-1.5">{marketDisplayName(position.market)}</td>
-                <td>{formatMoney(display.initialMargin, quoteSymbol)}</td>
+                <td className="py-1.5 pr-3">{marketDisplayName(position.market)}</td>
+                <td className="pr-3">{formatMoney(display.initialMargin, quoteSymbol)}</td>
                 <td>
                   {risks
                     ? liquidationCell(risks.get(position.market), shownPriceDecimals(settings))

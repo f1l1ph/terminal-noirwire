@@ -9,6 +9,7 @@ import type { PublicDeployment } from "@/lib/rollup/deployment";
 import type { MarketInfo } from "@/lib/market-data/types";
 import type { TraderState, WalletIdentity } from "@/lib/trading/types";
 import type { View } from "@/lib/rollup/sdk";
+import { solPerp } from "./support/marketFixtures";
 
 const NOW = 1_800_000_000_000;
 const USDC = 1_000_000n;
@@ -18,20 +19,7 @@ const WALLET: WalletIdentity = {
   secretKeyHex: "aa".repeat(64),
 };
 
-const SOL: MarketInfo = {
-  id: "NSOL-PERP",
-  kind: "perp",
-  base: "SOL",
-  quote: "nUSD",
-  tickSize: "0.010000",
-  lotSize: "0.001000",
-  maxLeverage: 10,
-  markPrice: "150.000000",
-  markPriceUpdatedAtMs: NOW,
-  change24hPercent: 0,
-  volume24h: "0",
-  openInterest: "0",
-};
+const SOL = solPerp({ maxLeverage: 10, markPriceUpdatedAtMs: NOW });
 
 const DEPLOYMENT: PublicDeployment = {
   network: "localnet",

@@ -232,7 +232,7 @@ function plainNumber(text: string): string {
 }
 
 /**
- * Plain-language text for a field error, per the design review: never a raw
+ * Plain-language text for a field error: never a raw
  * validation code. `limits` supplies the numbers the market account states.
  */
 export function describeFieldError(

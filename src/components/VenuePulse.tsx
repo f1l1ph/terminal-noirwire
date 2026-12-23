@@ -8,12 +8,11 @@ import { isMainnetBuild } from "@/lib/network";
 import { panel } from "@/components/ui/styles";
 
 /**
- * Third design review, must-fix 3: the first evidence card must lead with
- * this browser's own order speed, not the venue's accept/reject
- * distribution - a multi-second p99 in that spot reads like the venue's
- * normal order speed. The venue distribution (still p50/p99/n/server clock,
- * wording per the second design review) moves behind "Venue timing
- * details"; it is never the headline, however it reads.
+ * The first evidence card leads with this browser's own order speed, not
+ * the venue's accept/reject distribution - a multi-second p99 in that spot
+ * reads like the venue's normal order speed. The venue distribution (p50,
+ * p99, n and the server clock) sits behind "Venue timing details"; it is
+ * never the headline, however it reads.
  */
 export function VenuePulse({
   stats,

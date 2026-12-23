@@ -6,23 +6,11 @@ import { MARKET_KIND_CODE } from "@/lib/rollup/sdk";
 import { fundingCapText, fundingExplanation, fundingScheduleText } from "@/lib/trading/funding";
 import type { MarketInfo } from "@/lib/market-data/types";
 import type { FundingTerms } from "@/lib/trading/types";
+import { solPerp } from "./support/marketFixtures";
 
 const NOW = 1_800_000_000_000;
 
-const SOL: MarketInfo = {
-  id: "NSOL-PERP",
-  kind: "perp",
-  base: "SOL",
-  quote: "nUSD",
-  tickSize: "0.010000",
-  lotSize: "0.001000",
-  maxLeverage: 5,
-  markPrice: "150.000000",
-  markPriceUpdatedAtMs: NOW,
-  change24hPercent: 0,
-  volume24h: "0",
-  openInterest: "0",
-};
+const SOL = solPerp({ markPriceUpdatedAtMs: NOW });
 
 const SOL_SPOT: MarketInfo = { ...SOL, id: "NSOL-NUSD", kind: "spot" };
 

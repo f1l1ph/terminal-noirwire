@@ -8,11 +8,11 @@ export const CLOSE_TO_LIQUIDATION = "Close to liquidation. Add funds or reduce a
 
 const ADD_FUNDS_OR_REDUCE = "Add funds or reduce a position.";
 
-export const ROOM_BASIS = `Your equity at the mark, less the maintenance margin of every position, the taker fee to close each one and the penalty a liquidation of it would take, worked out on this device. ${FUNDING_NOTE}`;
+export const ROOM_BASIS = `Your equity at the mark, less the maintenance margin of every position and the taker fee to close each one, worked out on this device. ${FUNDING_NOTE}`;
 
 export const ROOM_UNAVAILABLE = `Not available: it needs a fresh mark for every open position and each market's fees. ${ROOM_BASIS}`;
 
-export const MOVE_BASIS = `This assumes the prices in your other markets do not move. It is the first whole 0.01% move from the current mark at which your account reaches its maintenance margin. ${FUNDING_NOTE}`;
+export const MOVE_BASIS = `This assumes the prices in your other markets do not move. It is the move from the current mark, cut down to a whole 0.01%, that takes your account to its maintenance margin. ${FUNDING_NOTE}`;
 
 /** Quote atoms (6 decimals) of the room under one cent. */
 const CENT_ATOMS = 10_000n;
@@ -35,7 +35,17 @@ export function roomSentence(
   }
   return room.belowMaintenance
     ? "This account can be liquidated now."
-    : "No room left before liquidation once closing fees and the liquidation penalty are counted.";
+    : "No room left before liquidation once closing fees are counted.";
+}
+
+/** The most a liquidation could take as its penalty, rounded up; null when it takes none. */
+export function penaltySentence(
+  room: Extract<LiquidationRoom, { kind: "known" }>,
+  quoteSymbol: string,
+): string | null {
+  if (room.penaltyAtoms <= 0n) return null;
+  const amount = formatFixedPoint(room.penaltyAtoms * 1_000n, 2, "up");
+  return `A liquidation also takes a penalty of up to ${money(amount, quoteSymbol)}.`;
 }
 
 /** What to do once the room runs short; null while it does not. */
@@ -53,6 +63,7 @@ function percentOfBps(bps: bigint): string {
 export function moveSentence(move: LiquidationMove): string | null {
   switch (move.kind) {
     case "move":
+      if (move.bps === 0n) return "Less than 0.01% against you liquidates this account.";
       return `A move of ${percentOfBps(move.bps)} against you liquidates this account.`;
     case "none":
       return "No move in this market alone liquidates this account.";

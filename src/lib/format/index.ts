@@ -128,9 +128,8 @@ export function formatShortAddress(address: string): string {
 /**
  * The rollup deployment's own `network` field (sim-noirwire's
  * `GET /v1/deployment`, e.g. "localnet"/"devnet"), turned into the label a
- * speed or latency figure sits beside - per the second design review, a
- * number measured against a local stack must never be shown without saying
- * so. `isLocalNetwork` is the matching predicate every "local" qualifier
+ * speed or latency figure sits beside: a number measured against a local
+ * stack is never shown without saying so. `isLocalNetwork` is the matching predicate every "local" qualifier
  * (the pulse card, a per-order speed line) reads before adding that word.
  */
 export function networkDisplayLabel(network: string): string {

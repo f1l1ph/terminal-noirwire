@@ -1,12 +1,12 @@
-import { FIXED_POINT_SCALE, ceilDiv, floorDiv } from "./decimal";
+import { FIXED_POINT_SCALE, abs, ceilDiv, floorDiv } from "./decimal";
 import { accountOutside, type RiskPosition } from "./liquidation";
 
 /**
  * How far an account stands from liquidation, worked in the program's own
  * terms (RULES 6 and 8): the account is liquidatable when `equity * 10000 <
  * sum(|base| * mark * mm_bps)`. Every figure rounds against the trader: the
- * room is never larger than it is, the move is the first whole basis point
- * that reaches the line, and a safe size is never larger than the largest
+ * room is never larger than it is, the move is cut down to a whole basis
+ * point short of the line, and a safe size is never larger than the largest
  * that survives. Funding the program has not yet settled is part of equity
  * there, but the index it is settled against sits in the market's sealed
  * book, so every figure here leaves it out.
@@ -35,6 +35,8 @@ export type LiquidationRoom =
       kind: "known";
       /** What the account can lose before liquidation in quote atoms, never below zero. */
       roomAtoms: bigint;
+      /** The most a liquidation of every position could take as its penalty, never above the account's equity, in quote atoms. It is not taken off the room. */
+      penaltyAtoms: bigint;
       /** Every position's maintenance margin together, rounded up, in quote atoms. */
       maintenanceAtoms: bigint;
       /** The program's own test holds at these marks: equity is below maintenance margin now. */
@@ -44,7 +46,7 @@ export type LiquidationRoom =
   | { kind: "unknown" };
 
 export type LiquidationMove =
-  /** The smallest whole number of basis points this market's mark can move against the position before the account is at or below its maintenance margin. */
+  /** The whole number of basis points, rounded down, this market's mark can move against the position before the account is at or below its maintenance margin; 0 when the line is nearer than one. */
   | { kind: "move"; bps: bigint }
   /** No price of this market, every other mark held, takes the account to its maintenance margin. */
   | { kind: "none" }
@@ -61,10 +63,6 @@ export type SafeSize =
   | { kind: "cannot" }
   | { kind: "unknown" };
 
-function abs(value: bigint): bigint {
-  return value < 0n ? -value : value;
-}
-
 function roomLevel(roomAtoms: bigint, maintenanceAtoms: bigint): RoomLevel {
   if (roomAtoms * 100n < maintenanceAtoms * DANGER_PERCENT) return "danger";
   if (roomAtoms * 100n < maintenanceAtoms * WARNING_PERCENT) return "warning";
@@ -80,6 +78,7 @@ function feeAtoms(value: bigint, takerFeeBps: number): bigint {
  * The most a liquidation of the whole position could take as its penalty:
  * `liq_penalty_bps` of the mark for every lot, which the program rounds up
  * to a whole atom per lot, so one atom more for every size step it holds.
+ * A liquidation takes it only on the size it closes, so this is a ceiling.
  */
 function penaltyAtoms(position: RoomPosition, value: bigint): bigint {
   if (position.liqPenaltyBps <= 0) return 0n;
@@ -92,10 +91,12 @@ function penaltyAtoms(position: RoomPosition, value: bigint): bigint {
 
 /**
  * What the account can lose before liquidation: equity at the mark less the
- * maintenance margin of every position, and less the taker fee to close each
- * position and the penalty a liquidation of it would take, which the
- * program's test itself leaves out. Unknown when any open position has no
- * fresh mark, no maintenance ratio or no size step.
+ * maintenance margin of every position and the taker fee to close each one,
+ * which the program's test itself leaves out. The penalty a liquidation
+ * could take is returned beside it, not taken off: the program charges it
+ * only on the size it closes and never more than the account's equity.
+ * Unknown when any open position has no fresh mark, no maintenance ratio or
+ * no size step.
  */
 export function roomBeforeLiquidation(
   collateralAtoms: bigint,
@@ -103,7 +104,8 @@ export function roomBeforeLiquidation(
 ): LiquidationRoom {
   let equity = collateralAtoms * ATOMS_SCALE;
   let requirement = 0n;
-  let costs = 0n;
+  let fees = 0n;
+  let penalty = 0n;
   for (const position of positions) {
     equity += position.quoteAtoms * ATOMS_SCALE;
     if (position.size === 0n) continue;
@@ -113,14 +115,18 @@ export function roomBeforeLiquidation(
     const value = abs(position.size) * position.mark;
     equity += position.size * position.mark;
     requirement += value * BigInt(position.maintenanceBps);
-    costs += feeAtoms(value, position.takerFeeBps) + penaltyAtoms(position, value);
+    fees += feeAtoms(value, position.takerFeeBps);
+    penalty += penaltyAtoms(position, value);
   }
-  const room = floorDiv(BPS * equity - requirement, ATOMS_SCALE * BPS) - costs;
+  const room = floorDiv(BPS * equity - requirement, ATOMS_SCALE * BPS) - fees;
   const roomAtoms = room > 0n ? room : 0n;
+  const equityAtoms = equity > 0n ? ceilDiv(equity, ATOMS_SCALE) : 0n;
+  const penaltyCapped = penalty < equityAtoms ? penalty : equityAtoms;
   const maintenanceAtoms = ceilDiv(requirement, ATOMS_SCALE * BPS);
   return {
     kind: "known",
     roomAtoms,
+    penaltyAtoms: penaltyCapped,
     maintenanceAtoms,
     belowMaintenance: BPS * equity < requirement,
     level: roomLevel(roomAtoms, maintenanceAtoms),
@@ -168,8 +174,9 @@ function marginAfterMove(
 /**
  * How far this market's mark can move against `positions[index]`, every
  * other mark held, before the account reaches its maintenance margin: the
- * smallest whole basis point at which it is at or below the line. A long
- * whose line sits at or below a price of zero has none.
+ * exact move cut down to a whole basis point, so a move of the figure shown
+ * never goes past the line (it can be 0 when the line is closer than one
+ * basis point). A long whose line sits at or below a price of zero has none.
  */
 export function moveToLiquidation(
   collateralAtoms: bigint,
@@ -183,16 +190,21 @@ export function moveToLiquidation(
 
   const gap = outside.othersRequirement - BPS * outside.cash;
   const mm = BigInt(own.maintenanceBps);
-  let bps: bigint;
+  let reachedAt: bigint;
+  let shown: bigint;
   if (own.size > 0n) {
     if (gap <= 0n) return { kind: "none" };
-    bps = BPS - floorDiv(BPS * gap, own.size * own.mark * (BPS - mm));
+    const divisor = own.size * own.mark * (BPS - mm);
+    reachedAt = BPS - floorDiv(BPS * gap, divisor);
+    shown = BPS - ceilDiv(BPS * gap, divisor);
   } else {
     const need = -BPS * gap;
     if (need <= 0n) return { kind: "reached" };
-    bps = ceilDiv(need, -own.size * own.mark * (BPS + mm)) - BPS;
+    const divisor = -own.size * own.mark * (BPS + mm);
+    reachedAt = ceilDiv(need, divisor) - BPS;
+    shown = floorDiv(need, divisor) - BPS;
   }
-  return bps <= 0n ? { kind: "reached" } : { kind: "move", bps };
+  return reachedAt <= 0n ? { kind: "reached" } : { kind: "move", bps: shown };
 }
 
 /**

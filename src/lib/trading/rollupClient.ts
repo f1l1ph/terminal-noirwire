@@ -143,9 +143,9 @@ import {
 /**
  * One unsigned read, with a real three-way outcome: a thrown request
  * (transport/RPC error) is `checkFailed`, never collapsed into the same
- * "empty" result a genuine no-data response produces. Fixes the earlier
- * `.catch(() => null)` pattern the second design review flagged - that
- * made a failed read indistinguishable from a passing one.
+ * "empty" result a genuine no-data response produces. Swallowing the error
+ * with `.catch(() => null)` would make a failed read indistinguishable from
+ * a passing one.
  */
 async function readAccountUnsigned(
   connection: Connection,

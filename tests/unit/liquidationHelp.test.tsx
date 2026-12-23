@@ -7,25 +7,12 @@ import { createPersistedStore } from "@/lib/layout/persistedStore";
 import { DEFAULT_SAFE_MOVE, loadSafeMove, saveSafeMove } from "@/lib/layout/safeMove";
 import { CLOSE_TO_LIQUIDATION, FUNDING_NOTE } from "@/lib/trading/liquidationCopy";
 import { positionSafeCut } from "@/lib/trading/positionRisk";
-import type { MarketInfo } from "@/lib/market-data/types";
 import type { Balance, MarketLimits, Position } from "@/lib/trading/types";
+import { solPerp } from "./support/marketFixtures";
 
 const NOW = 1_800_000_000_000;
 
-const SOL: MarketInfo = {
-  id: "NSOL-PERP",
-  kind: "perp",
-  base: "SOL",
-  quote: "nUSD",
-  tickSize: "0.010000",
-  lotSize: "0.001000",
-  maxLeverage: 10,
-  markPrice: "150.000000",
-  markPriceUpdatedAtMs: NOW,
-  change24hPercent: 0,
-  volume24h: "0",
-  openInterest: "0",
-};
+const SOL = solPerp({ maxLeverage: 10, markPriceUpdatedAtMs: NOW });
 
 const LIMITS: MarketLimits = {
   imBps: 1000,
@@ -91,36 +78,40 @@ function dock({
 const count = (html: string, text: string) => html.split(text).length - 1;
 
 describe("room before liquidation", () => {
-  it("states what the account can lose, less fees and the penalty, on the positions list and the Margin tab", () => {
-    // Equity 500, maintenance 75, closing fee 0.75, penalty 30.01.
-    const sentence = "You can lose about 394.24 nUSD more before liquidation.";
+  it("states what the account can lose, less the closing fee, with the penalty on its own line, on the positions list and the Margin tab", () => {
+    // Equity 500, maintenance 75, closing fee 0.75; penalty up to 30.01.
+    const sentence = "You can lose about 424.25 nUSD more before liquidation.";
+    const penalty = "A liquidation also takes a penalty of up to 30.01 nUSD.";
     expect(dock({ collateral: "500" })).toContain(sentence);
+    expect(dock({ collateral: "500" })).toContain(penalty);
     const margin = dock({ collateral: "500", tab: "margin" });
     expect(margin).toContain(sentence);
+    expect(margin).toContain(penalty);
     expect(margin).toContain(FUNDING_NOTE);
     expect(margin).not.toContain(CLOSE_TO_LIQUIDATION);
   });
 
-  it("warns on the line and the card under 20% of maintenance margin", () => {
-    const html = dock({ collateral: "116" });
-    expect(html).toContain("You can lose about 10.24 nUSD more before liquidation.");
-    expect(count(html, CLOSE_TO_LIQUIDATION)).toBe(2);
+  it("warns on the account line under 20% of maintenance margin, and the card keeps the colour without repeating it", () => {
+    const html = dock({ collateral: "90" });
+    expect(html).toContain("You can lose about 14.25 nUSD more before liquidation.");
+    expect(count(html, CLOSE_TO_LIQUIDATION)).toBe(1);
     expect(html).toContain(
       `role="status" class="text-warning text-[12px]">${CLOSE_TO_LIQUIDATION}`,
     );
+    expect(html).toMatch(/class="text-warning text-\[12px\]"[^>]*><span[^>]*>A move of/);
   });
 
   it("turns to danger under 5% of maintenance margin", () => {
-    const html = dock({ collateral: "107" });
-    expect(html).toContain("You can lose about 1.24 nUSD more before liquidation.");
+    const html = dock({ collateral: "78" });
+    expect(html).toContain("You can lose about 2.25 nUSD more before liquidation.");
+    expect(count(html, CLOSE_TO_LIQUIDATION)).toBe(1);
     expect(html).toContain(`role="alert" class="text-danger text-[12px]">${CLOSE_TO_LIQUIDATION}`);
+    expect(html).toMatch(/class="text-danger text-\[12px\]"[^>]*><span[^>]*>A move of/);
   });
 
-  it("says there is no room left once the costs are counted, and that the account can be liquidated below its line", () => {
-    const thin = dock({ collateral: "90" });
-    expect(thin).toContain(
-      "No room left before liquidation once closing fees and the liquidation penalty are counted.",
-    );
+  it("says there is no room left once the closing fee is counted, and that the account can be liquidated below its line", () => {
+    const thin = dock({ collateral: "75.5" });
+    expect(thin).toContain("No room left before liquidation once closing fees are counted.");
     expect(thin).not.toContain("can be liquidated now");
     const below = dock({ collateral: "70" });
     expect(below).toContain("This account can be liquidated now.");
@@ -146,8 +137,15 @@ describe("room before liquidation", () => {
 describe("a position card's move to liquidation", () => {
   it("states the move in this market alone that liquidates the account, with its assumption", () => {
     const html = dock({ collateral: "500" });
-    expect(html).toContain("A move of 29.83% against you liquidates this account.");
+    // The exact move is 29.8246%: the figure is cut down, never rounded up.
+    expect(html).toContain("A move of 29.82% against you liquidates this account.");
     expect(html).toContain("This assumes the prices in your other markets do not move.");
+  });
+
+  it("says less than 0.01% when the account is closer to its line than that", () => {
+    const html = dock({ collateral: "75.000001" });
+    expect(html).toContain("Less than 0.01% against you liquidates this account.");
+    expect(html).not.toContain("A move of");
   });
 
   it("says when no move in this market alone can liquidate the account", () => {
@@ -158,6 +156,15 @@ describe("a position card's move to liquidation", () => {
 
   it("says when the account has reached its line", () => {
     expect(dock({ collateral: "70" })).toContain("This account has reached its liquidation line.");
+  });
+});
+
+describe("the Margin tab's table", () => {
+  it("keeps a gap after its market and margin columns so a narrow window cannot run them together", () => {
+    const html = dock({ collateral: "500", tab: "margin" });
+    expect(html).toContain('<th class="pr-3 font-normal">Market</th>');
+    expect(html).toContain('<td class="py-1.5 pr-3">SOL-PERP</td>');
+    expect(html).toMatch(/<td class="pr-3">[\d,.]+ nUSD<\/td>/);
   });
 });
 

@@ -862,7 +862,7 @@ export function Terminal() {
     }));
   // The account shows positions or fills this session's own order sessions
   // do not explain - almost always a reload. Drives the rail's "this
-  // session only" copy instead of a bare empty prompt (item 5).
+  // session only" copy instead of a bare empty prompt.
   const hasAccountHistory =
     ownSessions.length === 0 &&
     (positionsArray.some((p) => Number(p.size) !== 0) || ownFillsForMarket.length > 0);

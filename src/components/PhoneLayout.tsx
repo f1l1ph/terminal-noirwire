@@ -17,8 +17,8 @@ export type PhoneView = "trade" | "market" | "account";
 /**
  * Phone layout: a 48 px sticky bar (market, side, quantity, status, the
  * primary action) always visible, with the first viewport showing side,
- * quantity, available balance and the action together - the second design
- * review's item 10. Secondary evidence (chart, tape, pulse, public view)
+ * quantity, available balance and the action together. Secondary evidence
+ * (chart, tape, pulse, public view)
  * collapses behind the "Market" toggle, same as before.
  */
 export function PhoneLayout({

@@ -104,7 +104,7 @@ interface AccountRead {
 /**
  * Whether this wallet has ever asked for its one-time grant, so a reload
  * never re-offers the test-funds grant to an account that already used it
- * and has since spent it down to zero (third design review, must-fix 2).
+ * and has since spent it down to zero.
  * Local to this browser: a wallet funded elsewhere first still sees the
  * button once, learns `alreadyFunded`, and is remembered here from then on.
  */

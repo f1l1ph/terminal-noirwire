@@ -55,7 +55,7 @@ const COPY = {
   },
 } as const;
 
-/** Pass is green, a real fail is red, a failed read is neutral (never green) - the second design review's "a failed or errored unsigned read must never show as empty." */
+/** Pass is green, a real fail is red, a failed read is neutral (never green): a failed or errored unsigned read must never show as empty. */
 function readRowTone(outcome: AccountReadOutcome): string {
   if (outcome.kind === "notReturned") return "text-safe";
   if (outcome.kind === "returned") return "text-danger";
@@ -87,7 +87,7 @@ function AccountReadRow({ label, outcome }: { label: string; outcome: AccountRea
  * trader's own on-chain view and the market's book account unsigned,
  * straight from the rollup, with a real three-way outcome per address
  * (no data / data / check failed) rather than collapsing a failed read
- * into "empty" - the second design review's integrity fix.
+ * into "empty".
  */
 export function PublicView({
   market,
@@ -110,11 +110,10 @@ export function PublicView({
   const [privacyError, setPrivacyError] = useState<string | null>(null);
   const [privacyLoading, setPrivacyLoading] = useState(false);
   const [showWhatThisShows, setShowWhatThisShows] = useState(false);
-  // Third design review, must-fix 7: the inline summary stays two small
-  // lines, but the proof itself (both results, the endpoint, the checked
-  // time, the addresses, the one sentence) is also available at readable
-  // size in a focused panel at least 320 px wide - not squeezed into this
-  // narrow column.
+  // The inline summary stays two small lines, but the proof itself (both
+  // results, the endpoint, the checked time, the addresses, the one
+  // sentence) is also available at readable size in a focused panel at
+  // least 320 px wide - not squeezed into this narrow column.
   const [evidenceOpen, setEvidenceOpen] = useState(false);
 
   async function check() {

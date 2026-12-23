@@ -1,4 +1,4 @@
-import { BPS_SCALE, FIXED_POINT_SCALE, ceilDiv, floorDiv, toFixedPoint } from "./decimal";
+import { BPS_SCALE, FIXED_POINT_SCALE, abs, ceilDiv, floorDiv, toFixedPoint } from "./decimal";
 import { impliedInitialMarginBps } from "./risk";
 
 /** One perp market the account has a position or resting orders in, in quote atoms and lots. */
@@ -20,10 +20,6 @@ export interface PerpExposure {
 
 export type MarginSummary =
   { kind: "known"; equity: bigint; reserved: bigint; available: bigint } | { kind: "unknown" };
-
-function abs(value: bigint): bigint {
-  return value < 0n ? -value : value;
-}
 
 function markAsFixedPoint(mark: string | null): bigint | null {
   if (mark === null) return null;

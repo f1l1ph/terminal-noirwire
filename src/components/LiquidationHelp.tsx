@@ -5,13 +5,13 @@ import { btnGhost } from "@/components/ui/styles";
 import { UNAVAILABLE } from "@/lib/format";
 import { SAFE_MOVE_PRESETS, type SafeMovePercent } from "@/lib/layout/safeMove";
 import {
-  CLOSE_TO_LIQUIDATION,
   FUNDING_NOTE,
   MOVE_BASIS,
   ROOM_BASIS,
   ROOM_UNAVAILABLE,
   cannotSurviveSentence,
   moveSentence,
+  penaltySentence,
   roomAdvice,
   roomSentence,
   safeCutLabel,
@@ -57,11 +57,13 @@ export function RoomLine({
     );
   }
   const advice = roomAdvice(room);
+  const penalty = penaltySentence(room, quoteSymbol);
   return (
     <div className="flex flex-col gap-0.5">
       <p className={`${LEVEL_TONE[room.level]} tnum text-[13px]`} title={ROOM_BASIS}>
         <span className="underline decoration-dotted">{roomSentence(room, quoteSymbol)}</span>
       </p>
+      {penalty && <p className="text-dim tnum text-[12px]">{penalty}</p>}
       {advice && <ShortRoomNote level={room.level} text={advice} />}
       {withNote && <p className="text-faint text-[11px]">{FUNDING_NOTE}</p>}
     </div>
@@ -149,16 +151,15 @@ export function PositionLiquidationHelp({
   const sentence = moveSentence(move);
   const cut = safeCutFor(percent);
   const canTakeAccount = move.kind === "move" || move.kind === "reached";
+  const short = canTakeAccount && (level === "warning" || level === "danger");
+  const tone = short ? LEVEL_TONE[level] : "text-dim";
   if (sentence === null && cut.kind === "unknown") return null;
   return (
     <div className="mt-2 flex flex-col gap-1.5">
       {sentence && (
-        <p className="text-dim text-[12px]" title={MOVE_BASIS}>
+        <p className={`${tone} text-[12px]`} title={MOVE_BASIS}>
           <span className="underline decoration-dotted">{sentence}</span>
         </p>
-      )}
-      {canTakeAccount && level !== null && level !== "normal" && (
-        <ShortRoomNote level={level} text={CLOSE_TO_LIQUIDATION} />
       )}
       {cut.kind !== "unknown" && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">

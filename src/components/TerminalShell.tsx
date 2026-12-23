@@ -20,7 +20,7 @@ import type { ConnectionState } from "@/lib/market-data/socket";
 import type { WalletHookResult } from "@/lib/wallet/useWallet";
 
 /**
- * The fixed 1440 x 900 frame from the design review: `h-dvh`, no document
+ * The fixed 1440 x 900 frame: `h-dvh`, no document
  * scroll. Header and footer span the full width at a fixed height;
  * everything between them is one flexible column so it still holds at a
  * shorter or taller viewport, with only the panels meant to scroll

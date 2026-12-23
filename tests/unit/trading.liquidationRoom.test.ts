@@ -90,8 +90,8 @@ function withCosts(positions: RiskPosition[], costs = COSTS): RoomPosition[] {
 function expectMoveIsTheEdge(collateral: bigint, positions: RiskPosition[], index: number) {
   const move = moveToLiquidation(collateral, positions, index);
   if (move.kind !== "move") throw new Error(`expected a move, got ${move.kind}`);
-  expect(afterMove(collateral, positions, index, move.bps)).toBeLessThanOrEqual(0n);
-  expect(afterMove(collateral, positions, index, move.bps - 1n)).toBeGreaterThan(0n);
+  expect(afterMove(collateral, positions, index, move.bps)).toBeGreaterThanOrEqual(0n);
+  expect(afterMove(collateral, positions, index, move.bps + 1n)).toBeLessThanOrEqual(0n);
   return move.bps;
 }
 
@@ -120,12 +120,13 @@ function expectSafeIsTheEdge(
 }
 
 describe("roomBeforeLiquidation", () => {
-  it("is equity less maintenance margin, the closing fee and the most a liquidation could take, for a long", () => {
+  it("is equity less maintenance margin and the closing fee, with the most a liquidation could take kept apart, for a long", () => {
     const room = roomBeforeLiquidation(500n * USDC, withCosts([solLong(1000n)]));
-    // Equity 1000, maintenance 75, fee 0.75, penalty 30 plus one atom per 0.001 SOL step.
+    // Equity 1000, maintenance 75, fee 0.75; penalty 30 plus one atom per 0.001 SOL step.
     expect(room).toEqual({
       kind: "known",
-      roomAtoms: 894_240_000n,
+      roomAtoms: 924_250_000n,
+      penaltyAtoms: 30_010_000n,
       maintenanceAtoms: 75_000_000n,
       belowMaintenance: false,
       level: "normal",
@@ -135,7 +136,20 @@ describe("roomBeforeLiquidation", () => {
   it("is the same for the mirror short", () => {
     const short: RiskPosition = { ...solLong(0n), size: fp("-10"), quoteAtoms: 2000n * USDC };
     const room = roomBeforeLiquidation(500n * USDC, withCosts([short]));
-    expect(room).toMatchObject({ kind: "known", roomAtoms: 894_240_000n });
+    expect(room).toMatchObject({ kind: "known", roomAtoms: 924_250_000n });
+  });
+
+  it("never counts a penalty larger than the account's equity, and none once equity is gone", () => {
+    expect(roomBeforeLiquidation(20n * USDC, withCosts([solLong(1500n)]))).toMatchObject({
+      roomAtoms: 0n,
+      penaltyAtoms: 20_000_000n,
+    });
+    expect(roomBeforeLiquidation(1n * USDC, withCosts([solLong(1500n)]))).toMatchObject({
+      penaltyAtoms: 1_000_000n,
+    });
+    expect(roomBeforeLiquidation(0n, withCosts([solLong(1501n)]))).toMatchObject({
+      penaltyAtoms: 0n,
+    });
   });
 
   it("sums every position's margin and costs under one collateral", () => {
@@ -146,10 +160,11 @@ describe("roomBeforeLiquidation", () => {
       maintenanceBps: 500,
     };
     const room = roomBeforeLiquidation(400n * USDC, withCosts([solLong(1500n), ethShort]));
-    // Equity 500, maintenance 150, SOL costs 30.76, ETH costs 0.75 + 30 + 500 steps.
+    // Equity 500, maintenance 150, closing fees 0.75 each; penalties 30.01 and 30.0005.
     expect(room).toMatchObject({
       kind: "known",
-      roomAtoms: 288_489_500n,
+      roomAtoms: 348_500_000n,
+      penaltyAtoms: 60_010_500n,
       maintenanceAtoms: 150_000_000n,
     });
   });
@@ -185,7 +200,7 @@ describe("roomBeforeLiquidation", () => {
     expect(levelAt(3_749_999n)).toBe("danger");
   });
 
-  it("is the whole collateral less costs at zero leverage, and the costs eat most of it at maximum leverage", () => {
+  it("is the whole collateral at zero leverage, and the margin and closing fee leave half of it at maximum leverage", () => {
     expect(roomBeforeLiquidation(1000n * USDC, [])).toMatchObject({
       roomAtoms: 1000n * USDC,
       maintenanceAtoms: 0n,
@@ -193,7 +208,7 @@ describe("roomBeforeLiquidation", () => {
     });
     // 10x on a 10% initial margin: equity 150 of 1500.
     expect(roomBeforeLiquidation(150n * USDC, withCosts([solLong(1500n)]))).toMatchObject({
-      roomAtoms: 44_240_000n,
+      roomAtoms: 74_250_000n,
       level: "normal",
     });
   });
@@ -205,14 +220,14 @@ describe("roomBeforeLiquidation", () => {
 });
 
 describe("moveToLiquidation", () => {
-  it("is the first whole basis point at which a long reaches the line", () => {
+  it("is the whole basis points a long can fall without reaching the line, never more than the exact move", () => {
     const positions = [solLong(1000n)];
-    expect(expectMoveIsTheEdge(500n * USDC, positions, 0)).toBe(6492n);
+    expect(expectMoveIsTheEdge(500n * USDC, positions, 0)).toBe(6491n);
   });
 
-  it("is the first whole basis point at which a short reaches the line", () => {
+  it("is the whole basis points a short can rise without reaching the line, never more than the exact move", () => {
     const short: RiskPosition = { ...solLong(0n), size: fp("-10"), quoteAtoms: 2000n * USDC };
-    expect(expectMoveIsTheEdge(500n * USDC, [short], 0)).toBe(5874n);
+    expect(expectMoveIsTheEdge(500n * USDC, [short], 0)).toBe(5873n);
   });
 
   it("agrees with the liquidation price of a seat with one position, to the basis point", () => {
@@ -223,8 +238,8 @@ describe("moveToLiquidation", () => {
       if (move.kind !== "move" || price.kind !== "price") throw new Error("expected both");
       const mark = position.mark!;
       const distance = abs(mark - price.price) * BPS;
-      expect(distance).toBeLessThanOrEqual(move.bps * mark);
-      expect(distance).toBeGreaterThan((move.bps - 1n) * mark - BPS);
+      expect(distance).toBeLessThan((move.bps + 1n) * mark);
+      expect(distance).toBeGreaterThan(move.bps * mark - BPS);
     }
   });
 
@@ -237,26 +252,26 @@ describe("moveToLiquidation", () => {
     };
     const positions = [solLong(1500n), ethShort];
     // The short's profit of 100 carries SOL further than its own margin of 75 costs.
-    expect(expectMoveIsTheEdge(100n * USDC, positions, 0)).toBe(351n);
+    expect(expectMoveIsTheEdge(100n * USDC, positions, 0)).toBe(350n);
     expectMoveIsTheEdge(100n * USDC, positions, 1);
     expect(moveToLiquidation(100n * USDC, [solLong(1500n)], 0)).toEqual({
       kind: "move",
-      bps: 176n,
+      bps: 175n,
     });
   });
 
-  it("is reached at exactly the line, one basis point one atom above it, and reached one atom below", () => {
+  it("is reached at exactly the line, under one basis point one atom above it, and reached one atom below", () => {
     const at = solLong(1925n);
     expect(moveToLiquidation(500n * USDC, [at], 0)).toEqual({ kind: "reached" });
     const above = { ...at, quoteAtoms: at.quoteAtoms + 1n };
-    expect(moveToLiquidation(500n * USDC, [above], 0)).toEqual({ kind: "move", bps: 1n });
+    expect(moveToLiquidation(500n * USDC, [above], 0)).toEqual({ kind: "move", bps: 0n });
     const below = { ...at, quoteAtoms: at.quoteAtoms - 1n };
     expect(moveToLiquidation(500n * USDC, [below], 0)).toEqual({ kind: "reached" });
   });
 
   it("has none for a long the collateral covers in full, and a long's line at maximum leverage", () => {
     expect(moveToLiquidation(1500n * USDC, [solLong(1500n)], 0)).toEqual({ kind: "none" });
-    expect(expectMoveIsTheEdge(150n * USDC, [solLong(1500n)], 0)).toBe(527n);
+    expect(expectMoveIsTheEdge(150n * USDC, [solLong(1500n)], 0)).toBe(526n);
   });
 
   it("is unknown without this market's mark or another open position's", () => {

@@ -7,24 +7,12 @@ import { toFixedPoint } from "@/lib/trading/decimal";
 import { LADDER_VALUES, sizeLadder } from "@/lib/trading/sizeLadder";
 import type { TicketSize } from "@/lib/trading/ticketSizePrice";
 import { SOL } from "./support/curveFixtures";
+import { solPerp } from "./support/marketFixtures";
 
 const fp = toFixedPoint;
 const NOW = new Date(2026, 11, 23, 10, 0).getTime();
 
-const MARKET: MarketInfo = {
-  id: "NSOL-PERP",
-  kind: "perp",
-  base: "SOL",
-  quote: "nUSD",
-  tickSize: "0.010000",
-  lotSize: "0.001000",
-  maxLeverage: 5,
-  markPrice: "150.000000",
-  markPriceUpdatedAtMs: NOW,
-  change24hPercent: 0,
-  volume24h: "0",
-  openInterest: "0",
-};
+const MARKET = solPerp({ markPriceUpdatedAtMs: NOW });
 
 const TICKET: TicketSize = {
   side: "buy",

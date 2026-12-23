@@ -31,6 +31,10 @@ export function parseFixed(decimalString: string): bigint | null {
   }
 }
 
+export function abs(value: bigint): bigint {
+  return value < 0n ? -value : value;
+}
+
 /** `numerator / denominator` rounded toward minus infinity. */
 export function floorDiv(numerator: bigint, denominator: bigint): bigint {
   const quotient = numerator / denominator;

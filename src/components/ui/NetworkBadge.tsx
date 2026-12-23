@@ -1,7 +1,7 @@
 import { env } from "@/lib/env";
 
 /**
- * Sits beside every balance, volume and speed figure, per the brief: no
+ * Sits beside every balance, volume and speed figure: no
  * number on this screen is ever mistaken for real money or a real-money
  * venue.
  */

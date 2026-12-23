@@ -60,8 +60,8 @@ async function spotBalances(page: Page): Promise<{ base: number; quote: number }
 async function ensureWalletPersisted(page: Page, alreadyReused: boolean): Promise<void> {
   if (alreadyReused) return;
   // A fresh wallet: reveal and persist its secret so every later run (and
-  // every other manual check this pass) reuses this exact address instead
-  // of spending another of devnet's limited new-account seats.
+  // every other manual check) reuses this exact address instead of
+  // spending another of devnet's limited new-account seats.
   await openWalletMenu(page);
   await page.getByRole("button", { name: "Save recovery details" }).click();
   const secretText = await page.locator("p.break-all").last().innerText();
@@ -126,8 +126,8 @@ test.describe("First minute, signed in the browser, against real Solana devnet",
 
     // A resting limit order near the live mark, on the passive (buy) side -
     // close enough to look like a real instruction, not a test fixture, but
-    // outside the spread so it rests rather than crossing at once (third
-    // design review, must-fix 6). The market order's own "max buy price"
+    // outside the spread so it rests rather than crossing at once. The
+    // market order's own "max buy price"
     // (mark plus 1%) is the most reliable read of "the current mark" on
     // screen; 3% below the mark, tick-aligned, leaves headroom against the
     // thin test venue's own bots while still reading as plausible.
@@ -144,9 +144,9 @@ test.describe("First minute, signed in the browser, against real Solana devnet",
       await limitDialog.getByRole("button", { name: "Place test long", exact: true }).click();
     }
     await expect(page.getByText("Resting", { exact: true })).toBeVisible({ timeout: 60_000 });
-    // The dock auto-shows Open orders while this session's own order rests
-    // (section 3, item 2); the full row - id, price, remaining size, its
-    // own cancel - is what this screenshot is for.
+    // The dock auto-shows Open orders while this session's own order rests;
+    // the full row - id, price, remaining size, its own cancel - is what
+    // this screenshot is for.
     await expect(page.getByRole("tab", { name: "Open orders" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -154,16 +154,15 @@ test.describe("First minute, signed in the browser, against real Solana devnet",
     await expect(page.getByRole("tabpanel").getByText(/Cancel #/)).toBeVisible();
     await shot(page, "06-resting-open-orders-row");
 
-    // Cancelled from the dock's own row, by id, matching the review's ask.
+    // Cancelled from the dock's own row, by id.
     await page
       .getByRole("tabpanel")
       .getByRole("button", { name: /Cancel #/ })
       .click();
     await expect(page.getByText("Cancelled", { exact: true })).toBeVisible({ timeout: 60_000 });
     // The dock auto-returns to whatever tab was open before the order
-    // started resting (section 3, item 2) - click back to Open orders so
-    // this shot holds both the rail's cancelled receipt and the now-empty
-    // dock row together, per the review's own recording script.
+    // started resting - click back to Open orders so this shot holds both
+    // the rail's cancelled receipt and the now-empty dock row together.
     await page.getByRole("tab", { name: "Open orders" }).click();
     await expect(page.getByRole("tabpanel").getByText("No open orders.")).toBeVisible({
       timeout: 15_000,
@@ -208,8 +207,8 @@ test.describe("First minute, signed in the browser, against real Solana devnet",
     await page.getByRole("button", { name: "Check unsigned accounts" }).click();
     await expect(page.getByText("Trader view · no data returned")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(/book · no data returned/)).toBeVisible();
-    // Enlarged, readable-at-video-size evidence panel (third design review,
-    // must-fix 7), not the narrow inline summary.
+    // Enlarged, readable-at-video-size evidence panel, not the narrow inline
+    // summary.
     await page.getByRole("button", { name: "Enlarge evidence" }).click();
     const evidenceDialog = page.getByRole("dialog", { name: "Privacy evidence" });
     await expect(evidenceDialog).toBeVisible();

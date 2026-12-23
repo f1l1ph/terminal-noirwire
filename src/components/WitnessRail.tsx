@@ -124,7 +124,7 @@ export function WitnessRail({
   openOrder: OpenOrder | null;
   ownFills: OwnFillRecord[];
   clientDurationMs: number | null;
-  /** The deployment's own network field; drives the "local" qualifier per the second design review (never show a measured number without naming the network it came from). */
+  /** The deployment's own network field; drives the "local" qualifier (a measured number is never shown without naming the network it came from). */
   network: string;
   /** Other markets this session has an order history for, most recent first - lets switching markets not erase what happened elsewhere. */
   recentMarkets: RecentMarketActivity[];
@@ -146,12 +146,12 @@ export function WitnessRail({
 }) {
   // Only a genuinely local (loopback) number needs the qualifier - a real
   // network's own number is not mistaken for anything else, so it gets no
-  // prefix word at all (third design review, item 4).
+  // prefix word at all.
   const networkWord = isLocalNetwork(network) ? "local " : "";
   const title = isMainnetBuild() ? "Your private orders" : "Witness rail";
-  // Review 3, must-fix 5: a reused wallet that already has funds or a
-  // position before this session's first order must be named as such, not
-  // narrated as the result of the next order.
+  // A reused wallet that already has funds or a position before this
+  // session's first order is named as such, not narrated as the result of
+  // the next order.
   const existingAccountLabel = isMainnetBuild()
     ? "Existing account"
     : isLocalNetwork(network)
@@ -191,9 +191,9 @@ export function WitnessRail({
 
   return (
     <div className={`${bordered ? panel : ""} flex min-h-0 flex-1 flex-col p-3`} aria-live="polite">
-      {/* Fixed, never scrolled out of view (third design review, must-fix
-          8): the order's own description and its CURRENT result are always
-          on screen, whatever the detail history below is scrolled to. */}
+      {/* Fixed, never scrolled out of view: the order's own description and
+          its CURRENT result are always on screen, whatever the detail
+          history below is scrolled to. */}
       <div className="shrink-0">
         <p className={sectionLabel}>{title}</p>
         <RecentActivity markets={recentMarkets} onSelect={onSelectMarket} />
