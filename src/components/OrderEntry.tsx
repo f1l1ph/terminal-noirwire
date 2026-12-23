@@ -48,7 +48,7 @@ import {
   staleReduceOnlyNotice,
   unknownCollateralBlocks,
 } from "@/lib/trading/sizing";
-import { sessionAt } from "@/lib/market-data/session";
+import { closesSoonAt, closingSoonTicketText, sessionAt } from "@/lib/market-data/session";
 import {
   amountForPercent,
   displayBase,
@@ -732,6 +732,7 @@ export function OrderEntry({
   const marketBlock = market
     ? marketOrdersBlock({ viewOnly, session: sessionAt(market, now), now })
     : null;
+  const closesSoon = market && !marketBlock ? closesSoonAt(market, now) : null;
   const availableBlocks = unknownCollateralBlocks({
     availableUnknown,
     isPerp,
@@ -1327,6 +1328,12 @@ export function OrderEntry({
           className={`${viewOnly ? "text-dim" : "text-warning"} bg-surface-raised rounded-tile p-2 text-[12px]`}
         >
           {marketBlock}
+        </p>
+      )}
+
+      {closesSoon !== null && (
+        <p role="status" className="text-warning bg-surface-raised rounded-tile p-2 text-[12px]">
+          {closingSoonTicketText(closesSoon, now)}
         </p>
       )}
 

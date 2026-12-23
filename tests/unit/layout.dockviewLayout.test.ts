@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACCOUNT_PANEL_ID,
+  CHART_PANEL_ID,
   LAYOUT_STORAGE_KEY,
   LAYOUT_VERSION,
+  MARKETS_PANEL_ID,
+  SHORT_ARRANGEMENT_ACCOUNT_TABS,
+  TICKET_PANEL_ID,
+  defaultArrangement,
+  shortArrangementSizes,
   MAINNET_MAIN_PANEL_IDS,
   MAINNET_MAX_TICKET_WIDTH,
   MAINNET_TOOLS_PANEL_IDS,
@@ -57,15 +64,59 @@ describe("defaultPanelSizes", () => {
     expect(defaultPanelSizes(1440, 1200).accountHeight).toBe(240);
   });
 
-  it("shortens the account dock under 800px tall", () => {
-    expect(defaultPanelSizes(1440, 799).accountHeight).toBe(200);
-    expect(defaultPanelSizes(1440, 600).accountHeight).toBe(200);
-  });
-
   it("always returns a positive markets width and tape height", () => {
     const sizes = defaultPanelSizes(1280, 720);
     expect(sizes.marketsWidth).toBeGreaterThan(0);
     expect(sizes.tapeHeight).toBeGreaterThan(0);
+  });
+});
+
+describe("defaultArrangement", () => {
+  it("lays out a test build in full from 800px tall", () => {
+    expect(defaultArrangement(800)).toBe("full");
+    expect(defaultArrangement(900)).toBe("full");
+  });
+
+  it("uses the short arrangement under 800px tall", () => {
+    expect(defaultArrangement(799)).toBe("short");
+    expect(defaultArrangement(720)).toBe("short");
+  });
+});
+
+describe("the short arrangement", () => {
+  it("places every test build panel once: three in view, the rest as tabs behind the account", () => {
+    const placed = [
+      MARKETS_PANEL_ID,
+      CHART_PANEL_ID,
+      TICKET_PANEL_ID,
+      ACCOUNT_PANEL_ID,
+      ...SHORT_ARRANGEMENT_ACCOUNT_TABS,
+    ];
+    expect(new Set(placed).size).toBe(placed.length);
+    expect([...placed].sort()).toEqual([...activePanelIds(false, false)].sort());
+  });
+
+  it("fills a 1280 by 720 window's board with the markets, the chart column and the whole-height ticket", () => {
+    const board = { width: 1248, height: 560 };
+    const sizes = shortArrangementSizes(1280, board);
+    expect(sizes.marketsWidth + sizes.chartColumnWidth + sizes.ticketWidth).toBe(board.width);
+    expect(sizes.chartHeight + sizes.accountHeight).toBe(board.height);
+    expect(sizes.ticketWidth).toBe(340);
+    expect(sizes.chartHeight).toBeGreaterThan(sizes.accountHeight);
+  });
+
+  it("widens the ticket at 1800px wide, as the full arrangement does", () => {
+    expect(shortArrangementSizes(1920, { width: 1888, height: 620 }).ticketWidth).toBe(380);
+  });
+
+  it("gives up the account's room before the chart's floor on a very short board", () => {
+    const sizes = shortArrangementSizes(1280, { width: 1248, height: 300 });
+    expect(sizes.chartHeight).toBe(MIN_CHART_HEIGHT);
+    expect(sizes.accountHeight).toBe(100);
+  });
+
+  it("never gives the account a negative height", () => {
+    expect(shortArrangementSizes(1280, { width: 1248, height: 150 }).accountHeight).toBe(0);
   });
 });
 

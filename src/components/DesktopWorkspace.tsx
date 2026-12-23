@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import type { WizardSpotData } from "@/components/FunWizard";
 import { MarketContextBar } from "@/components/MarketContextBar";
+import type { FundingTerms } from "@/lib/trading/types";
 import {
   TerminalPanelProvider,
   type TerminalPanelData,
@@ -36,6 +37,7 @@ const TerminalDockview = dynamic(
 export function DesktopWorkspace({
   quoteSymbol,
   takerFeeBps,
+  funding,
   layoutResetSignal,
   wizard,
   ...panelData
@@ -45,6 +47,8 @@ export function DesktopWorkspace({
   quoteSymbol: string;
   /** The market account's taker fee in basis points; undefined until the session has read it. */
   takerFeeBps?: number;
+  /** The market account's funding schedule; undefined until the session has read it. */
+  funding?: FundingTerms;
   /** Bumped by the shell's "Reset layout" link; rebuilds the default arrangement and clears the saved one. */
   layoutResetSignal: number;
 }) {
@@ -57,6 +61,7 @@ export function DesktopWorkspace({
           now={panelData.now}
           quoteSymbol={quoteSymbol}
           takerFeeBps={takerFeeBps}
+          funding={funding}
           wizard={wizard}
           markets={panelData.markets}
           onSelectMarket={panelData.onSelectMarket}

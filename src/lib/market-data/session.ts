@@ -20,7 +20,7 @@ export function sessionAt(market: Pick<MarketInfo, "session">, now: number): Ses
   return changed ? { open: true } : { open: false, opensAtMs: session.nextChangeAtMs };
 }
 
-/** When a closed market opens, in the trader's own time zone: the time alone today, with the weekday within the week, with the date beyond it. */
+/** When a market opens or closes, in the trader's own time zone: the time alone today, with the weekday within the week, with the date beyond it. */
 export function opensAtText(opensAtMs: number, now: number): string {
   const opens = new Date(opensAtMs);
   const time = opens.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
@@ -42,4 +42,26 @@ export function closedTicketText(opensAtMs: number | null, now: number): string 
   return opensAtMs === null
     ? "This market is closed, so no order can be placed."
     : `This market is closed until ${opensAtText(opensAtMs, now)}.`;
+}
+
+/** How long before an open market's close the ticket says it is closing. */
+export const CLOSING_SOON_MS = 15 * 60_000;
+
+/** When an open market closes, if that is within the next 15 minutes; null otherwise. */
+export function closesSoonAt(market: Pick<MarketInfo, "session">, now: number): number | null {
+  const session = market.session;
+  if (!session?.open || session.nextChangeAtMs === null) return null;
+  const left = session.nextChangeAtMs - now;
+  return left > 0 && left <= CLOSING_SOON_MS ? session.nextChangeAtMs : null;
+}
+
+/** The order ticket's line for an open market about to close; it does not stop an order. */
+export function closingSoonTicketText(closesAtMs: number, now: number): string {
+  return `This market closes at ${opensAtText(closesAtMs, now)}. You will not be able to trade it until it reopens.`;
+}
+
+/** A held position's line while its market is closed. */
+export function closedPositionText(opensAtMs: number | null, now: number): string {
+  const until = opensAtMs === null ? "" : ` until ${opensAtText(opensAtMs, now)}`;
+  return `Market closed${until}. You can close or change this position once it reopens.`;
 }

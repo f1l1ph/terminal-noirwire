@@ -98,6 +98,7 @@ function clientShowing(
   markets: Record<string, MarketInfo> | ((id: string) => MarketInfo | undefined),
   now: () => number = () => NOW,
   limits?: RollupSession["limits"],
+  funding?: RollupSession["funding"],
 ) {
   let next = 0;
   const unused = async () => {
@@ -121,6 +122,7 @@ function clientShowing(
     collateralToken: { mint: Keypair.generate().publicKey, custodyNonce: 0n },
     gate: Keypair.generate().publicKey,
     limits,
+    funding,
     tokenExpiresAtMs: Number.MAX_SAFE_INTEGER,
     saveKeyCheckpoint: () => {},
     close: () => {},
@@ -215,6 +217,29 @@ describe("RollupTradingClient: margin-aware collateral", () => {
       positionCap: "3.000000",
       maxOpenOrders: 32,
     });
+  });
+
+  it("carries a perpetual's funding schedule beside its limits when the session read it", async () => {
+    const limits = new Map([
+      [
+        0,
+        {
+          imBps: 2000,
+          mmBps: 500,
+          takerFeeBps: 5,
+          bandBps: 400,
+          minSize: 2n,
+          minNotional: 5n * USDC,
+          positionCap: 3_000n,
+          maxOpenOrders: 32,
+        },
+      ],
+    ]);
+    const funding = new Map([[0, { intervalSeconds: 60, capBps: 50 }]]);
+    const rollup = clientShowing([view(500n * USDC, [{}, {}])], marks, () => NOW, limits, funding);
+    await rollup.fetchState(WALLET);
+    const read = await rollup.marketLimits(WALLET);
+    expect(read.get("NSOL-PERP")?.funding).toEqual({ intervalSeconds: 60, capBps: 50 });
   });
 
   it("subtracts a short's loss from equity and available", async () => {

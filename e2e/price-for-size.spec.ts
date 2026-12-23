@@ -31,9 +31,13 @@ function amount(page: Page) {
   return page.getByLabel("Amount (nUSD)");
 }
 
+/** Under 800px tall the desktop workspace keeps this panel in a tab beside the account. */
 async function openTicket(page: Page, phone: boolean): Promise<void> {
   await page.goto("/");
   if (phone) await page.getByRole("button", { name: "Trade", exact: true }).click();
+  else if ((page.viewportSize()?.height ?? 0) < 800) {
+    await page.getByRole("tab", { name: "Price for your size" }).click();
+  }
   await expect(amount(page)).toBeVisible();
 }
 

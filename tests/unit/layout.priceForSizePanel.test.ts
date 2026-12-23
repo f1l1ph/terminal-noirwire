@@ -3,6 +3,7 @@ import {
   MIN_WITNESS_COLUMN_PANEL_HEIGHT,
   PANEL_TITLES,
   PRICE_FOR_SIZE_PANEL_ID,
+  SHORT_ARRANGEMENT_ACCOUNT_TABS,
   activePanelIds,
   defaultPanelSizes,
 } from "@/lib/layout/dockviewLayout";
@@ -18,16 +19,12 @@ describe("the price for your size panel in the desktop workspace", () => {
     expect(activePanelIds(true, true)).not.toContain(PRICE_FOR_SIZE_PANEL_ID);
   });
 
-  it("starts shorter on a short window, so the witness rail under it keeps room", () => {
-    const tall = defaultPanelSizes(1440, 900).priceForSizeHeight;
-    const short = defaultPanelSizes(1280, 720).priceForSizeHeight;
-    expect(short).toBeGreaterThan(0);
-    expect(short).toBeLessThan(tall);
+  it("waits as the first tab behind the account on a short window, so the ticket keeps its height", () => {
+    expect(SHORT_ARRANGEMENT_ACCOUNT_TABS[0]).toBe(PRICE_FOR_SIZE_PANEL_ID);
   });
 
   it("gives the panels under it the rest of the column, none below the floor they keep", () => {
     for (const [width, height] of [
-      [1280, 720],
       [1440, 900],
       [1920, 1080],
     ]) {

@@ -1094,6 +1094,7 @@ export function Terminal() {
       now={now}
       quoteSymbol={quoteSymbol}
       takerFeeBps={trading.marketLimits.get(selectedMarketId)?.takerFeeBps}
+      funding={trading.marketLimits.get(selectedMarketId)?.funding}
       candles={candles}
       tape={tape}
       ownSequences={ownSequences}

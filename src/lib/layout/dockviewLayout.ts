@@ -89,13 +89,74 @@ const DEFAULT_TICKET_WIDTH = 340;
 const WIDE_TICKET_WIDTH = 380;
 const WIDE_WIDTH_BREAKPOINT = 1800;
 const DEFAULT_ACCOUNT_HEIGHT = 240;
-const SHORT_ACCOUNT_HEIGHT = 200;
-const SHORT_HEIGHT_BREAKPOINT = 800;
-/** The price-for-size panel at the top of the witness column: every row on a tall window, four of them on a short one (the rest scroll). */
+/** The price-for-size panel at the top of the witness column, with room for every row. */
 const DEFAULT_PRICE_FOR_SIZE_HEIGHT = 320;
-const SHORT_PRICE_FOR_SIZE_HEIGHT = 205;
 /** What the window keeps for its header, market bar, footer and gaps, so the height left for the top row is the window's less this and the account dock. */
 const WINDOW_CHROME_HEIGHT = 160;
+
+/**
+ * Under this window height the full arrangement leaves the chart about 130px
+ * and the ticket a third of its own height, so the default is the short one.
+ */
+const SHORT_HEIGHT_BREAKPOINT = 800;
+/** The account's tab group in the short arrangement: its tab bar and a position's figures, or four rows of the price for your size. */
+const SHORT_ACCOUNT_HEIGHT = 205;
+
+/**
+ * The two default arrangements of a test build. "full" lays out every panel
+ * at once. "short" keeps the chart, the order ticket at the board's full
+ * height and the markets in view, and puts every other panel in a tab
+ * beside the account.
+ */
+export type DefaultArrangement = "full" | "short";
+
+export function defaultArrangement(windowHeightPx: number): DefaultArrangement {
+  return windowHeightPx < SHORT_HEIGHT_BREAKPOINT ? "short" : "full";
+}
+
+/** The panels that join the account's tab group in the short arrangement, in tab order behind the account. */
+export const SHORT_ARRANGEMENT_ACCOUNT_TABS: readonly PanelId[] = [
+  PRICE_FOR_SIZE_PANEL_ID,
+  TAPE_PANEL_ID,
+  WITNESS_PANEL_ID,
+  PUBLIC_VIEW_PANEL_ID,
+  VENUE_TIMING_PANEL_ID,
+];
+
+const ticketWidthFor = (windowWidthPx: number): number =>
+  windowWidthPx >= WIDE_WIDTH_BREAKPOINT ? WIDE_TICKET_WIDTH : DEFAULT_TICKET_WIDTH;
+
+export interface ShortArrangementSizes {
+  marketsWidth: number;
+  chartColumnWidth: number;
+  ticketWidth: number;
+  chartHeight: number;
+  accountHeight: number;
+}
+
+/**
+ * The short arrangement's sizes for the board it is laid out on: Markets and
+ * the ticket at their set widths, the chart column the rest, so the three
+ * add up to the board and none is scaled from what it was given; the chart
+ * over the account the same way, never below the chart's floor.
+ */
+export function shortArrangementSizes(
+  windowWidthPx: number,
+  board: { width: number; height: number },
+): ShortArrangementSizes {
+  const ticketWidth = ticketWidthFor(windowWidthPx);
+  const accountHeight = Math.max(
+    0,
+    Math.min(SHORT_ACCOUNT_HEIGHT, board.height - MIN_CHART_HEIGHT),
+  );
+  return {
+    marketsWidth: DEFAULT_MARKETS_WIDTH,
+    chartColumnWidth: board.width - DEFAULT_MARKETS_WIDTH - ticketWidth,
+    ticketWidth,
+    chartHeight: board.height - accountHeight,
+    accountHeight,
+  };
+}
 
 /** The chart's share of the centre column's height at the default layout; the tape gets the rest. */
 const DEFAULT_CHART_HEIGHT_FRACTION = 0.7;
@@ -151,23 +212,20 @@ export interface DockviewDefaultSizes {
   witnessColumnOtherHeight: number;
 }
 
-/** Picks the default panel sizes for a window size, per the task's breakpoints (ticket widens at 1800px, the account dock shortens under 800px tall). */
+/** The full arrangement's default panel sizes for a window size (the ticket widens at 1800px). */
 export function defaultPanelSizes(
   windowWidthPx: number,
   windowHeightPx: number,
 ): DockviewDefaultSizes {
-  const short = windowHeightPx < SHORT_HEIGHT_BREAKPOINT;
-  const accountHeight = short ? SHORT_ACCOUNT_HEIGHT : DEFAULT_ACCOUNT_HEIGHT;
-  const priceForSizeHeight = short ? SHORT_PRICE_FOR_SIZE_HEIGHT : DEFAULT_PRICE_FOR_SIZE_HEIGHT;
-  const columnHeight = windowHeightPx - WINDOW_CHROME_HEIGHT - accountHeight;
+  const columnHeight = windowHeightPx - WINDOW_CHROME_HEIGHT - DEFAULT_ACCOUNT_HEIGHT;
   return {
     marketsWidth: DEFAULT_MARKETS_WIDTH,
     witnessColumnWidth: DEFAULT_WITNESS_COLUMN_WIDTH,
-    ticketWidth: windowWidthPx >= WIDE_WIDTH_BREAKPOINT ? WIDE_TICKET_WIDTH : DEFAULT_TICKET_WIDTH,
-    accountHeight,
+    ticketWidth: ticketWidthFor(windowWidthPx),
+    accountHeight: DEFAULT_ACCOUNT_HEIGHT,
     tapeHeight: Math.round(ASSUMED_CENTRE_COLUMN_HEIGHT * (1 - DEFAULT_CHART_HEIGHT_FRACTION)),
-    priceForSizeHeight,
-    witnessColumnOtherHeight: Math.round((columnHeight - priceForSizeHeight) / 2),
+    priceForSizeHeight: DEFAULT_PRICE_FOR_SIZE_HEIGHT,
+    witnessColumnOtherHeight: Math.round((columnHeight - DEFAULT_PRICE_FOR_SIZE_HEIGHT) / 2),
   };
 }
 

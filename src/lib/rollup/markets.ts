@@ -1,3 +1,4 @@
+import type { FundingTerms } from "../trading/types";
 import type { PublicDeployment } from "./deployment";
 import { MARKET_KIND_CODE, type decodeMarketAccount } from "./sdk";
 
@@ -91,4 +92,19 @@ export function marketMatchesChain(
     quoteMatches &&
     baseMatches
   );
+}
+
+/**
+ * A perpetual market account's funding schedule: its interval and its cap.
+ * Null for a spot market, which pays no funding, and for an account that
+ * states no interval. The funding index and the time of the last update are
+ * kept in the market's book, which only the program can read, so neither
+ * the rate in force nor the time of the next payment is known here.
+ */
+export function fundingTermsOf(chain: {
+  params: Pick<ChainMarket["params"], "kind" | "fundingInterval" | "fundingCapBps">;
+}): FundingTerms | null {
+  const { kind, fundingInterval, fundingCapBps } = chain.params;
+  if (kind !== MARKET_KIND_CODE.perp || fundingInterval <= 0n) return null;
+  return { intervalSeconds: Number(fundingInterval), capBps: fundingCapBps };
 }

@@ -6,6 +6,8 @@ import { formatDecimal, formatUpdatedAge } from "@/lib/format";
 import { ageMs, isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
 import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { ASSUMED_TAKER_FEE_BPS } from "@/lib/trading/risk";
+import { fundingCapText, fundingExplanation, fundingScheduleText } from "@/lib/trading/funding";
+import type { FundingTerms } from "@/lib/trading/types";
 import {
   changePercent,
   priceRange,
@@ -113,6 +115,7 @@ export function MarketContextBar({
   now,
   quoteSymbol,
   takerFeeBps = ASSUMED_TAKER_FEE_BPS,
+  funding,
   wizard,
   markets,
   onSelectMarket,
@@ -126,6 +129,8 @@ export function MarketContextBar({
   quoteSymbol: string;
   /** The market account's taker fee in basis points; the assumed one until it is known. */
   takerFeeBps?: number;
+  /** The market account's funding schedule; undefined until it is known. */
+  funding?: FundingTerms;
   markets: MarketInfo[];
   onSelectMarket: (id: string) => void;
   /** Listed markets this terminal shows but cannot trade here. */
@@ -173,6 +178,7 @@ export function MarketContextBar({
           )}
           {isPerp && <BarStat label="Max leverage" value={`${market.maxLeverage}x`} />}
           {isPerp && <BarStat label="Taker fee" value={`${takerFeeBps / 100}%`} />}
+          {isPerp && funding && <BarStat label="Funding" value={fundingScheduleText(funding)} />}
           {showVolume && (
             <BarStat
               label="24h volume"
@@ -196,13 +202,32 @@ export function MarketContextBar({
       >
         Market details
       </button>
-      {showDetails && (
-        <div className="bg-surface border-line-strong rounded-panel tnum absolute top-full right-4 z-10 mt-1 flex flex-col gap-1 border p-3 text-[12px] shadow-lg">
-          <span className="text-dim">Tick {market.tickSize}</span>
-          <span className="text-dim">Lot {market.lotSize}</span>
-        </div>
-      )}
+      {showDetails && <MarketDetails market={market} funding={funding} />}
     </MarketBarFrame>
+  );
+}
+
+/** What the bar's "Market details" opens: the market's tick and lot, and for a perpetual what funding is and what it may cost. */
+export function MarketDetails({
+  market,
+  funding,
+}: {
+  market: Pick<MarketInfo, "kind" | "tickSize" | "lotSize">;
+  funding?: FundingTerms;
+}) {
+  return (
+    <div className="bg-surface border-line-strong rounded-panel tnum absolute top-full right-4 z-10 mt-1 flex max-w-[320px] flex-col gap-1 border p-3 text-left text-[12px] shadow-lg">
+      <span className="text-dim">Tick {market.tickSize}</span>
+      <span className="text-dim">Lot {market.lotSize}</span>
+      {market.kind === "perp" && (
+        <>
+          {funding && <span className="text-dim">{fundingCapText(funding)}</span>}
+          <p className="text-faint border-line-subtle mt-1 border-t pt-2 leading-relaxed">
+            {fundingExplanation(funding).join(" ")}
+          </p>
+        </>
+      )}
+    </div>
   );
 }
 

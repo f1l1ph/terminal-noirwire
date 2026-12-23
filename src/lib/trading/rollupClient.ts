@@ -1176,7 +1176,9 @@ export class RollupTradingClient implements TradingClient {
       for (const [symbol, binding] of this.bindings(session)) {
         const chain = session.limits?.get(binding.numericId);
         if (!chain) continue;
+        const funding = session.funding?.get(binding.numericId);
         limits.set(symbol, {
+          ...(funding && { funding }),
           imBps: chain.imBps,
           mmBps: chain.mmBps,
           takerFeeBps: chain.takerFeeBps,

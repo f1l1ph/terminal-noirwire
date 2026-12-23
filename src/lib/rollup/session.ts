@@ -1,7 +1,7 @@
 import type { Connection } from "@solana/web3.js";
 import { PublicKey } from "@solana/web3.js";
 import { isMainnetBuild } from "../network";
-import type { WalletIdentity } from "../trading/types";
+import type { FundingTerms, WalletIdentity } from "../trading/types";
 import { browserLocalStorage } from "../wallet/index";
 import { isWalletDecline } from "../wallet/declined";
 import { StaleSigner, type OwnerSigner } from "../wallet/ownerSigner";
@@ -17,7 +17,7 @@ import {
 } from "./deployment";
 import { installOrderKeysSigned } from "./ownerMessages";
 import { isMainnetOwnerSigner } from "./mainnetOwner";
-import { marketMatchesChain } from "./markets";
+import { fundingTermsOf, marketMatchesChain } from "./markets";
 import {
   deviceOrderKeys,
   moveOrderKeysHere,
@@ -159,6 +159,8 @@ export interface RollupSession {
   maintenanceMarginBps?: ReadonlyMap<number, number>;
   /** Market id -> the trading limits its account states, in the program's own units. A test fake may omit it. */
   limits?: ReadonlyMap<number, ChainMarketLimits>;
+  /** Market id -> the funding schedule its account states, perpetual markets only. A test fake may omit it. */
+  funding?: ReadonlyMap<number, FundingTerms>;
   /** Ids of the markets whose account had the maker list switched on when this session was built. A test fake may omit it. */
   makersListed?: ReadonlySet<number>;
   /** Reads the market account now and says whether its maker list is on; throws when it cannot be read. A test fake may omit it. */
@@ -291,6 +293,7 @@ interface MatchingMarkets {
   maxPriceAgeSeconds: Map<number, number>;
   maintenanceMarginBps: Map<number, number>;
   limits: Map<number, ChainMarketLimits>;
+  funding: Map<number, FundingTerms>;
   makersListed: Set<number>;
 }
 
@@ -311,6 +314,7 @@ async function marketsMatchingChain(
     maxPriceAgeSeconds: new Map(),
     maintenanceMarginBps: new Map(),
     limits: new Map(),
+    funding: new Map(),
     makersListed: new Set(),
   };
   if (deployment.markets.length === 0) return matching;
@@ -341,6 +345,8 @@ async function marketsMatchingChain(
       positionCap: chain.params.positionCap,
       maxOpenOrders: chain.params.maxOpenOrders,
     });
+    const funding = fundingTermsOf(chain);
+    if (funding) matching.funding.set(market.marketId, funding);
     if (isMakersListed(chain.params.access)) matching.makersListed.add(market.marketId);
   });
   return matching;
@@ -643,6 +649,7 @@ async function buildSession(
     maxPriceAgeSeconds: matching.maxPriceAgeSeconds,
     maintenanceMarginBps: matching.maintenanceMarginBps,
     limits: matching.limits,
+    funding: matching.funding,
     makersListed: matching.makersListed,
     readMakersListed: async (marketId) => {
       const account = await reader.getAccountInfo(programAddresses(programId).market(marketId));

@@ -22,6 +22,7 @@ import {
 } from "@/lib/format";
 import { isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
 import { marketDisplayName } from "@/lib/market-data/displayName";
+import { closedPositionText, sessionAt } from "@/lib/market-data/session";
 import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { ASSUMED_TAKER_FEE_BPS, MAINTENANCE_MARGIN_BPS } from "@/lib/trading/risk";
 import type { OwnFillRecord } from "@/lib/trading/tags";
@@ -340,6 +341,7 @@ function PositionsTable({
           const sizeDecimals = settings ? sizeDecimalsOf(settings) : 4;
           const mark = marksByMarket[position.market] ?? null;
           const markUsable = mark && !isStale(mark.time, now, STALE_MARK_MS);
+          const session = settings ? sessionAt(settings, now) : null;
           const risk = risks?.get(position.market);
           const unrealised = risks
             ? risk?.pnlAtoms == null
@@ -421,6 +423,11 @@ function PositionsTable({
                   </span>
                 </span>
               </div>
+              {session && !session.open && (
+                <p role="status" className="text-warning mt-2 text-[12px]">
+                  {closedPositionText(session.opensAtMs, now)}
+                </p>
+              )}
               <dl className="tnum mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px] sm:grid-cols-4">
                 <PositionStat
                   label={risks ? "Break-even" : "Entry"}

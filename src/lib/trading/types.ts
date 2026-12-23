@@ -51,6 +51,16 @@ export interface MarketLimits {
   positionCap: string;
   /** The most resting orders one seat may have in this market. */
   maxOpenOrders: number;
+  /** A perpetual market's funding schedule; absent on a spot market. */
+  funding?: FundingTerms;
+}
+
+/** How a perpetual market's account says funding runs: how often, and the most it can charge. */
+export interface FundingTerms {
+  /** Funding is settled at most once in this many seconds. */
+  intervalSeconds: number;
+  /** The most funding can charge over one funding period, in basis points of the position's value. */
+  capBps: number;
 }
 
 /** What opening an account came to; the UI renders each kind and never a bare success. */

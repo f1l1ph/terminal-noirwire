@@ -160,8 +160,9 @@ const CURVE_MAX_AGE_MS = 10_000;
 const CURVE_LEVELS = 3;
 const CURVE_LEVEL_VALUE = 50;
 const CURVE_STEP_BPS = 5;
-/** When every listed session changes next: a few whole hours after the markets were seeded. */
+/** When every listed session changes next: a few whole hours after the markets were seeded, until `POST /__control/sessions/closing` brings it to ten minutes away. */
 let sessionChangeAtMs = 0;
+const SESSION_CLOSING_IN_MS = 10 * 60_000;
 
 interface MarketState {
   markPrice: number;
@@ -746,6 +747,9 @@ const controls: Record<string, () => void> = {
   "curves/on": () => (curveMode = "on"),
   "curves/off": () => (curveMode = "off"),
   "curves/stale": () => (curveMode = "stale"),
+  "sessions/closing": () => {
+    sessionChangeAtMs = Date.now() + SESSION_CLOSING_IN_MS;
+  },
   disconnect: () => {
     wsBlocked = true;
     for (const socket of sockets.keys()) socket.close();

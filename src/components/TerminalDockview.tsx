@@ -38,16 +38,19 @@ import {
   PANEL_TITLES,
   PRICE_FOR_SIZE_PANEL_ID,
   PUBLIC_VIEW_PANEL_ID,
+  SHORT_ARRANGEMENT_ACCOUNT_TABS,
   TAPE_PANEL_ID,
   TICKET_PANEL_ID,
   VENUE_TIMING_PANEL_ID,
   WITNESS_PANEL_ID,
   activePanelIds,
   clearStoredLayout,
+  defaultArrangement,
   defaultPanelSizes,
   loadStoredLayout,
   mainnetPanelSizes,
   saveStoredLayout,
+  shortArrangementSizes,
   type DockviewDefaultSizes,
   type DockviewLayoutStorage,
 } from "@/lib/layout/dockviewLayout";
@@ -93,14 +96,16 @@ function MaximizableTab(props: IDockviewPanelHeaderProps) {
 function MarketsPanel() {
   const data = useTerminalPanelData();
   return (
-    <MarketSwitcher
-      markets={data.markets}
-      selectedId={data.selectedMarketId}
-      selectedMark={data.mark}
-      onSelect={data.onSelectMarket}
-      now={data.now}
-      viewOnlyIds={data.viewOnlyIds}
-    />
+    <div className="flex h-full min-h-0 w-full flex-col">
+      <MarketSwitcher
+        markets={data.markets}
+        selectedId={data.selectedMarketId}
+        selectedMark={data.mark}
+        onSelect={data.onSelectMarket}
+        now={data.now}
+        viewOnlyIds={data.viewOnlyIds}
+      />
+    </div>
   );
 }
 
@@ -303,7 +308,7 @@ function applyDefaultSizes(layout: SerializedDockview, sizes: DockviewDefaultSiz
 }
 
 /**
- * Builds the default arrangement from scratch: Markets at the left; a
+ * Builds the full arrangement, the default on a window 800px tall or more, from scratch: Markets at the left; a
  * centre column of Chart over Public tape; a column of Price for your size
  * over Witness rail over a tab group holding Venue timing and Public view; the Order ticket on the
  * right; Account spanning the full width at the bottom. Every panel renders
@@ -411,6 +416,73 @@ function buildDefaultLayout(api: DockviewApi, windowWidthPx: number, windowHeigh
   // reloading it fixes the real default in one pass - see `applyDefaultSizes`.
   const layout = api.toJSON();
   applyDefaultSizes(layout, sizes);
+  api.fromJSON(layout);
+}
+
+/**
+ * The default on a short window: Markets down the left, the Chart over a
+ * tab group in which the Account is in front of every other panel, and the
+ * Order ticket down the whole right side, so the chart and the ticket keep
+ * the height a short window has. Sizes are pinned in the serialized tree
+ * against the board's own size and loaded in one pass, as in the full
+ * arrangement.
+ */
+function buildShortLayout(api: DockviewApi, windowWidthPx: number): void {
+  api.addPanel({
+    id: CHART_PANEL_ID,
+    component: CHART_PANEL_ID,
+    title: PANEL_TITLES[CHART_PANEL_ID],
+    renderer: "always",
+    minimumWidth: MIN_CHART_WIDTH,
+    minimumHeight: MIN_CHART_HEIGHT,
+  });
+  api.addPanel({
+    id: MARKETS_PANEL_ID,
+    component: MARKETS_PANEL_ID,
+    title: PANEL_TITLES[MARKETS_PANEL_ID],
+    renderer: "always",
+    position: { referencePanel: CHART_PANEL_ID, direction: "left" },
+  });
+  api.addPanel({
+    id: TICKET_PANEL_ID,
+    component: TICKET_PANEL_ID,
+    title: PANEL_TITLES[TICKET_PANEL_ID],
+    renderer: "always",
+    position: { referencePanel: CHART_PANEL_ID, direction: "right" },
+    minimumWidth: MIN_TICKET_WIDTH,
+  });
+  api.addPanel({
+    id: ACCOUNT_PANEL_ID,
+    component: ACCOUNT_PANEL_ID,
+    title: PANEL_TITLES[ACCOUNT_PANEL_ID],
+    renderer: "always",
+    position: { referencePanel: CHART_PANEL_ID, direction: "below" },
+  });
+  for (const id of SHORT_ARRANGEMENT_ACCOUNT_TABS) {
+    api.addPanel({
+      id,
+      component: id,
+      title: PANEL_TITLES[id],
+      renderer: "always",
+      position: { referencePanel: ACCOUNT_PANEL_ID, direction: "within" },
+      inactive: true,
+    });
+  }
+
+  const layout = api.toJSON();
+  const root = layout.grid.root;
+  if (root.type === "branch") {
+    const sizes = shortArrangementSizes(windowWidthPx, layout.grid);
+    const columns = root.data as GridNode[];
+    sizeChildContaining(columns, MARKETS_PANEL_ID, sizes.marketsWidth);
+    sizeChildContaining(columns, TICKET_PANEL_ID, sizes.ticketWidth);
+    const chartColumn = sizeChildContaining(columns, CHART_PANEL_ID, sizes.chartColumnWidth);
+    if (chartColumn && chartColumn.type === "branch") {
+      const rows = chartColumn.data as GridNode[];
+      sizeChildContaining(rows, CHART_PANEL_ID, sizes.chartHeight);
+      sizeChildContaining(rows, ACCOUNT_PANEL_ID, sizes.accountHeight);
+    }
+  }
   api.fromJSON(layout);
 }
 
@@ -535,7 +607,9 @@ export function TerminalDockview({ resetSignal }: { resetSignal: number }) {
   const buildDefault = useCallback(
     (api: DockviewApi) => {
       if (mainnet) buildMainnetLayout(api, window.innerWidth, window.innerHeight, toolsRef.current);
-      else buildDefaultLayout(api, window.innerWidth, window.innerHeight);
+      else if (defaultArrangement(window.innerHeight) === "short") {
+        buildShortLayout(api, window.innerWidth);
+      } else buildDefaultLayout(api, window.innerWidth, window.innerHeight);
     },
     [mainnet],
   );

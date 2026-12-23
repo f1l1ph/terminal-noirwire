@@ -20,6 +20,8 @@ export const fakeSim = {
   allMarkets: () => control("markets/all"),
   /** The house maker's curve for every market: served and pushed fresh ("on"), served marked stale ("stale"), or not published at all ("off", the default). */
   curves: (mode: "on" | "off" | "stale") => control(`curves/${mode}`),
+  /** Brings every listed session's next change to ten minutes away: the open stock markets close then, and the closed one opens. Call after allMarkets(). */
+  sessionsClosing: () => control("sessions/closing"),
   /** Closes every open websocket and refuses new ones, until reconnect(). */
   disconnect: () => control("disconnect"),
   reconnect: () => control("reconnect"),
