@@ -1,0 +1,45 @@
+import type { MarketInfo } from "./types";
+
+export type SessionNow = { open: true } | { open: false; opensAtMs: number | null };
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/**
+ * Whether a market is inside its trading session at `now`, from the session
+ * the venue listed it with. A market listed without one is open, as every
+ * market was before sessions existed. The list is read once, so a change it
+ * announced that has since come is taken as made: a closed market past its
+ * opening time reads open, and an open one past its closing time reads
+ * closed, with no known opening time.
+ */
+export function sessionAt(market: Pick<MarketInfo, "session">, now: number): SessionNow {
+  const session = market.session;
+  if (!session) return { open: true };
+  const changed = session.nextChangeAtMs !== null && now >= session.nextChangeAtMs;
+  if (session.open) return changed ? { open: false, opensAtMs: null } : { open: true };
+  return changed ? { open: true } : { open: false, opensAtMs: session.nextChangeAtMs };
+}
+
+/** When a closed market opens, in the trader's own time zone: the time alone today, with the weekday within the week, with the date beyond it. */
+export function opensAtText(opensAtMs: number, now: number): string {
+  const opens = new Date(opensAtMs);
+  const time = opens.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  if (opens.toDateString() === new Date(now).toDateString()) return time;
+  const day = opens.toLocaleDateString(
+    "en-US",
+    opensAtMs - now < 6 * DAY_MS ? { weekday: "short" } : { month: "short", day: "numeric" },
+  );
+  return `${day} ${time}`;
+}
+
+/** The markets list's mark for a closed market. */
+export function closedBadgeText(opensAtMs: number | null, now: number): string {
+  return opensAtMs === null ? "Closed" : `Closed until ${opensAtText(opensAtMs, now)}`;
+}
+
+/** The order ticket's one line for a closed market. */
+export function closedTicketText(opensAtMs: number | null, now: number): string {
+  return opensAtMs === null
+    ? "This market is closed, so no order can be placed."
+    : `This market is closed until ${opensAtText(opensAtMs, now)}.`;
+}

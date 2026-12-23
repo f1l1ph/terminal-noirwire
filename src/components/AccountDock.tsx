@@ -22,7 +22,7 @@ import {
 } from "@/lib/format";
 import { isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
 import { marketDisplayName } from "@/lib/market-data/displayName";
-import { priceDecimalsOf, sizeDecimalsOf } from "@/lib/market-data/precision";
+import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { ASSUMED_TAKER_FEE_BPS, MAINTENANCE_MARGIN_BPS } from "@/lib/trading/risk";
 import type { OwnFillRecord } from "@/lib/trading/tags";
 import type {
@@ -307,10 +307,7 @@ function PositionsTable({
     return exposureUnreadable ? (
       <UnreadableExposureNote />
     ) : (
-      <EmptyState
-        title="No positions yet"
-        hint="Your SOL-PERP positions appear here once an order fills."
-      />
+      <EmptyState title="No positions yet" hint="Your positions appear here once an order fills." />
     );
   }
   const risks = exposureUnreadable
@@ -339,7 +336,7 @@ function PositionsTable({
           const settings = marketSettings(position.market);
           const size = Number(position.size);
           const long = size > 0;
-          const priceDecimals = settings ? priceDecimalsOf(settings) : 2;
+          const priceDecimals = settings ? shownPriceDecimals(settings) : 2;
           const sizeDecimals = settings ? sizeDecimalsOf(settings) : 4;
           const mark = marksByMarket[position.market] ?? null;
           const markUsable = mark && !isStale(mark.time, now, STALE_MARK_MS);
@@ -575,7 +572,7 @@ function OpenOrdersTable({
               <td className="text-dim">{order.type}</td>
               <td>
                 {order.price
-                  ? formatDecimal(order.price, settings ? priceDecimalsOf(settings) : 2)
+                  ? formatDecimal(order.price, settings ? shownPriceDecimals(settings) : 2)
                   : UNAVAILABLE}
               </td>
               <td>{formatDecimal(order.remainingSize, settings ? sizeDecimalsOf(settings) : 4)}</td>
@@ -650,7 +647,7 @@ function FillsTable({
               <td className={fill.side === "buy" ? "text-safe" : "text-danger"}>
                 {fill.side === "buy" ? "buy" : "sell"}
               </td>
-              <td>{formatDecimal(fill.price, settings ? priceDecimalsOf(settings) : 2)}</td>
+              <td>{formatDecimal(fill.price, settings ? shownPriceDecimals(settings) : 2)}</td>
               <td>{formatDecimal(fill.size, settings ? sizeDecimalsOf(settings) : 4)}</td>
               <td>{formatClockTime(new Date(fill.timestampMs))}</td>
             </tr>
@@ -802,7 +799,7 @@ function MarginTable({
               position,
               settings,
               limits.get(position.market),
-              priceDecimalsOf(settings),
+              shownPriceDecimals(settings),
             );
             if (!display) return null;
             return (
@@ -811,9 +808,10 @@ function MarginTable({
                 <td>{formatMoney(display.initialMargin, quoteSymbol)}</td>
                 <td>
                   {risks
-                    ? liquidationCell(risks.get(position.market), priceDecimalsOf(settings)).value
+                    ? liquidationCell(risks.get(position.market), shownPriceDecimals(settings))
+                        .value
                     : display.liquidationPrice
-                      ? formatDecimal(display.liquidationPrice, priceDecimalsOf(settings))
+                      ? formatDecimal(display.liquidationPrice, shownPriceDecimals(settings))
                       : UNAVAILABLE}
                 </td>
               </tr>

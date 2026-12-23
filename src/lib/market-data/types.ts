@@ -1,8 +1,10 @@
 export {
   wsMessageSchema,
-  MARKET_IDS,
+  MARKET_GROUPS,
+  type MarketGroup,
   type MarketKind,
   type MarketInfo,
+  type MarketSession,
   type PublicFill,
   type CandleInterval,
   type Candle,

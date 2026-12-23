@@ -17,6 +17,7 @@ const keptMarketsSchema = z.array(marketInfoSchema);
 export function settingsOnly(markets: MarketInfo[]): MarketInfo[] {
   return markets.map((market) => ({
     ...market,
+    session: undefined,
     markPrice: null,
     markPriceUpdatedAtMs: null,
     change24hPercent: null,

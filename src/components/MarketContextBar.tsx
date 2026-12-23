@@ -4,11 +4,17 @@ import { useState, type ReactNode } from "react";
 import { SHOW_FROM_SPOT_WIDTH, WizardSpot, type WizardSpotData } from "@/components/FunWizard";
 import { formatDecimal, formatUpdatedAge } from "@/lib/format";
 import { ageMs, isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
-import { priceDecimalsOf, sizeDecimalsOf } from "@/lib/market-data/precision";
+import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { ASSUMED_TAKER_FEE_BPS } from "@/lib/trading/risk";
-import { changePercent, priceRange, rangeStartPrice } from "@/lib/market-data/reference-history";
+import {
+  changePercent,
+  priceRange,
+  rangeStartPrice,
+  referencePair,
+} from "@/lib/market-data/reference-history";
 import { useReferenceHistory } from "@/lib/market-data/useReferenceHistory";
 import type { MarketInfo } from "@/lib/market-data/types";
+import { MarketMenu } from "@/components/MarketMenu";
 import { panel } from "@/components/ui/styles";
 
 type Mark = { price: string; time: number } | null;
@@ -30,8 +36,8 @@ export function PriceHeadline({
   now: number;
   size?: "strip" | "compact";
 }) {
-  const reference = useReferenceHistory("1D");
-  const priceDecimals = market ? priceDecimalsOf(market) : 2;
+  const reference = useReferenceHistory("1D", market?.id);
+  const priceDecimals = market ? shownPriceDecimals(market) : 2;
   const price = mark ? Number(mark.price) : NaN;
   const hasPrice = Number.isFinite(price);
   const age = ageMs(mark?.time, now);
@@ -60,8 +66,8 @@ export function PriceHeadline({
           <span
             className={`${changeColor} ${strip ? "text-[13px]" : "text-[12px]"} font-medium`}
             title={
-              referenceChange !== null
-                ? "Change over the past 24 hours, from the SOL/USD reference price"
+              referenceChange !== null && reference.product !== null
+                ? `Change over the past 24 hours, from the ${referencePair(reference.product)} reference price`
                 : "Change over the past 24 hours"
             }
           >
@@ -99,7 +105,7 @@ function hasAmount(value: string | null | undefined): boolean {
 /**
  * The full-width bar under the header: one current mark snapshot, shared
  * with the market list and the chart's own last-mark line, so the three
- * never disagree.
+ * never disagree. The market's name opens the markets list.
  */
 export function MarketContextBar({
   market,
@@ -108,6 +114,9 @@ export function MarketContextBar({
   quoteSymbol,
   takerFeeBps = ASSUMED_TAKER_FEE_BPS,
   wizard,
+  markets,
+  onSelectMarket,
+  viewOnlyIds,
 }: {
   wizard?: WizardSpotData | null;
   market: MarketInfo | undefined;
@@ -117,9 +126,13 @@ export function MarketContextBar({
   quoteSymbol: string;
   /** The market account's taker fee in basis points; the assumed one until it is known. */
   takerFeeBps?: number;
+  markets: MarketInfo[];
+  onSelectMarket: (id: string) => void;
+  /** Listed markets this terminal shows but cannot trade here. */
+  viewOnlyIds?: ReadonlySet<string>;
 }) {
   const [showDetails, setShowDetails] = useState(false);
-  const reference = useReferenceHistory("1D");
+  const reference = useReferenceHistory("1D", market?.id);
   const dayRange = priceRange(reference.candles);
 
   if (!market) {
@@ -130,20 +143,31 @@ export function MarketContextBar({
     );
   }
   const sizeDecimals = sizeDecimalsOf(market);
-  const priceDecimals = priceDecimalsOf(market);
+  const priceDecimals = shownPriceDecimals(market);
   const showVolume = hasAmount(market.volume24h);
   const showOpenInterest = market.kind === "perp" && hasAmount(market.openInterest);
   const isPerp = market.kind === "perp";
 
   return (
     <MarketBarFrame
+      market={
+        <MarketMenu
+          market={market}
+          markets={markets}
+          selectedMark={mark}
+          onSelect={onSelectMarket}
+          now={now}
+          viewOnlyIds={viewOnlyIds}
+          placement="popover"
+        />
+      }
       price={<PriceHeadline market={market} mark={mark} now={now} />}
       wizard={wizard}
       stats={
         <>
-          {dayRange && (
+          {dayRange && reference.product !== null && (
             <BarStat
-              label="SOL/USD 24h range"
+              label={`${referencePair(reference.product)} 24h range`}
               value={`${formatDecimal(dayRange.low, priceDecimals)} - ${formatDecimal(dayRange.high, priceDecimals)}`}
             />
           )}
@@ -189,11 +213,14 @@ export function MarketContextBar({
  * fit beside them they move to a second row rather than push past the edge.
  */
 export function MarketBarFrame({
+  market,
   price,
   stats,
   wizard,
   children,
 }: {
+  /** Which market, and the way to another. */
+  market: ReactNode;
   price: ReactNode;
   stats: ReactNode;
   wizard?: WizardSpotData | null;
@@ -201,8 +228,8 @@ export function MarketBarFrame({
 }) {
   return (
     <div className={`${panel} relative flex flex-wrap items-center gap-x-8 gap-y-2 px-4 py-2.5`}>
-      <div className="flex min-w-0 items-baseline gap-x-4 min-[1360px]:shrink-0">
-        <span className="text-dim shrink-0 text-[13px] font-medium">SOL Perpetual</span>
+      <div className="flex min-w-0 items-center gap-x-4 min-[1360px]:shrink-0">
+        {market}
         {price}
       </div>
       {wizard && (

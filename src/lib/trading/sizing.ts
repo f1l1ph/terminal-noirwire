@@ -1,3 +1,4 @@
+import { closedTicketText, type SessionNow } from "../market-data/session";
 import { QUOTE_DECIMALS } from "../rollup/markets";
 import { FIXED_POINT_SCALE, fromFixedPoint, toFixedPoint } from "./decimal";
 import { ASSUMED_TAKER_FEE_BPS, estimateOrderCost, impliedInitialMarginBps } from "./risk";
@@ -205,6 +206,24 @@ export function unknownCollateralBlocks(params: {
   return (
     params.availableUnknown && !(params.isPerp && params.reduceOnly && !params.reduceOnlyGrows)
   );
+}
+
+export const VIEW_ONLY_NOTICE = "You can follow this market here, but not trade it.";
+
+/**
+ * The one sentence that stops every order in this market, or null while
+ * orders can go ahead: the market is listed here for viewing only, or it is
+ * outside its trading session. Unlike a stale mark, neither lets even an
+ * order that closes a position through.
+ */
+export function marketOrdersBlock(params: {
+  viewOnly: boolean;
+  session: SessionNow;
+  now: number;
+}): string | null {
+  if (params.viewOnly) return VIEW_ONLY_NOTICE;
+  if (!params.session.open) return closedTicketText(params.session.opensAtMs, params.now);
+  return null;
 }
 
 /**

@@ -19,13 +19,13 @@ import {
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { formatDecimal } from "@/lib/format";
-import { priceDecimalsOf } from "@/lib/market-data/precision";
+import { shownPriceDecimals } from "@/lib/market-data/precision";
 import {
   changePercent,
   HISTORY_RANGES,
   RANGE_SPECS,
   rangeStartPrice,
-  REFERENCE_LABEL,
+  referenceLabel,
   type HistoryRange,
   type ReferenceCandle,
 } from "@/lib/market-data/reference-history";
@@ -142,7 +142,7 @@ export function MarketChart({
   /** The order form's draft limit price: drawn as a dashed line in the side's colour, with its price on the axis. */
   limitLine?: LimitLine | null;
   market: MarketInfo | undefined;
-  /** The venue's own candles: drawn only when the reference history is unavailable and they hold at least two. */
+  /** The venue's own candles: drawn when the market has no reference history or it is unavailable, and they hold at least two. */
   candles: Candle[];
   /** The one current price. The chart ends at it and draws a dashed line there. */
   mark: { price: string; time: number } | null;
@@ -156,12 +156,12 @@ export function MarketChart({
   const containerRef = useRef<HTMLDivElement>(null);
   const partsRef = useRef<ChartParts | null>(null);
   const tripwireMood = useTripwireMood();
-  const priceDecimals = market ? priceDecimalsOf(market) : 2;
+  const priceDecimals = market ? shownPriceDecimals(market) : 2;
   const priceDecimalsRef = useRef(priceDecimals);
   const [range, setRange] = useState<HistoryRange>("1D");
   const [mode, setMode] = useState<ChartMode>("area");
   const [readout, setReadout] = useState<Readout | null>(null);
-  const reference = useReferenceHistory(range);
+  const reference = useReferenceHistory(range, market?.id);
 
   useEffect(() => {
     priceDecimalsRef.current = priceDecimals;
@@ -411,11 +411,14 @@ export function MarketChart({
   const noSeries = !hasSeries;
   const waiting = noSeries && (reference.status === "loading" || loading);
 
-  const caption = usingReference
-    ? REFERENCE_LABEL
-    : noSeries
-      ? "History unavailable"
-      : "Venue price history. Reference history unavailable";
+  const caption =
+    usingReference && reference.product !== null
+      ? referenceLabel(reference.product)
+      : noSeries
+        ? "History unavailable"
+        : reference.status === "none"
+          ? "Venue price history"
+          : "Venue price history. Reference history unavailable";
 
   const toggle = (active: boolean) =>
     `rounded-tile min-h-8 px-2.5 text-[12px] ${

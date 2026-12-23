@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   fetchReferenceHistory,
+  referenceProductOf,
   REFERENCE_REFRESH_MS,
   type HistoryRange,
   type ReferenceCandle,
@@ -13,69 +14,84 @@ interface CacheEntry {
   fetchedAt: number;
 }
 
-/** One entry per range, shared by every component that reads the same range. */
-const cache = new Map<HistoryRange, CacheEntry>();
-const inFlight = new Map<HistoryRange, Promise<CacheEntry>>();
+/** One entry per reference product and range, shared by every component (and every market) that reads it. */
+const cache = new Map<string, CacheEntry>();
+const inFlight = new Map<string, Promise<CacheEntry>>();
 
 /** Slightly under the refresh period, so a timer tick one second early still refreshes. */
 const FRESH_FOR_MS = REFERENCE_REFRESH_MS - 5_000;
 
-/** Not tied to any one component's abort signal: the request is shared by every reader of the range. */
-function loadRange(range: HistoryRange): Promise<CacheEntry> {
-  const cached = cache.get(range);
+function cacheKey(product: string, range: HistoryRange): string {
+  return `${product} ${range}`;
+}
+
+/** Not tied to any one component's abort signal: the request is shared by every reader of the key. */
+function loadRange(key: string, range: HistoryRange, marketId: string): Promise<CacheEntry> {
+  const cached = cache.get(key);
   if (cached && Date.now() - cached.fetchedAt < FRESH_FOR_MS) {
     return Promise.resolve(cached);
   }
-  const pending = inFlight.get(range);
+  const pending = inFlight.get(key);
   if (pending) return pending;
-  const request = fetchReferenceHistory(range).then((candles) => {
-    const entry = { candles, fetchedAt: Date.now() };
-    cache.set(range, entry);
-    return entry;
-  });
-  inFlight.set(range, request);
-  const clear = () => inFlight.delete(range);
+  const request = fetchReferenceHistory(range, undefined, fetch, Date.now(), marketId).then(
+    (candles) => {
+      const entry = { candles, fetchedAt: Date.now() };
+      cache.set(key, entry);
+      return entry;
+    },
+  );
+  inFlight.set(key, request);
+  const clear = () => inFlight.delete(key);
   request.then(clear, clear);
   return request;
 }
 
 export interface ReferenceHistoryState {
-  /** The last good series for this range, kept while a refresh fails. Empty when none was ever loaded. */
+  /** The reference product backing this market (`"SOL-USD"`), or null when it has none. */
+  product: string | null;
+  /** The last good series for this range, kept while a refresh fails. Empty when none was ever loaded, and always for a market with no reference. */
   candles: ReferenceCandle[];
-  status: "loading" | "ready" | "unavailable";
+  status: "loading" | "ready" | "unavailable" | "none";
 }
 
-const LOADING: ReferenceHistoryState = { candles: [], status: "loading" };
-
 /**
- * The reference series for `range`, refreshed gently (at most once a
- * minute, and not while the tab is hidden). A failed fetch never produces
- * a made-up line: it keeps the last good series if there is one, otherwise
- * reports "unavailable".
+ * The reference series for `marketId` over `range`, refreshed gently (at
+ * most once a minute, and not while the tab is hidden). A market with no
+ * reference product reads "none" and asks for nothing. A failed fetch never
+ * produces a made-up line: it keeps the last good series if there is one,
+ * otherwise reports "unavailable".
  */
-export function useReferenceHistory(range: HistoryRange): ReferenceHistoryState {
-  const [state, setState] = useState<{ range: HistoryRange; value: ReferenceHistoryState }>({
-    range,
-    value: LOADING,
+export function useReferenceHistory(
+  range: HistoryRange,
+  marketId: string | undefined,
+): ReferenceHistoryState {
+  const product = referenceProductOf(marketId);
+  const key = product === null ? null : cacheKey(product, range);
+  const [state, setState] = useState<{ key: string | null; value: ReferenceHistoryState }>({
+    key,
+    value: { product, candles: [], status: "loading" },
   });
 
   useEffect(() => {
+    if (key === null || marketId === undefined) return;
     let cancelled = false;
 
     const refresh = () => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      loadRange(range).then(
+      loadRange(key, range, marketId).then(
         (entry) => {
-          if (!cancelled) setState({ range, value: { candles: entry.candles, status: "ready" } });
+          if (!cancelled) {
+            setState({ key, value: { product, candles: entry.candles, status: "ready" } });
+          }
         },
         () => {
           if (cancelled) return;
-          const last = cache.get(range);
+          const last = cache.get(key);
           setState({
-            range,
+            key,
             value: last
-              ? { candles: last.candles, status: "ready" }
-              : { candles: [], status: "unavailable" },
+              ? { product, candles: last.candles, status: "ready" }
+              : { product, candles: [], status: "unavailable" },
           });
         },
       );
@@ -87,7 +103,8 @@ export function useReferenceHistory(range: HistoryRange): ReferenceHistoryState 
       cancelled = true;
       clearInterval(timer);
     };
-  }, [range]);
+  }, [key, range, marketId, product]);
 
-  return state.range === range ? state.value : LOADING;
+  if (product === null) return { product, candles: [], status: "none" };
+  return state.key === key ? state.value : { product, candles: [], status: "loading" };
 }

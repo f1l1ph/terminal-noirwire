@@ -39,12 +39,20 @@ interface MarketConfig {
   maxLeverage: number;
   takerFeeBps: number;
   basePrice: number;
+  /** The listing fields a newer service sends; the default markets carry none, like an older one. */
+  listing?: {
+    group: string;
+    name: string;
+    minOrderNotional: number;
+    /** "always" trades around the clock; "open" and "closed" have a session that changes a few hours from now. */
+    session: "always" | "open" | "closed";
+  };
 }
 
 /** See the partial-fill affordance in `placeOrder` below. */
 const PARTIAL_FILL_TEST_THRESHOLD = 3;
 
-const MARKETS: MarketConfig[] = [
+const DEFAULT_MARKETS: MarketConfig[] = [
   {
     id: "NSOL-PERP",
     kind: "perp",
@@ -79,6 +87,61 @@ const MARKETS: MarketConfig[] = [
     basePrice: 150,
   },
 ];
+
+function listedPerp(
+  id: string,
+  base: string,
+  tickSize: number,
+  lotSize: number,
+  basePrice: number,
+  listing: MarketConfig["listing"],
+): MarketConfig {
+  return {
+    id,
+    kind: "perp",
+    base,
+    quote: "nUSD",
+    tickSize,
+    lotSize,
+    maxLeverage: 5,
+    takerFeeBps: 5,
+    basePrice,
+    listing,
+  };
+}
+
+function listing(
+  group: string,
+  name: string,
+  session: "always" | "open" | "closed" = "always",
+): MarketConfig["listing"] {
+  return { group, name, minOrderNotional: 1, session };
+}
+
+/**
+ * Eleven perpetuals with every listing field, ticks and lots as the real
+ * service lists them, one stock outside its session. Served instead of the
+ * default three when the server starts with `FAKE_SIM_MARKETS=all`, or after
+ * `POST /__control/markets/all` (a reset goes back to the startup list).
+ */
+const ALL_MARKETS: MarketConfig[] = [
+  listedPerp("NSOL-PERP", "SOL", 0.01, 0.001, 150, listing("crypto", "Solana")),
+  listedPerp("NBTC-PERP", "BTC", 10, 0.000001, 97_000, listing("crypto", "Bitcoin")),
+  listedPerp("NETH-PERP", "ETH", 0.2, 0.00001, 3_400, listing("crypto", "Ether")),
+  listedPerp("NHYPE-PERP", "HYPE", 0.002, 0.001, 24, listing("crypto", "Hyperliquid")),
+  listedPerp("NNVDA-PERP", "NVDAx", 0.01, 0.0001, 120, listing("stock", "NVIDIA", "open")),
+  listedPerp("NTSLA-PERP", "TSLAx", 0.04, 0.000025, 250, listing("stock", "Tesla", "open")),
+  listedPerp("NAAPL-PERP", "AAPLx", 0.02, 0.00005, 230, listing("stock", "Apple", "open")),
+  listedPerp("NGME-PERP", "GMEx", 0.002, 0.0005, 22, listing("stock", "GameStop", "closed")),
+  listedPerp("NSPYX-PERP", "SPYx", 0.05, 0.00002, 600, listing("index", "S&P 500 token", "open")),
+  listedPerp("NXAU-PERP", "XAU", 0.25, 0.000004, 2_650, listing("metal", "Gold")),
+  listedPerp("NXAG-PERP", "XAG", 0.004, 0.00025, 31, listing("metal", "Silver")),
+];
+
+const STARTUP_MARKETS = process.env.FAKE_SIM_MARKETS === "all" ? ALL_MARKETS : DEFAULT_MARKETS;
+let MARKETS: MarketConfig[] = STARTUP_MARKETS;
+/** When every listed session changes next: a few whole hours after the markets were seeded. */
+let sessionChangeAtMs = 0;
 
 interface MarketState {
   markPrice: number;
@@ -131,12 +194,21 @@ function randomTag(): string {
 }
 
 function resetState(): void {
-  marketStates.clear();
   traders.clear();
   orderSeq = 0;
   latenciesMs.length = 0;
   wsBlocked = false;
+  listMarkets(STARTUP_MARKETS);
+  // Seeded so the venue pulse shows a real reading immediately in the suite
+  // (sim-noirwire's own /v1/stats never populates this: see docs/BUILD-NOTES.md).
+  for (let i = 0; i < 40; i += 1) latenciesMs.push(80 + Math.random() * 400);
+}
+
+function listMarkets(markets: MarketConfig[]): void {
+  MARKETS = markets;
+  marketStates.clear();
   const now = Date.now();
+  sessionChangeAtMs = Math.ceil(now / 3_600_000) * 3_600_000 + 2 * 3_600_000;
   // Minute-aligned, the same rounding the live tick below uses for its own
   // in-progress candle: a seeded candle one second off that alignment
   // produced a timestamp earlier than the tick's next "current minute"
@@ -161,7 +233,7 @@ function resetState(): void {
     }
     marketStates.set(market.id, {
       markPrice: price,
-      markPriceUpdatedAtMs: now,
+      markPriceUpdatedAtMs: isClosed(market) ? now - 3 * 3_600_000 : now,
       candles1m: candles,
       tape: [],
       volume24h: 50_000,
@@ -170,9 +242,10 @@ function resetState(): void {
       sequence: 0,
     });
   }
-  // Seeded so the venue pulse shows a real reading immediately in the suite
-  // (sim-noirwire's own /v1/stats never populates this: see docs/BUILD-NOTES.md).
-  for (let i = 0; i < 40; i += 1) latenciesMs.push(80 + Math.random() * 400);
+}
+
+function isClosed(market: MarketConfig): boolean {
+  return market.listing?.session === "closed";
 }
 
 function getTrader(address: string): Trader {
@@ -233,6 +306,11 @@ function wsStatsPayload() {
   };
 }
 
+/** The digits after the point a tick actually has, as the real service derives its display decimals. */
+function fractionDigits(value: number): number {
+  return (round(value).split(".")[1] ?? "").replace(/0+$/, "").length;
+}
+
 function marketInfoPayload(market: MarketConfig): MarketInfo {
   const state = marketStates.get(market.id)!;
   return {
@@ -248,6 +326,16 @@ function marketInfoPayload(market: MarketConfig): MarketInfo {
     change24hPercent: state.change24h,
     volume24h: round(state.volume24h),
     openInterest: market.kind === "perp" ? round(state.openInterest) : null,
+    ...(market.listing && {
+      group: market.listing.group,
+      name: market.listing.name,
+      priceDecimals: fractionDigits(market.tickSize),
+      minOrderNotional: round(market.listing.minOrderNotional),
+      session: {
+        open: market.listing.session !== "closed",
+        nextChangeAtMs: market.listing.session === "always" ? null : sessionChangeAtMs,
+      },
+    }),
   };
 }
 
@@ -699,6 +787,12 @@ const server = createServer((req, res) => {
     return;
   }
 
+  if (req.method === "POST" && path === "/__control/markets/all") {
+    listMarkets(ALL_MARKETS);
+    send(res, 200, { ok: true });
+    return;
+  }
+
   if (req.method === "POST" && path === "/__control/disconnect") {
     wsBlocked = true;
     for (const socket of sockets.keys()) socket.close();
@@ -731,6 +825,7 @@ setInterval(() => {
   if (wsBlocked) return;
   const now = Date.now();
   for (const market of MARKETS) {
+    if (isClosed(market)) continue;
     const state = marketStates.get(market.id)!;
     state.markPrice = Math.max(0.01, state.markPrice * (1 + (Math.random() - 0.5) * 0.003));
     state.markPriceUpdatedAtMs = now;

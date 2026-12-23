@@ -26,6 +26,8 @@ export interface TerminalPanelData {
   markets: MarketInfo[];
   selectedMarketId: string;
   onSelectMarket: (id: string) => void;
+  /** Listed markets this terminal shows but cannot trade here. */
+  viewOnlyIds: ReadonlySet<string>;
   stats: StatsResponse | null;
   network: string;
   clientDurationMs: number | null;

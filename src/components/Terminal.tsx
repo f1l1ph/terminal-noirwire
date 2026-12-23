@@ -2,8 +2,8 @@
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { env } from "@/lib/env";
-import { MARKET_IDS } from "@/lib/market-data/types";
 import type { CandleInterval } from "@/lib/market-data/types";
+import { pickSelectedMarket } from "@/lib/market-data/marketPicker";
 import {
   useMarketDataConnection,
   useMarketDataState,
@@ -38,6 +38,7 @@ import {
 } from "@/lib/trading/expiredOrders";
 import { UNCONFIRMED_PLACE_RESULT } from "@/lib/rollup/outcome";
 import { fetchDeployment, quoteSymbolOf, type PublicDeployment } from "@/lib/rollup/deployment";
+import { tradableHere } from "@/lib/rollup/markets";
 import { describeRejectReason } from "@/lib/trading/validation";
 import { offersSpotTrading, tradeGate } from "@/lib/trading/uiRules";
 import { KEYS_ELSEWHERE_NOTICE, deviceStatus } from "@/lib/trading/openCopy";
@@ -74,7 +75,7 @@ import { TransferRecords } from "@/components/TransferRecords";
 import { holdClearableAtMs, type UnknownHold } from "@/lib/rollup/accountMemory";
 import { formatClockTime, formatDecimal } from "@/lib/format";
 import { userMessageLine } from "@/lib/userMessage";
-import { priceDecimalsOf, sizeDecimalsOf } from "@/lib/market-data/precision";
+import { priceDecimalsOf, shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { positionEntryEstimate } from "@/lib/trading/entryEstimate";
 
 /**
@@ -124,7 +125,7 @@ function sessionKey(owner: string, market: string): string {
 export function Terminal() {
   useReportFunModeAtLoad();
   const store = useSharedMarketDataStore();
-  const [chosenMarketId, setChosenMarketId] = useState<string>(MARKET_IDS[0]);
+  const [chosenMarketId, setChosenMarketId] = useState<string | null>(null);
   const allData = useMarketDataState(store);
   // Only the perpetual is launched on mainnet: spot markets are not listed at all.
   const data = useMemo(
@@ -134,12 +135,7 @@ export function Terminal() {
         : { ...allData, markets: allData.markets.filter((item) => item.kind === "perp") },
     [allData],
   );
-  // A deployment may list fewer markets than this build knows: once the
-  // list has loaded, a choice it does not hold falls back to its first.
-  const selectedMarketId =
-    data.markets.length > 0 && !data.markets.some((item) => item.id === chosenMarketId)
-      ? data.markets[0].id
-      : chosenMarketId;
+  const selectedMarketId = pickSelectedMarket(data.markets, chosenMarketId);
   useMarketDataConnection(store, env.simUrl, env.simWsUrl, selectedMarketId, CANDLE_INTERVAL);
   const now = useNow();
   const isDesktop = useMediaQuery("(min-width: 900px)");
@@ -213,6 +209,17 @@ export function Terminal() {
   }, [trading.client.mode]);
   const deployment = trading.sessionDeployment ?? fetchedDeployment;
   const network = deployment?.network ?? (mainnet ? "mainnet" : "localnet");
+  const viewOnlyIds = useMemo<ReadonlySet<string>>(
+    () =>
+      new Set(
+        trading.client.mode === "rollup"
+          ? data.markets
+              .filter((item) => tradableHere(item.id, deployment) === false)
+              .map((item) => item.id)
+          : [],
+      ),
+    [data.markets, deployment, trading.client.mode],
+  );
 
   // One session per market, not one session total: switching markets must
   // not erase what happened in another one (second design review, item 5).
@@ -549,7 +556,7 @@ export function Terminal() {
         kind: settings.kind,
         baseUnit: trading.state.spotAssets?.[hold.market]?.base ?? settings.base,
         quoteUnit: quoteSymbol,
-        priceDecimals: priceDecimalsOf(settings),
+        priceDecimals: shownPriceDecimals(settings),
         sizeDecimals: sizeDecimalsOf(settings),
       };
       const key = sessionKey(holder, hold.market);
@@ -937,6 +944,7 @@ export function Terminal() {
       limitsState={trading.marketLimitsState}
       exposureUnreadable={trading.state.exposureUnreadable === true}
       tradingPaused={tradingPaused}
+      viewOnly={viewOnlyIds.has(market.id)}
       onFund={() => trading.fund()}
       onRequestDeposit={FundsSection && !tradingAway ? () => requestDeposit("ticket") : null}
       grantAlreadyUsed={trading.grantUsed}
@@ -1077,6 +1085,7 @@ export function Terminal() {
       markets={data.markets}
       selectedMarketId={selectedMarketId}
       onSelectMarket={setChosenMarketId}
+      viewOnlyIds={viewOnlyIds}
       stats={data.stats}
       network={network}
       clientDurationMs={clientDurationMs}
@@ -1093,6 +1102,7 @@ export function Terminal() {
       markets={data.markets}
       selectedMarketId={selectedMarketId}
       onSelectMarket={setChosenMarketId}
+      viewOnlyIds={viewOnlyIds}
       phoneView={phoneView}
       onPhoneViewChange={choosePhoneView}
       orderEntry={orderEntry}

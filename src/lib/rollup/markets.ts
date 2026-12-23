@@ -33,6 +33,19 @@ export function pinnedBaseDecimals(symbol: string): number | null {
   return PINNED_MARKETS[symbol]?.baseDecimals ?? null;
 }
 
+/**
+ * Whether a listed market can be traded through the rollup: this build pins
+ * it and the deployment description (already narrowed to the pinned market
+ * ids on mainnet) names it. Null while the description has not loaded, so a
+ * pinned market is not called view only before anyone knows. A market that
+ * fails this is still listed and charted; only its orders are refused.
+ */
+export function tradableHere(symbol: string, deployment: PublicDeployment | null): boolean | null {
+  if (pinnedBaseDecimals(symbol) === null) return false;
+  if (deployment === null) return null;
+  return deployment.markets.some((market) => market.symbol === symbol);
+}
+
 const sameSymbol = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
 const oneOf = (symbol: string, symbols: readonly string[]) =>
   symbols.some((pinned) => sameSymbol(symbol, pinned));

@@ -122,8 +122,9 @@ function distanceError(price: bigint, mark: bigint): OrderFieldError | null {
  * refused. `allowStaleMark` lets a stale mark through (the distance check
  * still runs against it) for an order the venue accepts without a fresh price.
  * Once the market account's own `limits` are known, the order must also meet
- * its minimum size and value, and a bid or ask (when `side` is given) must
- * sit inside its crossing band.
+ * its minimum size, and a bid or ask (when `side` is given) must sit inside
+ * its crossing band. The order's value must meet `minimumOrderValue`, from
+ * the market list or those limits, whichever is known.
  */
 export function validateOrder(
   input: Pick<NewOrderInput, "price" | "size"> & { side?: Side },
@@ -134,6 +135,7 @@ export function validateOrder(
   limits?: Pick<MarketLimits, "bandBps" | "minSize" | "minNotional">,
 ): OrderValidationResult {
   const errors: OrderValidationResult["errors"] = {};
+  const minimumValue = minimumOrderValue(market, limits);
 
   const quantityText = input.size?.trim();
   if (!quantityText) {
@@ -154,7 +156,10 @@ export function validateOrder(
       errors.quantity = "quantityNotMultipleOfLot";
     } else if (quantity < minimum) {
       errors.quantity = "quantityBelowMinimum";
-    } else if (limits && orderValueBelowMinimum(quantity, input.price, limits.minNotional)) {
+    } else if (
+      minimumValue !== null &&
+      orderValueBelowMinimum(quantity, input.price, minimumValue)
+    ) {
       errors.quantity = "notionalBelowMinimum";
     }
   }
@@ -187,6 +192,33 @@ export function validateOrder(
   }
 
   return { valid: Object.keys(errors).length === 0, errors };
+}
+
+function readableAmount(text: string): bigint | null {
+  try {
+    return toFixedPoint(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The smallest order value the market takes, in its quote asset: the larger
+ * of the minimum the market list states and the one its account states, or
+ * null when neither is known (or readable), when no value is enforced here.
+ */
+export function minimumOrderValue(
+  market: Pick<MarketInfo, "minOrderNotional">,
+  limits?: Pick<MarketLimits, "minNotional">,
+): string | null {
+  let largest: { text: string; value: bigint } | null = null;
+  for (const text of [market.minOrderNotional, limits?.minNotional]) {
+    const value = text === undefined ? null : readableAmount(text);
+    if (text !== undefined && value !== null && (largest === null || value > largest.value)) {
+      largest = { text, value };
+    }
+  }
+  return largest?.text ?? null;
 }
 
 /** Whether price times size falls under the market's minimum order value; an unreadable price is left to the price check. */
@@ -225,7 +257,7 @@ export function describeFieldError(
     case "quantityBelowMinimum":
       return `Minimum order is ${plainNumber(limits ? limits.minSize : market.lotSize)} ${market.base}.`;
     case "notionalBelowMinimum":
-      return `Minimum order value is ${plainNumber(limits?.minNotional ?? "0")} ${market.quote}. Raise the size or the price.`;
+      return `Minimum order value is ${plainNumber(minimumOrderValue(market, limits) ?? "0")} ${market.quote}. Raise the size or the price.`;
     case "bidAboveBand":
       return `A buy can be at most ${bandPercent} above the mark price.`;
     case "askBelowBand":

@@ -14,8 +14,10 @@ async function control(name: string): Promise<void> {
 }
 
 export const fakeSim = {
-  /** Back to three fresh markets, no traders, nothing recorded. */
+  /** Back to the markets the server started with (three, by default), fresh, no traders, nothing recorded. */
   reset: () => control("reset"),
+  /** Lists eleven perpetuals with every listing field (group, name, decimals, minimum, session), one of them closed. */
+  allMarkets: () => control("markets/all"),
   /** Closes every open websocket and refuses new ones, until reconnect(). */
   disconnect: () => control("disconnect"),
   reconnect: () => control("reconnect"),

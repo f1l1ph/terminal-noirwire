@@ -2,12 +2,12 @@
 
 import type { ReactNode } from "react";
 import type { Candle, MarketInfo, PublicFill, StatsResponse } from "@/lib/market-data/types";
-import { marketDisplayName } from "@/lib/market-data/displayName";
-import { priceDecimalsOf, sizeDecimalsOf } from "@/lib/market-data/precision";
+import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import type { LimitLine } from "@/lib/trading/limitLine";
 import type { useTrading } from "@/lib/trading/useTrading";
 import { MarketChart } from "@/components/MarketChart";
 import { PriceHeadline } from "@/components/MarketContextBar";
+import { MarketMenu } from "@/components/MarketMenu";
 import { PublicTape } from "@/components/PublicTape";
 import { PublicView } from "@/components/PublicView";
 import { VenuePulse } from "@/components/VenuePulse";
@@ -27,6 +27,7 @@ export function PhoneLayout({
   markets,
   selectedMarketId,
   onSelectMarket,
+  viewOnlyIds,
   phoneView,
   onPhoneViewChange,
   orderEntry,
@@ -54,6 +55,8 @@ export function PhoneLayout({
   markets: MarketInfo[];
   selectedMarketId: string;
   onSelectMarket: (market: string) => void;
+  /** Listed markets this terminal shows but cannot trade here. */
+  viewOnlyIds?: ReadonlySet<string>;
   phoneView: PhoneView;
   onPhoneViewChange: (view: PhoneView) => void;
   mainnet: boolean;
@@ -101,7 +104,7 @@ export function PhoneLayout({
     <>
       <PublicTape
         fills={tape}
-        priceDecimals={market ? priceDecimalsOf(market) : 2}
+        priceDecimals={market ? shownPriceDecimals(market) : 2}
         sizeDecimals={market ? sizeDecimalsOf(market) : 4}
         ownSequences={ownSequences}
       />
@@ -113,33 +116,19 @@ export function PhoneLayout({
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
       {/* The sticky bar: market, price, change and its age, always visible. */}
       <div className="bg-surface border-line-subtle rounded-panel sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 px-3 py-2">
-        <span className="text-ink-strong text-[13px] font-medium">
-          {marketDisplayName(market?.id ?? "")}
-        </span>
+        <MarketMenu
+          market={market}
+          markets={markets}
+          selectedMark={mark}
+          onSelect={onSelectMarket}
+          now={now}
+          viewOnlyIds={viewOnlyIds}
+          placement="sheet"
+        />
         <div className="min-w-0 [&>div]:items-end [&>div>span:last-child]:justify-end">
           <PriceHeadline market={market} mark={mark} now={now} size="compact" />
         </div>
       </div>
-      {/* One compact market selector: a single row of chips, not the full desktop watchlist. */}
-      {!mainnet && (
-        <div className="flex gap-1.5 overflow-x-auto" role="group" aria-label="Markets">
-          {markets.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={item.id === selectedMarketId}
-              onClick={() => onSelectMarket(item.id)}
-              className={`rounded-tile min-h-9 shrink-0 px-3 text-[12px] ${
-                item.id === selectedMarketId
-                  ? "bg-elevated text-ink-strong"
-                  : "border-line text-dim border"
-              }`}
-            >
-              {item.id}
-            </button>
-          ))}
-        </div>
-      )}
       <div className="flex gap-2" role="group" aria-label="View">
         {views.map((view) => (
           <button

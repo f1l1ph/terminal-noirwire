@@ -15,8 +15,6 @@ import { z } from "zod";
  * docs/BUILD-NOTES.md, "How 'yours' is recognised."
  */
 
-export const MARKET_IDS = ["NSOL-PERP", "NNVDA-PERP", "NSOL-NUSD"] as const;
-
 export const marketKindSchema = z.enum(["perp", "spot"]);
 export type MarketKind = z.infer<typeof marketKindSchema>;
 
@@ -36,6 +34,24 @@ export const orderStatusSchema = z.enum([
 ]);
 export type OrderStatus = z.infer<typeof orderStatusSchema>;
 
+/** The headings a markets list groups by, in the order it shows them. */
+export const MARKET_GROUPS = ["crypto", "stock", "index", "metal"] as const;
+export type MarketGroup = (typeof MARKET_GROUPS)[number];
+
+/** Whether a market is inside its trading session, and when that next flips (null: never, or not known). */
+export const marketSessionSchema = z.object({
+  open: z.boolean(),
+  nextChangeAtMs: z.number().nullable(),
+});
+export type MarketSession = z.infer<typeof marketSessionSchema>;
+
+/**
+ * `group`, `name`, `priceDecimals`, `minOrderNotional` and `session` are
+ * newer than the rest: a service that predates them sends none, and every
+ * reader then does what it did without them. `group` stays a plain string so
+ * a group this build does not know yet lists the market instead of refusing
+ * the whole answer.
+ */
 export const marketInfoSchema = z.object({
   id: z.string(),
   kind: marketKindSchema,
@@ -49,6 +65,11 @@ export const marketInfoSchema = z.object({
   change24hPercent: z.number().nullable(),
   volume24h: z.string(),
   openInterest: z.string().nullable(),
+  group: z.string().optional(),
+  name: z.string().optional(),
+  priceDecimals: z.number().int().min(0).max(18).optional(),
+  minOrderNotional: z.string().optional(),
+  session: marketSessionSchema.optional(),
 });
 export type MarketInfo = z.infer<typeof marketInfoSchema>;
 

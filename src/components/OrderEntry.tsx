@@ -11,7 +11,7 @@ import {
   UNAVAILABLE,
 } from "@/lib/format";
 import { ageMs, isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
-import { priceDecimalsOf, sizeDecimalsOf } from "@/lib/market-data/precision";
+import { priceDecimalsOf, shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import type { MarketInfo } from "@/lib/market-data/types";
 import { isMainnetBuild } from "@/lib/network";
 import { browserLocalStorage } from "@/lib/wallet";
@@ -43,10 +43,12 @@ import { displayOrderCost, estimateOrderCost } from "@/lib/trading/risk";
 import {
   orderFunds,
   keptSettingsBlock,
+  marketOrdersBlock,
   staleMarkBlocks,
   staleReduceOnlyNotice,
   unknownCollateralBlocks,
 } from "@/lib/trading/sizing";
+import { sessionAt } from "@/lib/market-data/session";
 import {
   amountForPercent,
   displayBase,
@@ -122,6 +124,11 @@ const GOOD_FOR_OPTIONS = [
 /** How long a reason must stay on screen before it counts, so a reason that flashes while typing is not counted. */
 const BLOCK_SETTLED_MS = 2_000;
 
+/** The later of the time the form last rendered at and the clock now, for a check made when an order is sent. */
+function clockNow(rendered: number): number {
+  return Math.max(rendered, Date.now());
+}
+
 type ReasonTone = "neutral" | "warning" | "error";
 
 const REASON_TONE_CLASS: Record<ReasonTone, string> = {
@@ -192,6 +199,7 @@ export function OrderEntry({
   limitsState = "ready",
   exposureUnreadable = false,
   tradingPaused = false,
+  viewOnly = false,
   onLimitLineChange,
   onRequestDeposit = null,
 }: {
@@ -274,6 +282,8 @@ export function OrderEntry({
   exposureUnreadable?: boolean;
   /** The market maker has no quotes up: only an order that can rest is accepted, and the ticket says so. Null when trading is not known to be paused. */
   tradingPaused?: boolean;
+  /** The market is listed and charted here but cannot be traded through this terminal: no order is sent, and the ticket says so. */
+  viewOnly?: boolean;
 }) {
   const mainnet = isMainnetBuild();
   const testCopy = mainnet ? null : TEST_ONLY_COPY;
@@ -333,6 +343,7 @@ export function OrderEntry({
   }, [prefillRequest, market]);
 
   const priceDecimals = market ? priceDecimalsOf(market) : 2;
+  const shownDecimals = market ? shownPriceDecimals(market) : 2;
   const sizeDecimals = market ? sizeDecimalsOf(market) : 4;
 
   const defaultBoundPrice = useMemo(() => {
@@ -525,7 +536,7 @@ export function OrderEntry({
     }
   }, [market, referencePrice, quantityText, side, isPerp, limits]);
 
-  const estimateDisplay = market && estimate ? displayOrderCost(estimate, priceDecimals) : null;
+  const estimateDisplay = market && estimate ? displayOrderCost(estimate, shownDecimals) : null;
 
   const markPrice = mark?.price;
   const funds = useMemo(() => {
@@ -576,17 +587,29 @@ export function OrderEntry({
     reduceOnlyGrows: funds?.reduceOnlyGrows,
   });
   /** A reduce-only order for the whole position is sent lifted to the market's minimums, which the program trims back to the position, so a small position is not held to them. */
-  function limitsForOrder(size: string, reduceOnlyOrder: boolean | undefined) {
-    if (!limits || !isPerp || !reduceOnlyOrder || !position) return limits;
+  function closesWholePosition(size: string, reduceOnlyOrder: boolean | undefined): boolean {
+    if (!isPerp || !reduceOnlyOrder || !position) return false;
     const held = fixedPointOrZero(withoutSign(position.size));
-    const closesWhole = held > 0n && fixedPointOrZero(size) >= held;
-    return closesWhole ? { ...limits, minSize: "0", minNotional: "0" } : limits;
+    return held > 0n && fixedPointOrZero(size) >= held;
+  }
+  function limitsForOrder(size: string, reduceOnlyOrder: boolean | undefined) {
+    if (!limits || !closesWholePosition(size, reduceOnlyOrder)) return limits;
+    return { ...limits, minSize: "0", minNotional: "0" };
+  }
+  function marketForOrder(
+    current: MarketInfo,
+    size: string,
+    reduceOnlyOrder: boolean | undefined,
+  ): MarketInfo {
+    return closesWholePosition(size, reduceOnlyOrder)
+      ? { ...current, minOrderNotional: undefined }
+      : current;
   }
   const validation =
     market && draft
       ? validateOrder(
           draft,
-          market,
+          marketForOrder(market, draft.size, draft.reduceOnly),
           mark,
           now,
           staleMarkAllowed,
@@ -635,7 +658,7 @@ export function OrderEntry({
           ? [
               {
                 label: side === "buy" ? "Fills up to" : "Fills down to",
-                value: `${formatDecimal(priceText, priceDecimals)} ${quoteUnit}`.trim(),
+                value: `${formatDecimal(priceText, shownDecimals)} ${quoteUnit}`.trim(),
               },
             ]
           : []),
@@ -653,7 +676,7 @@ export function OrderEntry({
           quantity: quantityText,
           entryPrice: referencePrice,
           collateral: collateral ? collateral.total : availableQuote,
-          priceDecimals,
+          priceDecimals: shownDecimals,
           takerFeeBps: limits?.takerFeeBps,
           maintenanceBps: limits?.mmBps,
         })
@@ -684,6 +707,9 @@ export function OrderEntry({
   const closesOpenPosition =
     isPerp && ((side === "sell" && openSize > 0) || (side === "buy" && openSize < 0));
   const limitsBlock = limitsGate(mainnet, limits, limitsState);
+  const marketBlock = market
+    ? marketOrdersBlock({ viewOnly, session: sessionAt(market, now), now })
+    : null;
   const availableBlocks = unknownCollateralBlocks({
     availableUnknown,
     isPerp,
@@ -720,6 +746,7 @@ export function OrderEntry({
 
   const canSubmit =
     hasWallet &&
+    !marketBlock &&
     !gate &&
     !accountUnknown &&
     !availableBlocks &&
@@ -738,6 +765,7 @@ export function OrderEntry({
 
   const confirmBlocker = (() => {
     if (!market) return null;
+    if (marketBlock) return marketBlock;
     if (gate) return tradeGateLabel(gate);
     if (unknownHold) return "An earlier order may have reached the venue. Check it first.";
     if (accountUnknown) return "Your account could not be read, so this order cannot be placed.";
@@ -765,7 +793,7 @@ export function OrderEntry({
   /** The one line that says why the order button is off, only while the form itself is what is missing. */
   const reason: { text: string; tone: ReasonTone; code: OrderBlockReason | null } | null = (() => {
     if (!market || !validation) return null;
-    if (!hasWallet || gate || accountUnknown) return null;
+    if (marketBlock || !hasWallet || gate || accountUnknown) return null;
     if (limitsBlock) {
       return {
         text: limitsGateText(limitsBlock),
@@ -899,7 +927,7 @@ export function OrderEntry({
         kind: market.kind,
         baseUnit,
         quoteUnit,
-        priceDecimals,
+        priceDecimals: shownDecimals,
         sizeDecimals,
       },
       markPrice: mark.price,
@@ -1000,14 +1028,14 @@ export function OrderEntry({
     // The full check again, on the frozen order and the mark as it is now.
     const recheck = validateOrder(
       order.draft,
-      market,
+      marketForOrder(market, order.draft.size, order.draft.reduceOnly),
       mark,
       now,
       staleMarkAllowed,
       limitsForOrder(order.draft.size, order.draft.reduceOnly),
     );
     const marginExpired = unknownCollateralBlocks({
-      availableUnknown: isPerp && isAvailableUnknown(collateral, Math.max(now, Date.now())),
+      availableUnknown: isPerp && isAvailableUnknown(collateral, clockNow(now)),
       isPerp,
       reduceOnly: order.draft.reduceOnly === true,
       reduceOnlyGrows: funds?.reduceOnlyGrows,
@@ -1161,6 +1189,10 @@ export function OrderEntry({
     primaryLabel = action.label;
     primaryClass = action.disabled ? btnGhost : btnPrimary;
     primaryDisabled = action.disabled;
+  } else if (marketBlock) {
+    primaryLabel = viewOnly ? "View only" : "Market closed";
+    primaryClass = btnGhost;
+    primaryDisabled = true;
   } else if (gate) {
     primaryLabel = tradeGateLabel(gate);
     primaryClass = btnGhost;
@@ -1254,6 +1286,15 @@ export function OrderEntry({
           <option value="limit">Limit</option>
         </select>
       </div>
+
+      {marketBlock && (
+        <p
+          role="status"
+          className={`${viewOnly ? "text-dim" : "text-warning"} bg-surface-raised rounded-tile p-2 text-[12px]`}
+        >
+          {marketBlock}
+        </p>
+      )}
 
       {tradingPaused && (
         <div role="status" className="text-warning bg-surface-raised rounded-tile p-2 text-[12px]">
@@ -1377,7 +1418,7 @@ export function OrderEntry({
           {liquidation && (
             <p className="text-dim tnum mt-2 text-[12px]">
               {liquidation.kind === "price"
-                ? `Liquidates near ${formatDecimal(liquidation.price, priceDecimals)} ${quoteUnit} (est.)`
+                ? `Liquidates near ${formatDecimal(liquidation.price, shownDecimals)} ${quoteUnit} (est.)`
                 : "No liquidation price at this size (est.)"}
             </p>
           )}
@@ -1556,7 +1597,7 @@ export function OrderEntry({
           isPerp={isPerp}
           makersListed={makersListed}
           sizeDecimals={sizeDecimals}
-          priceDecimals={priceDecimals}
+          priceDecimals={shownDecimals}
           baseName={baseName}
           quoteUnit={quoteUnit}
           reviewInvalid={reviewInvalid}

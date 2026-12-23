@@ -50,7 +50,7 @@ export function DesktopWorkspace({
 }) {
   return (
     <>
-      <div className="shrink-0">
+      <div className="relative z-20 shrink-0">
         <MarketContextBar
           market={panelData.market}
           mark={panelData.mark}
@@ -58,6 +58,9 @@ export function DesktopWorkspace({
           quoteSymbol={quoteSymbol}
           takerFeeBps={takerFeeBps}
           wizard={wizard}
+          markets={panelData.markets}
+          onSelectMarket={panelData.onSelectMarket}
+          viewOnlyIds={panelData.viewOnlyIds}
         />
       </div>
       <TerminalPanelProvider value={panelData}>

@@ -1,14 +1,41 @@
 /**
- * Reference price history for the chart's backdrop: public SOL/USD candles
- * from Coinbase Exchange. Only the terminal's server route contacts it (so a
- * visitor's address and timing never reach a third party); the page reads
- * the route. It is outside data, so it is only ever drawn as a labelled
- * reference and every row is validated at both hops; one malformed row
- * rejects the whole response.
+ * Reference price history for the chart's backdrop: public candles from
+ * Coinbase Exchange, for the markets that have a product there. Only the
+ * terminal's server route contacts it (so a visitor's address and timing
+ * never reach a third party); the page reads the route. It is outside data,
+ * so it is only ever drawn as a labelled reference and every row is
+ * validated at both hops; one malformed row rejects the whole response.
  */
 
 const REFERENCE_ORIGIN = "https://api.exchange.coinbase.com";
-export const REFERENCE_LABEL = "SOL/USD reference price, Coinbase";
+
+/** The product the route asks for when no market is named. */
+export const DEFAULT_REFERENCE_PRODUCT = "SOL-USD";
+
+/**
+ * The Coinbase product each market's chart is backed by. A market not listed
+ * here has no reference: its chart shows the venue's own candles only, never
+ * another asset's history.
+ */
+const REFERENCE_PRODUCTS: Readonly<Record<string, string>> = {
+  "NSOL-PERP": "SOL-USD",
+  "NSOL-NUSD": "SOL-USD",
+  "NBTC-PERP": "BTC-USD",
+  "NETH-PERP": "ETH-USD",
+};
+
+export function referenceProductOf(marketId: string | undefined): string | null {
+  return marketId === undefined ? null : (REFERENCE_PRODUCTS[marketId] ?? null);
+}
+
+/** The pair as a trader reads it: SOL-USD is SOL/USD. */
+export function referencePair(product: string): string {
+  return product.replace("-", "/");
+}
+
+export function referenceLabel(product: string): string {
+  return `${referencePair(product)} reference price, Coinbase`;
+}
 
 /** A refreshed range is not fetched again within this window. */
 export const REFERENCE_REFRESH_MS = 60_000;
@@ -42,7 +69,11 @@ export interface ReferenceCandle {
 const MAX_CANDLES = 300;
 const MAX_PRICE = 1_000_000;
 
-export function referenceHistoryUrl(range: HistoryRange, nowMs: number): string {
+export function referenceHistoryUrl(
+  range: HistoryRange,
+  nowMs: number,
+  product: string = DEFAULT_REFERENCE_PRODUCT,
+): string {
   const { spanSec, granularitySec } = RANGE_SPECS[range];
   const end = new Date(Math.floor(nowMs / 1000) * 1000);
   const start = new Date(end.getTime() - spanSec * 1000);
@@ -51,7 +82,7 @@ export function referenceHistoryUrl(range: HistoryRange, nowMs: number): string 
     start: start.toISOString(),
     end: end.toISOString(),
   });
-  return `${REFERENCE_ORIGIN}/products/SOL-USD/candles?${query.toString()}`;
+  return `${REFERENCE_ORIGIN}/products/${product}/candles?${query.toString()}`;
 }
 
 function isPrice(value: unknown): value is number {
@@ -142,13 +173,21 @@ export function parseProxyCandles(
   return candles;
 }
 
+/** The route's query: the range, and the market whose reference to read when one is named. */
+function proxyQuery(range: HistoryRange, marketId: string | undefined): string {
+  return marketId === undefined
+    ? `range=${range}`
+    : `range=${range}&market=${encodeURIComponent(marketId)}`;
+}
+
 export async function fetchReferenceHistory(
   range: HistoryRange,
   signal?: AbortSignal,
   fetchImpl: typeof fetch = fetch,
   nowMs: number = Date.now(),
+  marketId?: string,
 ): Promise<ReferenceCandle[]> {
-  const response = await fetchImpl(`${REFERENCE_PROXY_PATH}?range=${range}`, {
+  const response = await fetchImpl(`${REFERENCE_PROXY_PATH}?${proxyQuery(range, marketId)}`, {
     signal,
     credentials: "omit",
   });

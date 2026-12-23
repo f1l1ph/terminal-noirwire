@@ -8,9 +8,19 @@ export function decimalPlaces(value: string): number {
   return fraction.length;
 }
 
-/** sim-noirwire's `/v1/markets` gives tick and lot size but no separate "decimals to display" field; this is derived from them. */
+/** The decimals of the market's tick: the precision an order's price is built, checked and sent at. */
 export function priceDecimalsOf(market: Pick<MarketInfo, "tickSize">): number {
   return decimalPlaces(market.tickSize);
+}
+
+/**
+ * The decimals a price of this market is shown with, wherever it is shown:
+ * the venue's own `priceDecimals` where it sends one, else the tick's. Never
+ * fewer than the tick's, so an order price (always on the tick) is shown
+ * exactly, never rounded. Order math keeps `priceDecimalsOf`.
+ */
+export function shownPriceDecimals(market: Pick<MarketInfo, "tickSize" | "priceDecimals">): number {
+  return Math.max(market.priceDecimals ?? 0, priceDecimalsOf(market));
 }
 
 export function sizeDecimalsOf(market: Pick<MarketInfo, "lotSize">): number {

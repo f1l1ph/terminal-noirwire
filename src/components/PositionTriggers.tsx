@@ -3,7 +3,7 @@
 import { useEffect, useId, useState } from "react";
 import { formatClockTime, formatDecimal, formatMoney } from "@/lib/format";
 import { marketDisplayName } from "@/lib/market-data/displayName";
-import { priceDecimalsOf, sizeDecimalsOf } from "@/lib/market-data/precision";
+import { priceDecimalsOf, shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import type { MarketInfo } from "@/lib/market-data/types";
 import { fromFixedPoint, withoutSign } from "@/lib/trading/decimal";
 import {
@@ -81,7 +81,7 @@ export function TriggerRow({
 
   const statuses = controls.statusesFor(position.market);
   const local = controls.localFor(position.market);
-  const priceDecimals = settings ? priceDecimalsOf(settings) : 2;
+  const priceDecimals = settings ? shownPriceDecimals(settings) : 2;
   const blockedNotice = controls.blocked;
   const unreadWhileBlocked = blockedNotice !== null && statuses === null;
   const lines = unreadWhileBlocked
@@ -228,6 +228,7 @@ export function TriggerEditor({
 }) {
   const long = positionIsLong(position.size);
   const priceDecimals = priceDecimalsOf(settings);
+  const shownDecimals = shownPriceDecimals(settings);
   const sizeDecimals = sizeDecimalsOf(settings);
   const heldSize = withoutSign(position.size);
   const statuses = controls.statusesFor(position.market);
@@ -351,8 +352,8 @@ export function TriggerEditor({
             </h2>
             <p className="tnum text-faint mt-1 text-[12px]">
               {long ? "Long" : "Short"} {formatDecimal(heldSize, sizeDecimals)} {settings.base} ·
-              Mark {mark !== null ? formatDecimal(mark, priceDecimals) : "unavailable"} · Break-even{" "}
-              {formatDecimal(position.entryPrice, priceDecimals)}
+              Mark {mark !== null ? formatDecimal(mark, shownDecimals) : "unavailable"} · Break-even{" "}
+              {formatDecimal(position.entryPrice, shownDecimals)}
             </p>
           </div>
 
@@ -583,7 +584,7 @@ export function TriggerEditor({
                     .filter((entry) => entry.worst !== null)
                     .map(
                       (entry) =>
-                        `${TRIGGER_SHORT[entry.kind]} worst price ${formatDecimal(entry.worst!, priceDecimals)}`,
+                        `${TRIGGER_SHORT[entry.kind]} worst price ${formatDecimal(entry.worst!, shownDecimals)}`,
                     )
                     .join(" · ") ||
                     "The worst price a trigger may fill at, set from its trigger price."}

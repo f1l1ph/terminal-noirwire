@@ -16,12 +16,11 @@ import {
 } from "dockview-react";
 import { useTerminalPanelData } from "@/components/panels/TerminalPanelContext";
 import { MarketSwitcher } from "@/components/MarketSwitcher";
-import { MarketHeader } from "@/components/MarketHeader";
 import { MarketChart } from "@/components/MarketChart";
 import { PublicTape } from "@/components/PublicTape";
 import { VenuePulse } from "@/components/VenuePulse";
 import { PublicView } from "@/components/PublicView";
-import { priceDecimalsOf, sizeDecimalsOf } from "@/lib/market-data/precision";
+import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { usePrivacyTools } from "@/components/hooks/usePrivacyTools";
 import { isMainnetBuild } from "@/lib/network";
 import {
@@ -98,6 +97,7 @@ function MarketsPanel() {
       selectedMark={data.mark}
       onSelect={data.onSelectMarket}
       now={data.now}
+      viewOnlyIds={data.viewOnlyIds}
     />
   );
 }
@@ -106,7 +106,6 @@ function ChartPanel() {
   const data = useTerminalPanelData();
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col gap-1 p-1">
-      {!isMainnetBuild() && <MarketHeader marketId={data.market?.id} />}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <MarketChart
           market={data.market}
@@ -129,7 +128,7 @@ function TapePanel() {
     <div className="flex h-full min-h-0 w-full flex-col">
       <PublicTape
         fills={data.tape}
-        priceDecimals={data.market ? priceDecimalsOf(data.market) : 2}
+        priceDecimals={data.market ? shownPriceDecimals(data.market) : 2}
         sizeDecimals={data.market ? sizeDecimalsOf(data.market) : 4}
         ownSequences={data.ownSequences}
         bordered={false}

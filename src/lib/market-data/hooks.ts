@@ -28,7 +28,9 @@ export function useMarketDataState(store: MarketDataStore): MarketDataState {
  * market per connection (`WS /v1/stream?market=`), so switching the
  * selected market closes the old socket and opens a new one; `stats`
  * messages go to every connected socket regardless of its market, so
- * nothing is lost across that reconnect.
+ * nothing is lost across that reconnect. The market comes from the list the
+ * service gives, so until that list (or a kept copy of it) is in, an empty
+ * `selectedMarket` asks for no market's data.
  */
 export function useMarketDataConnection(
   store: MarketDataStore,
@@ -53,6 +55,7 @@ export function useMarketDataConnection(
   }, [store, simUrl]);
 
   useEffect(() => {
+    if (!selectedMarket) return;
     let cancelled = false;
     const options = { isCancelled: () => cancelled, maxAttempts: SECONDARY_ATTEMPTS };
     void loadWithRetry(() => fetchTape(simUrl, selectedMarket), options).then((tape) => {
@@ -85,6 +88,7 @@ export function useMarketDataConnection(
   }, [store, simUrl]);
 
   useEffect(() => {
+    if (!selectedMarket) return;
     const url = `${simWsUrl}?market=${encodeURIComponent(selectedMarket)}`;
     const socket = new MarketSocket(
       url,

@@ -83,6 +83,7 @@ export function FunFixture({
         <main className="flex min-h-0 flex-1 flex-col gap-2 px-3 pb-2 sm:px-4">
           {wide && (
             <MarketBarFrame
+              market={<span className="text-ink-strong text-[13px] font-medium">SOL-PERP</span>}
               wizard={wizard}
               price={
                 <div className="flex flex-wrap items-baseline gap-x-3">
