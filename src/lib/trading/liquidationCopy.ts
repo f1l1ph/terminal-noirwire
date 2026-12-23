@@ -54,7 +54,8 @@ export function roomAdvice(room: Extract<LiquidationRoom, { kind: "known" }>): s
   return room.roomAtoms > 0n ? CLOSE_TO_LIQUIDATION : ADD_FUNDS_OR_REDUCE;
 }
 
-function percentOfBps(bps: bigint): string {
+/** Basis points as a percent with two decimals: 874 reads "8.74%". */
+export function percentOfBps(bps: bigint): string {
   const whole = (bps / 100n).toLocaleString("en-US");
   return `${whole}.${(bps % 100n).toString().padStart(2, "0")}%`;
 }

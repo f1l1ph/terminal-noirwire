@@ -1,0 +1,21 @@
+{
+  "updated": "2026-12-23",
+  "stocks": {
+    "NVDA": {
+      "releases": [],
+      "next": { "date": null, "confirmed": false, "source": null }
+    },
+    "TSLA": {
+      "releases": [],
+      "next": { "date": null, "confirmed": false, "source": null }
+    },
+    "AAPL": {
+      "releases": [],
+      "next": { "date": null, "confirmed": false, "source": null }
+    },
+    "GME": {
+      "releases": [],
+      "next": { "date": null, "confirmed": false, "source": null }
+    }
+  }
+}

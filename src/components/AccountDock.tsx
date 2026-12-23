@@ -15,10 +15,14 @@ import {
   positionSafeCut,
   unknownPositionRisks,
   type PositionRisk,
+  type SafeCut,
 } from "@/lib/trading/positionRisk";
 import type { LiquidationRoom } from "@/lib/trading/liquidationRoom";
 import { FUNDING_NOTE } from "@/lib/trading/liquidationCopy";
 import { PositionLiquidationHelp, RoomLine } from "@/components/LiquidationHelp";
+import { HoldingThroughClose } from "@/components/HoldingThroughClose";
+import { EARNINGS, earningsFor } from "@/lib/market-data/earnings";
+import { holdThroughClose } from "@/lib/trading/closeHold";
 import {
   formatClockTime,
   formatDecimal,
@@ -28,7 +32,6 @@ import {
 } from "@/lib/format";
 import { isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
 import { marketDisplayName } from "@/lib/market-data/displayName";
-import { closedPositionText, sessionAt } from "@/lib/market-data/session";
 import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { ASSUMED_TAKER_FEE_BPS, MAINTENANCE_MARGIN_BPS } from "@/lib/trading/risk";
 import type { OwnFillRecord } from "@/lib/trading/tags";
@@ -372,8 +375,28 @@ function PositionsTable({
           const sizeDecimals = position.sizeDecimals ?? (settings ? sizeDecimalsOf(settings) : 4);
           const mark = marksByMarket[position.market] ?? null;
           const markUsable = mark && !isStale(mark.time, now, STALE_MARK_MS);
-          const session = settings ? sessionAt(settings, now) : null;
           const risk = risks?.get(position.market);
+          const earnings = earningsFor(EARNINGS, position.market);
+          const hold = settings
+            ? holdThroughClose({
+                market: settings,
+                earnings,
+                move: risk?.move ?? { kind: "unknown" },
+                now,
+              })
+            : null;
+          const safeCutFor = (percent: number): SafeCut =>
+            exposureUnreadable
+              ? { kind: "unknown" }
+              : positionSafeCut(
+                  open,
+                  collateral?.total ?? null,
+                  markOf,
+                  position.market,
+                  percent,
+                  limits.get(position.market),
+                  settings,
+                );
           const unrealised = risks
             ? risk?.pnlAtoms == null
               ? null
@@ -454,11 +477,6 @@ function PositionsTable({
                   </span>
                 </span>
               </div>
-              {session && !session.open && (
-                <p role="status" className="text-warning mt-2 text-[12px]">
-                  {closedPositionText(session.opensAtMs, now)}
-                </p>
-              )}
               <dl className="tnum mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px] sm:grid-cols-4">
                 <PositionStat
                   label={risks ? "Break-even" : "Entry"}
@@ -503,20 +521,19 @@ function PositionsTable({
                 <PositionLiquidationHelp
                   move={risk.move}
                   level={room?.kind === "known" ? room.level : null}
-                  safeCutFor={(percent) =>
-                    exposureUnreadable
-                      ? { kind: "unknown" }
-                      : positionSafeCut(
-                          open,
-                          collateral?.total ?? null,
-                          markOf,
-                          position.market,
-                          percent,
-                          limits.get(position.market),
-                          settings,
-                        )
-                  }
+                  safeCutFor={safeCutFor}
                   onReduceBy={(cut) => onReduce(position, cut)}
+                />
+              )}
+              {hold && (
+                <HoldingThroughClose
+                  hold={hold}
+                  marketName={settings?.name}
+                  earnings={earnings}
+                  now={now}
+                  safeCutFor={safeCutFor}
+                  onReduceBy={(cut) => onReduce(position, cut)}
+                  onClose={() => onClose(position)}
                 />
               )}
               {triggers && (

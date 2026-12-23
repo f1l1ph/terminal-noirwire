@@ -77,7 +77,7 @@ export function SafeCutAction({
   onReduceBy,
 }: {
   cut: SafeCut;
-  percent: SafeMovePercent;
+  percent: number;
   onReduceBy: (size: string) => void;
 }) {
   switch (cut.kind) {

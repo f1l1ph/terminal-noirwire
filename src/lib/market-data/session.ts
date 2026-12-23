@@ -60,9 +60,3 @@ export function closesSoonAt(market: Pick<MarketInfo, "session">, now: number): 
 export function closingSoonTicketText(closesAtMs: number, now: number): string {
   return `This market closes at ${opensAtText(closesAtMs, now)}. You will not be able to trade it until it reopens.`;
 }
-
-/** A held position's line while its market is closed. */
-export function closedPositionText(opensAtMs: number | null, now: number): string {
-  const until = opensAtMs === null ? "" : ` until ${opensAtText(opensAtMs, now)}`;
-  return `Market closed${until}. You can close or change this position once it reopens.`;
-}

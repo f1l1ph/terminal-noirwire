@@ -49,6 +49,8 @@ import {
   unknownCollateralBlocks,
 } from "@/lib/trading/sizing";
 import { closesSoonAt, closingSoonTicketText, sessionAt } from "@/lib/market-data/session";
+import { EARNINGS, earningsFor } from "@/lib/market-data/earnings";
+import { ticketEarningsNotice } from "@/lib/trading/closeHoldCopy";
 import {
   amountForPercent,
   displayBase,
@@ -747,6 +749,10 @@ export function OrderEntry({
     ? marketOrdersBlock({ viewOnly, session: sessionAt(market, now), now })
     : null;
   const closesSoon = market && !marketBlock ? closesSoonAt(market, now) : null;
+  const earningsNotice =
+    market && !marketBlock && isPerp && !reduceOnly && !closesOpenPosition
+      ? ticketEarningsNotice(market, earningsFor(EARNINGS, market.id), now)
+      : null;
   const availableBlocks = unknownCollateralBlocks({
     availableUnknown,
     isPerp,
@@ -1349,6 +1355,12 @@ export function OrderEntry({
       {closesSoon !== null && (
         <p role="status" className="text-warning bg-surface-raised rounded-tile p-2 text-[12px]">
           {closingSoonTicketText(closesSoon, now)}
+        </p>
+      )}
+
+      {earningsNotice !== null && (
+        <p role="status" className="text-warning bg-surface-raised rounded-tile p-2 text-[12px]">
+          {earningsNotice}
         </p>
       )}
 
