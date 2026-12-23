@@ -163,6 +163,9 @@ const CURVE_STEP_BPS = 5;
 /** When every listed session changes next: a few whole hours after the markets were seeded, until `POST /__control/sessions/closing` brings it to ten minutes away. */
 let sessionChangeAtMs = 0;
 const SESSION_CLOSING_IN_MS = 10 * 60_000;
+/** How long after that change each session flips back, like a stock's: an open market reopens after a weekend, a closed one closes again after a trading week. */
+const SESSION_CLOSED_FOR_MS = 48 * 3_600_000;
+const SESSION_OPEN_FOR_MS = 120 * 3_600_000;
 
 interface MarketState {
   markPrice: number;
@@ -386,6 +389,11 @@ function marketInfoPayload(market: MarketConfig): MarketInfo {
       session: {
         open: market.listing.session !== "closed",
         nextChangeAtMs: market.listing.session === "always" ? null : sessionChangeAtMs,
+        followingChangeAtMs:
+          market.listing.session === "always"
+            ? null
+            : sessionChangeAtMs +
+              (market.listing.session === "open" ? SESSION_CLOSED_FOR_MS : SESSION_OPEN_FOR_MS),
       },
     }),
   };

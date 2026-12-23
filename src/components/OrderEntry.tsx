@@ -50,7 +50,8 @@ import {
 } from "@/lib/trading/sizing";
 import { closesSoonAt, closingSoonTicketText, sessionAt } from "@/lib/market-data/session";
 import { EARNINGS, earningsFor } from "@/lib/market-data/earnings";
-import { ticketEarningsNotice } from "@/lib/trading/closeHoldCopy";
+import { earningsAhead } from "@/lib/trading/earningsAhead";
+import { TicketEarningsNote } from "@/components/EarningsAhead";
 import {
   amountForPercent,
   displayBase,
@@ -749,9 +750,14 @@ export function OrderEntry({
     ? marketOrdersBlock({ viewOnly, session: sessionAt(market, now), now })
     : null;
   const closesSoon = market && !marketBlock ? closesSoonAt(market, now) : null;
-  const earningsNotice =
+  const earningsNote =
     market && !marketBlock && isPerp && !reduceOnly && !closesOpenPosition
-      ? ticketEarningsNotice(market, earningsFor(EARNINGS, market.id), now)
+      ? earningsAhead({
+          market,
+          earnings: earningsFor(EARNINGS, market.id),
+          move: { kind: "unknown" },
+          now,
+        })
       : null;
   const availableBlocks = unknownCollateralBlocks({
     availableUnknown,
@@ -1358,10 +1364,8 @@ export function OrderEntry({
         </p>
       )}
 
-      {earningsNotice !== null && (
-        <p role="status" className="text-warning bg-surface-raised rounded-tile p-2 text-[12px]">
-          {earningsNotice}
-        </p>
+      {earningsNote !== null && (
+        <TicketEarningsNote ahead={earningsNote} marketName={market.name} />
       )}
 
       {tradingPaused && (

@@ -21,8 +21,11 @@ import type { LiquidationRoom } from "@/lib/trading/liquidationRoom";
 import { FUNDING_NOTE } from "@/lib/trading/liquidationCopy";
 import { PositionLiquidationHelp, RoomLine } from "@/components/LiquidationHelp";
 import { HoldingThroughClose } from "@/components/HoldingThroughClose";
+import { EarningsAhead } from "@/components/EarningsAhead";
 import { EARNINGS, earningsFor } from "@/lib/market-data/earnings";
+import { sessionAt } from "@/lib/market-data/session";
 import { holdThroughClose } from "@/lib/trading/closeHold";
+import { earningsAhead } from "@/lib/trading/earningsAhead";
 import {
   formatClockTime,
   formatDecimal,
@@ -376,11 +379,11 @@ function PositionsTable({
           const mark = marksByMarket[position.market] ?? null;
           const markUsable = mark && !isStale(mark.time, now, STALE_MARK_MS);
           const risk = risks?.get(position.market);
-          const earnings = earningsFor(EARNINGS, position.market);
-          const hold = settings
-            ? holdThroughClose({
+          const closure = settings ? holdThroughClose({ market: settings, now }) : null;
+          const ahead = settings
+            ? earningsAhead({
                 market: settings,
-                earnings,
+                earnings: earningsFor(EARNINGS, position.market),
                 move: risk?.move ?? { kind: "unknown" },
                 now,
               })
@@ -525,15 +528,14 @@ function PositionsTable({
                   onReduceBy={(cut) => onReduce(position, cut)}
                 />
               )}
-              {hold && (
-                <HoldingThroughClose
-                  hold={hold}
-                  marketName={settings?.name}
-                  earnings={earnings}
-                  now={now}
+              {closure && <HoldingThroughClose closure={closure} now={now} />}
+              {ahead && settings && (
+                <EarningsAhead
+                  ahead={ahead}
+                  marketName={settings.name}
+                  tradable={sessionAt(settings, now).open}
                   safeCutFor={safeCutFor}
                   onReduceBy={(cut) => onReduce(position, cut)}
-                  onClose={() => onClose(position)}
                 />
               )}
               {triggers && (

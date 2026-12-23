@@ -7,18 +7,40 @@ const DAY_MS = 24 * 60 * 60_000;
 /**
  * Whether a market is inside its trading session at `now`, from the session
  * the venue listed it with. A market listed without one is open, as every
- * market was before sessions existed. One change the list announced that has
- * since come is taken as made: a closed market past its opening time reads
- * open, and an open one past its closing time reads closed with no known
- * opening time, never open, until a fresh list says when it opens. The list is
- * asked for again soon after each announced change (`followMarketList`).
+ * market was before sessions existed. The changes the list announced that
+ * have since come are taken as made: a closed market past its opening time
+ * reads open, and an open one past its closing time reads closed until the
+ * reopening the list names, or with no known opening time when it names
+ * none, never open, until a fresh list says when it opens. The list is asked
+ * for again soon after each announced change (`followMarketList`).
  */
 export function sessionAt(market: Pick<MarketInfo, "session">, now: number): SessionNow {
   const session = market.session;
   if (!session) return { open: true };
-  const changed = session.nextChangeAtMs !== null && now >= session.nextChangeAtMs;
-  if (session.open) return changed ? { open: false, opensAtMs: null } : { open: true };
-  return changed ? { open: true } : { open: false, opensAtMs: session.nextChangeAtMs };
+  const next = session.nextChangeAtMs;
+  const following = session.followingChangeAtMs ?? null;
+  if (next === null || now < next) {
+    return session.open ? { open: true } : { open: false, opensAtMs: next };
+  }
+  if (following === null || now < following) {
+    return session.open ? { open: false, opensAtMs: following } : { open: true };
+  }
+  return session.open ? { open: true } : { open: false, opensAtMs: null };
+}
+
+/**
+ * Whether a market trades at the instant `atMs`, as far as its listed
+ * session says: null past its next change when the list does not name the
+ * one after, since whether and when it flips back is then not known.
+ */
+export function openAt(market: Pick<MarketInfo, "session">, atMs: number): boolean | null {
+  const session = market.session;
+  const pastWhatIsNamed =
+    session !== undefined &&
+    session.nextChangeAtMs !== null &&
+    atMs >= session.nextChangeAtMs &&
+    (session.followingChangeAtMs ?? null) === null;
+  return pastWhatIsNamed ? null : sessionAt(market, atMs).open;
 }
 
 /** When a market opens or closes, in the trader's own time zone: the time alone today, with the weekday within the week, with the date beyond it. */

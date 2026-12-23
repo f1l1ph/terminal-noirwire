@@ -38,10 +38,16 @@ export type OrderStatus = z.infer<typeof orderStatusSchema>;
 export const MARKET_GROUPS = ["crypto", "stock", "index", "metal"] as const;
 export type MarketGroup = (typeof MARKET_GROUPS)[number];
 
-/** Whether a market is inside its trading session, and when that next flips (null: never, or not known). */
+/**
+ * Whether a market is inside its trading session, when that next flips
+ * (null: never, or not known), and when it flips back after that: for an
+ * open market, when it reopens after the coming close. A service that
+ * predates `followingChangeAtMs` sends none.
+ */
 export const marketSessionSchema = z.object({
   open: z.boolean(),
   nextChangeAtMs: z.number().nullable(),
+  followingChangeAtMs: z.number().nullable().optional(),
 });
 export type MarketSession = z.infer<typeof marketSessionSchema>;
 

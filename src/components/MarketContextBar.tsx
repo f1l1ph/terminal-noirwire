@@ -17,7 +17,11 @@ import {
 import { useReferenceHistory } from "@/lib/market-data/useReferenceHistory";
 import type { MarketInfo } from "@/lib/market-data/types";
 import { MarketMenu } from "@/components/MarketMenu";
+import { EarningsSources } from "@/components/EarningsSources";
 import { panel } from "@/components/ui/styles";
+import { EARNINGS, earningsFor, type MarketEarnings } from "@/lib/market-data/earnings";
+import { pastMovesOf } from "@/lib/trading/earningsAhead";
+import { pastMovesDetailsLine } from "@/lib/trading/earningsCopy";
 
 type Mark = { price: string; time: number } | null;
 
@@ -202,19 +206,29 @@ export function MarketContextBar({
       >
         Market details
       </button>
-      {showDetails && <MarketDetails market={market} funding={funding} />}
+      {showDetails && (
+        <MarketDetails
+          market={market}
+          funding={funding}
+          earnings={earningsFor(EARNINGS, market.id)}
+        />
+      )}
     </MarketBarFrame>
   );
 }
 
-/** What the bar's "Market details" opens: the market's tick and lot, and for a perpetual what funding is and what it may cost. */
+/** What the bar's "Market details" opens: the market's tick and lot, for a perpetual what funding is and what it may cost, and for a stock how far its past earnings moved it. */
 export function MarketDetails({
   market,
   funding,
+  earnings = null,
 }: {
   market: Pick<MarketInfo, "kind" | "tickSize" | "lotSize">;
   funding?: FundingTerms;
+  /** The company's earnings, for a market that follows one. */
+  earnings?: MarketEarnings | null;
 }) {
+  const pastMoves = earnings ? pastMovesOf(earnings) : null;
   return (
     <div className="bg-surface border-line-strong rounded-panel tnum absolute top-full right-4 z-10 mt-1 flex max-w-[320px] flex-col gap-1 border p-3 text-left text-[12px] shadow-lg">
       <span className="text-dim">Tick {market.tickSize}</span>
@@ -226,6 +240,12 @@ export function MarketDetails({
             {fundingExplanation(funding).join(" ")}
           </p>
         </>
+      )}
+      {earnings && pastMoves && (
+        <div className="border-line-subtle mt-1 border-t pt-2">
+          <p className="text-dim">{pastMovesDetailsLine(pastMoves)}</p>
+          <EarningsSources earnings={earnings} />
+        </div>
       )}
     </div>
   );

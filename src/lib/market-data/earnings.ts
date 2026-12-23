@@ -15,9 +15,11 @@ const source = z.url({ protocol: /^https$/ });
 /** A signed percent with at most two decimals, so each move is a whole number of basis points. */
 const movePercent = z.string().regex(/^-?\d{1,3}(\.\d{1,2})?$/);
 
+const timing = z.enum(["before-open", "after-close"]);
+
 const releaseSchema = z.object({
   date: day,
-  timing: z.enum(["before-open", "after-close"]),
+  timing,
   movePercent,
   sources: z.array(source).min(1),
 });
@@ -26,6 +28,8 @@ const stockSchema = z.object({
   releases: z.array(releaseSchema),
   next: z.object({
     date: day.nullable(),
+    /** Given once the company has announced it; until then its latest release's timing stands in. */
+    timing: timing.optional(),
     confirmed: z.boolean(),
     source: source.nullable(),
   }),

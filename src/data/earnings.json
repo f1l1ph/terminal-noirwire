@@ -2,19 +2,343 @@
   "updated": "2026-12-23",
   "stocks": {
     "NVDA": {
-      "releases": [],
+      "releases": [
+        {
+          "date": "2026-11-17",
+          "timing": "after-close",
+          "movePercent": "-2.89",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/nvda/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/0001045810-26-000088-index.htm"
+          ]
+        },
+        {
+          "date": "2026-08-26",
+          "timing": "after-close",
+          "movePercent": "8.74",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/nvda/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000073/0001045810-26-000073-index.htm"
+          ]
+        },
+        {
+          "date": "2026-05-20",
+          "timing": "after-close",
+          "movePercent": "-1.77",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/nvda/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000051/0001045810-26-000051-index.htm"
+          ]
+        },
+        {
+          "date": "2026-02-25",
+          "timing": "after-close",
+          "movePercent": "-5.46",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/nvda/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000019/0001045810-26-000019-index.htm"
+          ]
+        },
+        {
+          "date": "2025-11-19",
+          "timing": "after-close",
+          "movePercent": "-3.15",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/nvda/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000228/0001045810-25-000228-index.htm"
+          ]
+        },
+        {
+          "date": "2025-08-27",
+          "timing": "after-close",
+          "movePercent": "-0.79",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/nvda/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000207/0001045810-25-000207-index.htm"
+          ]
+        },
+        {
+          "date": "2025-05-28",
+          "timing": "after-close",
+          "movePercent": "3.25",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/nvda/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000115/0001045810-25-000115-index.htm"
+          ]
+        },
+        {
+          "date": "2025-02-26",
+          "timing": "after-close",
+          "movePercent": "-8.48",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/NVDA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/nvda/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1045810/000104581025000021/0001045810-25-000021-index.htm"
+          ]
+        }
+      ],
       "next": { "date": null, "confirmed": false, "source": null }
     },
     "TSLA": {
-      "releases": [],
+      "releases": [
+        {
+          "date": "2026-10-21",
+          "timing": "after-close",
+          "movePercent": "-3.08",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/TSLA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/tsla/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1318605/000162828026066738/0001628280-26-066738-index.htm"
+          ]
+        },
+        {
+          "date": "2026-07-22",
+          "timing": "after-close",
+          "movePercent": "-14.52",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/TSLA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/tsla/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1318605/000162828026049213/0001628280-26-049213-index.htm"
+          ]
+        },
+        {
+          "date": "2026-04-22",
+          "timing": "after-close",
+          "movePercent": "-3.56",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/TSLA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/tsla/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1318605/000162828026026551/0001628280-26-026551-index.htm"
+          ]
+        },
+        {
+          "date": "2026-01-28",
+          "timing": "after-close",
+          "movePercent": "-3.45",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/TSLA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/tsla/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1318605/000162828026003837/0001628280-26-003837-index.htm"
+          ]
+        },
+        {
+          "date": "2025-10-22",
+          "timing": "after-close",
+          "movePercent": "2.28",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/TSLA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/tsla/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1318605/000162828025045861/0001628280-25-045861-index.htm"
+          ]
+        },
+        {
+          "date": "2025-07-23",
+          "timing": "after-close",
+          "movePercent": "-8.20",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/TSLA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/tsla/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1318605/000162828025035738/0001628280-25-035738-index.htm"
+          ]
+        },
+        {
+          "date": "2025-04-22",
+          "timing": "after-close",
+          "movePercent": "5.37",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/TSLA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/tsla/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1318605/000162828025018851/0001628280-25-018851-index.htm"
+          ]
+        },
+        {
+          "date": "2025-01-29",
+          "timing": "after-close",
+          "movePercent": "2.87",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/TSLA?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/tsla/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1318605/000162828025002993/0001628280-25-002993-index.htm"
+          ]
+        }
+      ],
       "next": { "date": null, "confirmed": false, "source": null }
     },
     "AAPL": {
-      "releases": [],
+      "releases": [
+        {
+          "date": "2026-11-02",
+          "timing": "after-close",
+          "movePercent": "-1.90",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/aapl/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019326000024/0000320193-26-000024-index.htm"
+          ]
+        },
+        {
+          "date": "2026-07-30",
+          "timing": "after-close",
+          "movePercent": "-7.35",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/aapl/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019326000018/0000320193-26-000018-index.htm"
+          ]
+        },
+        {
+          "date": "2026-04-30",
+          "timing": "after-close",
+          "movePercent": "3.24",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/aapl/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019326000011/0000320193-26-000011-index.htm"
+          ]
+        },
+        {
+          "date": "2026-01-29",
+          "timing": "after-close",
+          "movePercent": "0.46",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/aapl/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019326000005/0000320193-26-000005-index.htm"
+          ]
+        },
+        {
+          "date": "2025-10-30",
+          "timing": "after-close",
+          "movePercent": "-0.38",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/aapl/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019325000077/0000320193-25-000077-index.htm"
+          ]
+        },
+        {
+          "date": "2025-07-31",
+          "timing": "after-close",
+          "movePercent": "-2.50",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/aapl/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019325000071/0000320193-25-000071-index.htm"
+          ]
+        },
+        {
+          "date": "2025-05-01",
+          "timing": "after-close",
+          "movePercent": "-3.74",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/aapl/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019325000055/0000320193-25-000055-index.htm"
+          ]
+        },
+        {
+          "date": "2025-01-30",
+          "timing": "after-close",
+          "movePercent": "-0.67",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/aapl/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/320193/000032019325000007/0000320193-25-000007-index.htm"
+          ]
+        }
+      ],
       "next": { "date": null, "confirmed": false, "source": null }
     },
     "GME": {
-      "releases": [],
+      "releases": [
+        {
+          "date": "2026-12-08",
+          "timing": "after-close",
+          "movePercent": "-0.31",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/GME?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/gme/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1326380/000132638026000074/0001326380-26-000074-index.htm"
+          ]
+        },
+        {
+          "date": "2026-09-08",
+          "timing": "before-open",
+          "movePercent": "-1.41",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/GME?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/gme/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1326380/000132638026000050/0001326380-26-000050-index.htm"
+          ]
+        },
+        {
+          "date": "2026-06-02",
+          "timing": "after-close",
+          "movePercent": "6.02",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/GME?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/gme/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1326380/000132638026000020/0001326380-26-000020-index.htm"
+          ]
+        },
+        {
+          "date": "2026-03-24",
+          "timing": "after-close",
+          "movePercent": "1.18",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/GME?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/gme/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1326380/000132638026000012/0001326380-26-000012-index.htm"
+          ]
+        },
+        {
+          "date": "2025-12-09",
+          "timing": "after-close",
+          "movePercent": "-4.28",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/GME?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/gme/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1326380/000132638025000097/0001326380-25-000097-index.htm"
+          ]
+        },
+        {
+          "date": "2025-09-09",
+          "timing": "after-close",
+          "movePercent": "3.31",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/GME?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/gme/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1326380/000132638025000073/0001326380-25-000073-index.htm"
+          ]
+        },
+        {
+          "date": "2025-06-10",
+          "timing": "after-close",
+          "movePercent": "-5.31",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/GME?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/gme/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1326380/000132638025000034/0001326380-25-000034-index.htm"
+          ]
+        },
+        {
+          "date": "2025-03-25",
+          "timing": "after-close",
+          "movePercent": "11.65",
+          "sources": [
+            "https://query1.finance.yahoo.com/v8/finance/chart/GME?interval=1d",
+            "https://stockanalysis.com/api/symbol/s/gme/history?range=5Y&period=Daily",
+            "https://www.sec.gov/Archives/edgar/data/1326380/000162828025014714/0001628280-25-014714-index.htm"
+          ]
+        }
+      ],
       "next": { "date": null, "confirmed": false, "source": null }
     }
   }
