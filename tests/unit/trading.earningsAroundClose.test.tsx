@@ -11,13 +11,14 @@ import {
   OPEN_AT_RELEASE,
 } from "@/lib/trading/earningsCopy";
 import type { Balance, MarketLimits, Position } from "@/lib/trading/types";
+import { WEEK } from "./support/sessionFixtures";
 
 const SAMPLE = vi.hoisted(() => {
   const release = (date: string, movePercent: string) => ({
     date,
     timing: "after-close",
     movePercent,
-    sources: [`https://filings.example.com/${date}`],
+    sources: [`https://www.sec.gov/${date}`],
   });
   return {
     updated: "2026-12-01",
@@ -28,7 +29,7 @@ const SAMPLE = vi.hoisted(() => {
           date: "2026-12-17",
           timing: "after-close",
           confirmed: true,
-          source: "https://ir.example.com/calendar",
+          source: "https://www.sec.gov/calendar",
         },
       },
       TSLA: {
@@ -52,17 +53,6 @@ vi.mock("@/data/earnings.json", () => ({ default: SAMPLE }));
 const HOUR = 3_600_000;
 /** Thursday 2026-12-17, 12:00 in New York. */
 const THURSDAY_NOON = Date.UTC(2026, 11, 17, 17, 0);
-/** Friday 2026-12-18, 20:00 in New York. */
-const FRIDAY_CLOSE = Date.UTC(2026, 11, 19, 1, 0);
-/** Sunday 2026-12-20, 20:00 in New York. */
-const SUNDAY_OPEN = Date.UTC(2026, 11, 21, 1, 0);
-
-/** Trades from Sunday evening to Friday evening, New York time. */
-const WEEK: MarketSession = {
-  open: true,
-  nextChangeAtMs: FRIDAY_CLOSE,
-  followingChangeAtMs: SUNDAY_OPEN,
-};
 
 /** Closed from Thursday 15:00 to Friday 09:00, New York time. */
 const HOLIDAY: MarketSession = {
@@ -373,7 +363,7 @@ describe("the market details", () => {
     const html = details(GME);
     expect(html).toContain("Past earnings moves (last 2): largest 11.65%, average 5.98%.");
     expect(html).toContain("Past moves from public filings and prices, updated Dec 1, 2026.");
-    expect(html).toContain('href="https://filings.example.com/2025-03-25"');
+    expect(html).toContain('href="https://www.sec.gov/2025-03-25"');
   });
 
   it("give none for a stock with no listed release, or a market that follows no company", () => {

@@ -6,17 +6,10 @@ import type { MarketInfo, MarketSession } from "@/lib/market-data/types";
 import type { CloseWindow } from "@/lib/trading/closeHold";
 import type { Balance, MarketLimits, Position } from "@/lib/trading/types";
 import { solPerp } from "./support/marketFixtures";
+import { FRIDAY_CLOSE, FRIDAY_NOON, SUNDAY_OPEN, THURSDAY_NIGHT } from "./support/sessionFixtures";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-/** Friday 2026-12-18, 20:00 in New York. */
-const FRIDAY_CLOSE = Date.UTC(2026, 11, 19, 1, 0);
-/** Friday 2026-12-18, 12:00 in New York. */
-const FRIDAY_NOON = Date.UTC(2026, 11, 18, 17, 0);
-/** Thursday 2026-12-17, 21:00 in New York. */
-const THURSDAY_NIGHT = Date.UTC(2026, 11, 18, 2, 0);
-/** Sunday 2026-12-20, 20:00 in New York. */
-const SUNDAY_OPEN = Date.UTC(2026, 11, 21, 1, 0);
 /** Thursday 2026-12-17, 17:00 and 18:00 in New York: a metal's daily hour off. */
 const GOLD_BREAK = Date.UTC(2026, 11, 17, 22, 0);
 const GOLD_BACK = Date.UTC(2026, 11, 17, 23, 0);

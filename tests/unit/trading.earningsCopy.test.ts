@@ -129,10 +129,10 @@ const EARNINGS: MarketEarnings = {
       date: "2026-11-18",
       timing: "after-close",
       movePercent: "3.00",
-      sources: ["https://filings.example.com/q3", "https://prices.example.com/q3"],
+      sources: ["https://www.sec.gov/q3", "https://prices.example.com/q3"],
     },
   ],
-  next: { date: "2026-12-18", confirmed: true, source: "https://ir.example.com/calendar" },
+  next: { date: "2026-12-18", confirmed: true, source: "https://www.sec.gov/calendar" },
 };
 
 describe("the sources", () => {
@@ -144,11 +144,10 @@ describe("the sources", () => {
 
   it("list every past release's links, then the next date's", () => {
     expect(sourceLinks(EARNINGS)).toEqual([
-      { label: "Nov 18, 2026 release: filings.example.com", url: "https://filings.example.com/q3" },
-      { label: "Nov 18, 2026 release: prices.example.com", url: "https://prices.example.com/q3" },
-      { label: "Next release date: ir.example.com", url: "https://ir.example.com/calendar" },
+      { label: "Nov 18, 2026 results filing", url: "https://www.sec.gov/q3" },
+      { label: "Next release date", url: "https://www.sec.gov/calendar" },
     ]);
-    expect(sourceLinks({ ...EARNINGS, next: { ...EARNINGS.next, source: null } })).toHaveLength(2);
+    expect(sourceLinks({ ...EARNINGS, next: { ...EARNINGS.next, source: null } })).toHaveLength(1);
   });
 });
 

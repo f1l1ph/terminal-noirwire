@@ -1,4 +1,8 @@
-import type { MarketEarnings, ReleaseTiming } from "@/lib/market-data/earnings";
+import {
+  isDisplayableSource,
+  type MarketEarnings,
+  type ReleaseTiming,
+} from "@/lib/market-data/earnings";
 import type { MarketInfo } from "@/lib/market-data/types";
 import type { PastMoves, UpcomingRelease } from "./earningsAhead";
 import { percentOfBps } from "./liquidationCopy";
@@ -75,19 +79,20 @@ export interface SourceLink {
   url: string;
 }
 
-/** Every source the figures come from: each past release's, then the next date's. */
+export const PRICE_SOURCE_NOTE = "Prices from public daily closing data.";
+
+/** The links worth opening: each past release's filing, then the next date's page, when its host is one shown to people. */
 export function sourceLinks(earnings: MarketEarnings): SourceLink[] {
-  const host = (url: string) => new URL(url).hostname;
   const links = earnings.releases.flatMap((release) =>
-    release.sources.map((url) => ({
-      label: `${dayText(release.date)} release: ${host(url)}`,
+    release.sources.filter(isDisplayableSource).map((url) => ({
+      label: `${dayText(release.date)} results filing`,
       url,
     })),
   );
   const next = earnings.next.source;
-  return next === null
-    ? links
-    : [...links, { label: `Next release date: ${host(next)}`, url: next }];
+  return next !== null && isDisplayableSource(next)
+    ? [...links, { label: "Next release date", url: next }]
+    : links;
 }
 
 /** The name a sentence calls the company by: the venue's name for the market, else its ticker. */

@@ -3,23 +3,13 @@ import type { MarketEarnings } from "@/lib/market-data/earnings";
 import type { MarketSession } from "@/lib/market-data/types";
 import { RELEASE_HORIZON_DAYS, earningsAhead, pastMovesOf } from "@/lib/trading/earningsAhead";
 import type { LiquidationMove } from "@/lib/trading/liquidationRoom";
+import { FRIDAY_CLOSE, SUNDAY_OPEN, WEEK } from "./support/sessionFixtures";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 /** Monday 2026-12-14, 12:00 in New York. */
 const MONDAY_NOON = Date.UTC(2026, 11, 14, 17, 0);
-/** Friday 2026-12-18, 20:00 in New York. */
-const FRIDAY_CLOSE = Date.UTC(2026, 11, 19, 1, 0);
-/** Sunday 2026-12-20, 20:00 in New York. */
-const SUNDAY_OPEN = Date.UTC(2026, 11, 21, 1, 0);
-
-/** Trades from Sunday evening to Friday evening, New York time. */
-const WEEK: MarketSession = {
-  open: true,
-  nextChangeAtMs: FRIDAY_CLOSE,
-  followingChangeAtMs: SUNDAY_OPEN,
-};
 
 const UNKNOWN: LiquidationMove = { kind: "unknown" };
 

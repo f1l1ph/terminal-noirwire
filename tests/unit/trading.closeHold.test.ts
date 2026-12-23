@@ -6,18 +6,12 @@ import {
   SHORT_BREAK_MS,
   holdThroughClose,
 } from "@/lib/trading/closeHold";
+import { FRIDAY_CLOSE, FRIDAY_NOON, SUNDAY_OPEN } from "./support/sessionFixtures";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
-
-/** Friday 2026-12-18, 20:00 in New York: Saturday 01:00 UTC. */
-const FRIDAY_CLOSE = Date.UTC(2026, 11, 19, 1, 0);
-/** Sunday 2026-12-20, 20:00 in New York. */
-const SUNDAY_OPEN = Date.UTC(2026, 11, 21, 1, 0);
-/** Friday 2026-12-18, 12:00 in New York. */
-const FRIDAY_NOON = Date.UTC(2026, 11, 18, 17, 0);
 
 type Market = Pick<MarketInfo, "session" | "group">;
 

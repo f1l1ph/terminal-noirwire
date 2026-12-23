@@ -1,18 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CloseWindow } from "@/lib/trading/closeHold";
 import { closeWindowSentence } from "@/lib/trading/closeHoldCopy";
+import { FRIDAY_CLOSE, FRIDAY_NOON, SUNDAY_OPEN, THURSDAY_NIGHT } from "./support/sessionFixtures";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-
-/** Friday 2026-12-18, 20:00 in New York. */
-const FRIDAY_CLOSE = Date.UTC(2026, 11, 19, 1, 0);
-/** Friday 2026-12-18, 12:00 in New York. */
-const FRIDAY_NOON = Date.UTC(2026, 11, 18, 17, 0);
-/** Thursday 2026-12-17, 21:00 in New York. */
-const THURSDAY_NIGHT = Date.UTC(2026, 11, 18, 2, 0);
-/** Sunday 2026-12-20, 20:00 in New York. */
-const SUNDAY_OPEN = Date.UTC(2026, 11, 21, 1, 0);
 
 let zoneBefore: string | undefined;
 beforeEach(() => {

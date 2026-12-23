@@ -9,6 +9,14 @@ import shipped from "@/data/earnings.json";
  */
 export const RELEASE_DATE_ZONE = "America/New_York";
 
+/** The hosts whose links are meant for people to open. The data file keeps every source for its audit trail; only these are shown. */
+const DISPLAYABLE_SOURCE_HOSTS: ReadonlySet<string> = new Set(["www.sec.gov"]);
+
+/** Whether a source link is a page for people, not a raw data endpoint. */
+export function isDisplayableSource(url: string): boolean {
+  return DISPLAYABLE_SOURCE_HOSTS.has(new URL(url).hostname);
+}
+
 const day = z.iso.date();
 const source = z.url({ protocol: /^https$/ });
 
