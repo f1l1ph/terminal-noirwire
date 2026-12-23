@@ -1,0 +1,171 @@
+"use client";
+
+import { useSafeMove } from "@/components/hooks/useSafeMove";
+import { btnGhost } from "@/components/ui/styles";
+import { UNAVAILABLE } from "@/lib/format";
+import { SAFE_MOVE_PRESETS, type SafeMovePercent } from "@/lib/layout/safeMove";
+import {
+  CLOSE_TO_LIQUIDATION,
+  FUNDING_NOTE,
+  MOVE_BASIS,
+  ROOM_BASIS,
+  ROOM_UNAVAILABLE,
+  cannotSurviveSentence,
+  moveSentence,
+  roomAdvice,
+  roomSentence,
+  safeCutLabel,
+  survivesSentence,
+} from "@/lib/trading/liquidationCopy";
+import type { LiquidationMove, LiquidationRoom, RoomLevel } from "@/lib/trading/liquidationRoom";
+import type { SafeCut } from "@/lib/trading/positionRisk";
+
+const LEVEL_TONE: Record<RoomLevel, string> = {
+  normal: "text-ink",
+  warning: "text-warning",
+  danger: "text-danger",
+};
+
+function ShortRoomNote({ level, text }: { level: RoomLevel; text: string }) {
+  return (
+    <p
+      role={level === "danger" ? "alert" : "status"}
+      className={`${LEVEL_TONE[level]} text-[12px]`}
+    >
+      {text}
+    </p>
+  );
+}
+
+/** How much more the whole account can lose before liquidation, in the warning or danger tone once that runs short. */
+export function RoomLine({
+  room,
+  quoteSymbol,
+  withNote,
+}: {
+  room: LiquidationRoom;
+  quoteSymbol: string;
+  /** Shows the funding note under the line, not only in its tooltip. */
+  withNote: boolean;
+}) {
+  if (room.kind === "unknown") {
+    return (
+      <p className="text-dim tnum text-[13px]" title={ROOM_UNAVAILABLE}>
+        Room before liquidation{" "}
+        <span className="text-ink underline decoration-dotted">{UNAVAILABLE}</span>
+      </p>
+    );
+  }
+  const advice = roomAdvice(room);
+  return (
+    <div className="flex flex-col gap-0.5">
+      <p className={`${LEVEL_TONE[room.level]} tnum text-[13px]`} title={ROOM_BASIS}>
+        <span className="underline decoration-dotted">{roomSentence(room, quoteSymbol)}</span>
+      </p>
+      {advice && <ShortRoomNote level={room.level} text={advice} />}
+      {withNote && <p className="text-faint text-[11px]">{FUNDING_NOTE}</p>}
+    </div>
+  );
+}
+
+/** The card's one action: a reduce-only order sized to survive the chosen move, or why there is none. */
+export function SafeCutAction({
+  cut,
+  percent,
+  onReduceBy,
+}: {
+  cut: SafeCut;
+  percent: SafeMovePercent;
+  onReduceBy: (size: string) => void;
+}) {
+  switch (cut.kind) {
+    case "cut":
+      return (
+        <button
+          type="button"
+          className={`${btnGhost} text-[12px]`}
+          onClick={() => onReduceBy(cut.size)}
+        >
+          {safeCutLabel(percent)}
+        </button>
+      );
+    case "survives":
+      return <p className="text-dim text-[12px]">{survivesSentence(percent)}</p>;
+    case "cannot":
+      return <p className="text-dim text-[12px]">{cannotSurviveSentence(percent)}</p>;
+    case "unknown":
+      return null;
+  }
+}
+
+function SafeMoveChooser({
+  percent,
+  onChoose,
+}: {
+  percent: SafeMovePercent;
+  onChoose: (percent: SafeMovePercent) => void;
+}) {
+  return (
+    <div className="flex items-center gap-1.5" role="group" aria-label="Move to survive">
+      <span className="text-faint text-[11px]">Survive a move of</span>
+      {SAFE_MOVE_PRESETS.map((preset) => (
+        <button
+          key={preset}
+          type="button"
+          aria-pressed={preset === percent}
+          onClick={() => onChoose(preset)}
+          className={`rounded-tile tnum min-h-11 min-w-11 border px-2 text-[12px] ${
+            preset === percent
+              ? "bg-elevated text-ink-strong border-line-strong"
+              : "border-line text-dim hover:bg-surface-raised"
+          }`}
+        >
+          {preset}%
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Under a position's figures: how far this market can move before the
+ * account is liquidated, the short-room warning when the account is close
+ * and this market can take it there, and the cut that survives the chosen
+ * move. Nothing here sends an order: the cut only fills in the order form.
+ */
+export function PositionLiquidationHelp({
+  move,
+  level,
+  safeCutFor,
+  onReduceBy,
+}: {
+  move: LiquidationMove;
+  /** The whole account's room level; null when its room is unknown. */
+  level: RoomLevel | null;
+  safeCutFor: (percent: SafeMovePercent) => SafeCut;
+  onReduceBy: (size: string) => void;
+}) {
+  const [percent, choosePercent] = useSafeMove();
+  const sentence = moveSentence(move);
+  const cut = safeCutFor(percent);
+  const canTakeAccount = move.kind === "move" || move.kind === "reached";
+  if (sentence === null && cut.kind === "unknown") return null;
+  return (
+    <div className="mt-2 flex flex-col gap-1.5">
+      {sentence && (
+        <p className="text-dim text-[12px]" title={MOVE_BASIS}>
+          <span className="underline decoration-dotted">{sentence}</span>
+        </p>
+      )}
+      {canTakeAccount && level !== null && level !== "normal" && (
+        <ShortRoomNote level={level} text={CLOSE_TO_LIQUIDATION} />
+      )}
+      {cut.kind !== "unknown" && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <SafeMoveChooser percent={percent} onChoose={choosePercent} />
+          <SafeCutAction cut={cut} percent={percent} onReduceBy={onReduceBy} />
+        </div>
+      )}
+    </div>
+  );
+}

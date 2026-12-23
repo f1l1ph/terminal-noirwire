@@ -1,4 +1,6 @@
-import { toFixedPoint } from "./decimal";
+import { sizeDecimalsOf } from "@/lib/market-data/precision";
+import type { MarketInfo } from "@/lib/market-data/types";
+import { fromFixedPoint, parseFixed, toFixedPoint } from "./decimal";
 import {
   accountEquityAtoms,
   breakEvenPrice,
@@ -8,7 +10,15 @@ import {
   type LiquidationEstimate,
   type RiskPosition,
 } from "./liquidation";
-import type { Position } from "./types";
+import {
+  moveToLiquidation,
+  roomBeforeLiquidation,
+  safeSize,
+  type LiquidationMove,
+  type LiquidationRoom,
+  type RoomPosition,
+} from "./liquidationRoom";
+import type { MarketLimits, MarketSettingsLookup, Position } from "./types";
 
 /** Quote atoms (6 decimals) from a decimal quote amount. */
 function quoteToAtoms(amount: string): bigint {
@@ -31,6 +41,8 @@ export interface PositionRisk {
   /** Fixed-point price where the position's own cash flow nets to zero; null when it already has. */
   breakEven: bigint | null;
   liquidation: LiquidationEstimate;
+  /** How far this market's mark can move against the position, every other mark held, before the account reaches its maintenance margin. */
+  move: LiquidationMove;
   /** `|base| * mark` in quote atoms; null without a fresh mark. */
   notionalAtoms: bigint | null;
   /** The whole account's equity in quote atoms; null while any open position lacks a fresh mark. */
@@ -86,11 +98,40 @@ export function unknownPositionRisks(positions: Position[]): Map<string, Positio
       pnlAtoms: null,
       breakEven,
       liquidation: { kind: "unknown" },
+      move: { kind: "unknown" },
       notionalAtoms: null,
       equityAtoms: null,
     });
   }
   return risks;
+}
+
+interface RiskInputs {
+  collateralAtoms: bigint;
+  /** The open positions, in the order of `inputs`. */
+  open: Position[];
+  inputs: RiskPosition[];
+}
+
+/** The open positions in the program's terms, or null when the account does not carry the cash flow, maintenance ratio and collateral they need. */
+function riskInputs(
+  positions: Position[],
+  collateral: string | null,
+  markOf: (market: string) => string | null,
+): RiskInputs | null {
+  if (collateral === null) return null;
+  const open = positions.filter((position) => Number(position.size) !== 0);
+  const inputs: RiskPosition[] = [];
+  for (const position of open) {
+    if (position.quote === undefined || position.maintenanceMarginBps === undefined) return null;
+    inputs.push({
+      size: toFixedPoint(position.size),
+      quoteAtoms: quoteToAtoms(position.quote),
+      mark: markOrNull(markOf(position.market)),
+      maintenanceBps: position.maintenanceMarginBps,
+    });
+  }
+  return { collateralAtoms: quoteToAtoms(collateral), open, inputs };
 }
 
 /**
@@ -104,19 +145,9 @@ export function positionRisks(
   collateral: string | null,
   markOf: (market: string) => string | null,
 ): Map<string, PositionRisk> | null {
-  if (collateral === null) return null;
-  const open = positions.filter((position) => Number(position.size) !== 0);
-  const inputs: RiskPosition[] = [];
-  for (const position of open) {
-    if (position.quote === undefined || position.maintenanceMarginBps === undefined) return null;
-    inputs.push({
-      size: toFixedPoint(position.size),
-      quoteAtoms: quoteToAtoms(position.quote),
-      mark: markOrNull(markOf(position.market)),
-      maintenanceBps: position.maintenanceMarginBps,
-    });
-  }
-  const collateralAtoms = quoteToAtoms(collateral);
+  const read = riskInputs(positions, collateral, markOf);
+  if (read === null) return null;
+  const { collateralAtoms, open, inputs } = read;
   const equityAtoms = accountEquityAtoms(collateralAtoms, inputs);
   const risks = new Map<string, PositionRisk>();
   open.forEach((position, index) => {
@@ -128,7 +159,91 @@ export function positionRisks(
         input.mark === null ? null : positionPnlAtoms(input.size, input.quoteAtoms, input.mark),
       breakEven: breakEvenPrice(input.size, input.quoteAtoms),
       liquidation: estimateLiquidation(collateralAtoms, inputs, index),
+      move: moveToLiquidation(collateralAtoms, inputs, index),
     });
   });
   return risks;
+}
+
+/** What a market's account charges that the liquidation test leaves out, and the size step its penalty is rounded on. */
+export type RoomCosts = Pick<RoomPosition, "takerFeeBps" | "liqPenaltyBps" | "sizeStep">;
+
+/**
+ * Each position's costs from its market's account: its taker fee and
+ * liquidation penalty, and the smallest step of the lot it is held in (the
+ * position's own lot decimals, else the listed lot's). Null while the
+ * market's account or settings have not been read.
+ */
+export function marketRoomCosts(
+  limits: ReadonlyMap<string, MarketLimits>,
+  marketSettings: MarketSettingsLookup,
+): (position: Position) => RoomCosts | null {
+  return (position) => {
+    const limit = limits.get(position.market);
+    const settings = marketSettings(position.market);
+    if (!limit || limit.liqPenaltyBps === undefined || !settings) return null;
+    const decimals = position.sizeDecimals ?? sizeDecimalsOf(settings);
+    return {
+      takerFeeBps: limit.takerFeeBps,
+      liqPenaltyBps: limit.liqPenaltyBps,
+      sizeStep: 10n ** BigInt(Math.max(9 - decimals, 0)),
+    };
+  };
+}
+
+/** How much the account can lose before liquidation, from the same inputs as `positionRisks` and each market's costs. */
+export function accountRoom(
+  positions: Position[],
+  collateral: string | null,
+  markOf: (market: string) => string | null,
+  costsOf: (position: Position) => RoomCosts | null,
+): LiquidationRoom {
+  const read = riskInputs(positions, collateral, markOf);
+  if (read === null) return { kind: "unknown" };
+  const withCosts: RoomPosition[] = [];
+  for (const [index, position] of read.open.entries()) {
+    const costs = costsOf(position);
+    if (costs === null) return { kind: "unknown" };
+    withCosts.push({ ...read.inputs[index]!, ...costs });
+  }
+  return roomBeforeLiquidation(read.collateralAtoms, withCosts);
+}
+
+export type SafeCut =
+  | { kind: "survives" }
+  /** `size` is the reduce-only order to send, a decimal string of base units. */
+  | { kind: "cut"; size: string }
+  | { kind: "cannot" }
+  | { kind: "unknown" };
+
+function plainSize(size: bigint): string {
+  const text = fromFixedPoint(size, 9);
+  return text.replace(/0+$/, "").replace(/\.$/, "");
+}
+
+/**
+ * The reduce-only order that leaves `market`'s position at the largest size
+ * surviving a move of `movePercent` against it, cut in whole lots of the
+ * market's listed lot (the lot the order form checks), with the taker fee
+ * the market's account states.
+ */
+export function positionSafeCut(
+  positions: Position[],
+  collateral: string | null,
+  markOf: (market: string) => string | null,
+  market: string,
+  movePercent: number,
+  limit: MarketLimits | undefined,
+  settings: Pick<MarketInfo, "lotSize"> | undefined,
+): SafeCut {
+  const read = riskInputs(positions, collateral, markOf);
+  const index = read ? read.open.findIndex((position) => position.market === market) : -1;
+  const lot = settings ? parseFixed(settings.lotSize) : null;
+  if (read === null || index < 0 || !limit || lot === null) return { kind: "unknown" };
+  const safe = safeSize(read.collateralAtoms, read.inputs, index, {
+    moveBps: BigInt(Math.round(movePercent * 100)),
+    takerFeeBps: limit.takerFeeBps,
+    lot,
+  });
+  return safe.kind === "cut" ? { kind: "cut", size: plainSize(safe.cut) } : safe;
 }

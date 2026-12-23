@@ -43,6 +43,31 @@ function abs(value: bigint): bigint {
 }
 
 /**
+ * Everything in the account but `positions[index]`'s value at its own mark,
+ * in the liquidation test's scale: `cash` is collateral plus every slot's
+ * quote plus every other position's value, in quote atoms times 1e12, and
+ * `othersRequirement` is every other position's `|base| * mark * mm_bps` at
+ * the same scale. Null when another open position has no mark or margin.
+ */
+export function accountOutside(
+  collateralAtoms: bigint,
+  positions: RiskPosition[],
+  index: number,
+): { cash: bigint; othersRequirement: bigint } | null {
+  let settled = collateralAtoms;
+  let othersValue = 0n;
+  let othersRequirement = 0n;
+  for (const [at, position] of positions.entries()) {
+    settled += position.quoteAtoms;
+    if (at === index || position.size === 0n) continue;
+    if (position.mark === null || position.maintenanceBps <= 0) return null;
+    othersValue += position.size * position.mark;
+    othersRequirement += abs(position.size) * position.mark * BigInt(position.maintenanceBps);
+  }
+  return { cash: settled * ATOMS_SCALE + othersValue, othersRequirement };
+}
+
+/**
  * The mark of `positions[index]` at which the account's equity equals its
  * maintenance margin, holding every other position at its current mark. A
  * long is liquidated below it, a short above it, and the price is rounded
@@ -56,20 +81,11 @@ export function estimateLiquidation(
 ): LiquidationEstimate {
   const own = positions[index];
   if (!own || own.size === 0n || own.maintenanceBps <= 0) return { kind: "unknown" };
-
-  let settled = collateralAtoms;
-  let othersValue = 0n;
-  let othersRequirement = 0n;
-  for (const [at, position] of positions.entries()) {
-    settled += position.quoteAtoms;
-    if (at === index || position.size === 0n) continue;
-    if (position.mark === null || position.maintenanceBps <= 0) return { kind: "unknown" };
-    othersValue += position.size * position.mark;
-    othersRequirement += abs(position.size) * position.mark * BigInt(position.maintenanceBps);
-  }
+  const outside = accountOutside(collateralAtoms, positions, index);
+  if (outside === null) return { kind: "unknown" };
 
   // 10000 * (cash + size * p) < |size| * p * mm + others, solved for p.
-  const cash = settled * ATOMS_SCALE + othersValue;
+  const { cash, othersRequirement } = outside;
   const gap = othersRequirement - BPS * cash;
   const mm = BigInt(own.maintenanceBps);
   if (own.size > 0n) {

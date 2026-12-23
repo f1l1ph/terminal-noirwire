@@ -242,6 +242,29 @@ describe("RollupTradingClient: margin-aware collateral", () => {
     expect(read.get("NSOL-PERP")?.funding).toEqual({ intervalSeconds: 60, capBps: 50 });
   });
 
+  it("carries the market account's liquidation penalty beside its limits when the session read it", async () => {
+    const limits = new Map([
+      [
+        0,
+        {
+          imBps: 2000,
+          mmBps: 500,
+          takerFeeBps: 5,
+          liqPenaltyBps: 200,
+          bandBps: 400,
+          minSize: 2n,
+          minNotional: 5n * USDC,
+          positionCap: 3_000n,
+          maxOpenOrders: 32,
+        },
+      ],
+    ]);
+    const rollup = clientShowing([view(500n * USDC, [{}, {}])], marks, () => NOW, limits);
+    await rollup.fetchState(WALLET);
+    const read = await rollup.marketLimits(WALLET);
+    expect(read.get("NSOL-PERP")?.liqPenaltyBps).toBe(200);
+  });
+
   it("subtracts a short's loss from equity and available", async () => {
     const rollup = clientShowing(
       [view(2000n * USDC, [{ base: -10_000n, quote: 1000n * USDC }, {}])],

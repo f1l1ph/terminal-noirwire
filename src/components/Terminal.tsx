@@ -28,7 +28,6 @@ import {
 import { deploymentOverrides } from "@/lib/trading";
 import type { CancelResult, Position } from "@/lib/trading/types";
 import { deriveOwnFills, type OwnFillRecord } from "@/lib/trading/tags";
-import { withoutSign } from "@/lib/trading/decimal";
 import type { LimitLine } from "@/lib/trading/limitLine";
 import { deriveRollupOwnFills } from "@/lib/rollup/ownFills";
 import { syncUntilDone } from "@/lib/trading/fillSync";
@@ -69,7 +68,7 @@ import {
   type RailStepType,
   type RecentMarketActivity,
 } from "@/components/WitnessRail";
-import { OrderEntry, type PrefillRequest } from "@/components/OrderEntry";
+import { OrderEntry, reduceOnlyPrefill, type PrefillRequest } from "@/components/OrderEntry";
 import { AccountDock, type Tab } from "@/components/AccountDock";
 import type { DepositRequest } from "@/components/FundsSection";
 import { TransferRecords } from "@/components/TransferRecords";
@@ -505,16 +504,9 @@ export function Terminal() {
     }
   }
 
-  function requestReduceOnly(position: Position, submit: boolean): void {
+  function requestReduceOnly(position: Position, submit: boolean, size?: string): void {
     setChosenMarketId(position.market);
-    setPrefillRequest({
-      market: position.market,
-      side: position.size.trim().startsWith("-") ? "buy" : "sell",
-      size: withoutSign(position.size),
-      reduceOnly: true,
-      submit,
-      requestId: Date.now(),
-    });
+    setPrefillRequest(reduceOnlyPrefill(position, submit, Date.now(), size));
   }
 
   function requestDeposit(from: DepositRequest["from"]): void {
@@ -530,7 +522,8 @@ export function Terminal() {
   const accountFunded = depositedUsdc === null ? null : Number(depositedUsdc) > 0;
 
   const requestClose = (position: Position): void => requestReduceOnly(position, true);
-  const requestReduce = (position: Position): void => requestReduceOnly(position, false);
+  const requestReduce = (position: Position, size?: string): void =>
+    requestReduceOnly(position, false, size);
 
   const market = data.markets.find((item) => item.id === selectedMarketId);
   // Rollup mode names the quote token as the deployment does (USDC, nUSD),

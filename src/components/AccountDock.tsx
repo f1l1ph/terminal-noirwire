@@ -7,12 +7,18 @@ import { fromFixedPoint } from "@/lib/trading/decimal";
 import { positionEntryEstimate } from "@/lib/trading/entryEstimate";
 import {
   accountLeverage,
+  accountRoom,
   formatLeverage,
   leverageRatio,
+  marketRoomCosts,
   positionRisks,
+  positionSafeCut,
   unknownPositionRisks,
   type PositionRisk,
 } from "@/lib/trading/positionRisk";
+import type { LiquidationRoom } from "@/lib/trading/liquidationRoom";
+import { FUNDING_NOTE } from "@/lib/trading/liquidationCopy";
+import { PositionLiquidationHelp, RoomLine } from "@/components/LiquidationHelp";
 import {
   formatClockTime,
   formatDecimal,
@@ -105,8 +111,8 @@ export function AccountDock({
   onTransfer: TransferFn | null;
   /** A reduce-only market order for the position's full size, one click after the usual confirmation. */
   onClosePosition: (position: Position) => void;
-  /** Prefills the order form with this position's closing direction and size, without submitting. */
-  onReducePosition: (position: Position) => void;
+  /** Prefills the order form with this position's closing direction and `size` (the whole position unless given), reduce-only, without submitting. */
+  onReducePosition: (position: Position, size?: string) => void;
   onCancelOrder: ((market: string, orderId: string) => void) | null;
   /** Ids of the orders whose cancel is running; each row's cancel is off by its own id. */
   cancellingOrderIds: ReadonlySet<string>;
@@ -219,8 +225,6 @@ export function AccountDock({
   );
 }
 
-const FUNDING_NOTE = "Funding the venue has not yet settled onto the position is not included.";
-
 function freshMarkLookup(
   marksByMarket: Record<string, { price: string; time: number } | null>,
   now: number,
@@ -229,6 +233,26 @@ function freshMarkLookup(
     const mark = marksByMarket[market];
     return mark && !isStale(mark.time, now, STALE_MARK_MS) ? mark.price : null;
   };
+}
+
+/** The account's room before liquidation where the dock shows the program's own figures (null elsewhere), unknown while the account holds exposure this terminal cannot read. */
+function roomOf(
+  risks: Map<string, PositionRisk> | null,
+  exposureUnreadable: boolean,
+  positions: Position[],
+  collateral: Balance | null,
+  markOf: (market: string) => string | null,
+  limits: ReadonlyMap<string, MarketLimits>,
+  marketSettings: MarketSettingsLookup,
+): LiquidationRoom | null {
+  if (risks === null) return null;
+  if (exposureUnreadable) return { kind: "unknown" };
+  return accountRoom(
+    positions,
+    collateral?.total ?? null,
+    markOf,
+    marketRoomCosts(limits, marketSettings),
+  );
 }
 
 function liquidationCell(
@@ -295,7 +319,7 @@ function PositionsTable({
   limits: ReadonlyMap<string, MarketLimits>;
   exposureUnreadable: boolean;
   onClose: (position: Position) => void;
-  onReduce: (position: Position) => void;
+  onReduce: (position: Position, size?: string) => void;
   triggers: PositionTriggerControls | null;
 }) {
   const [editingMarket, setEditingMarket] = useState<string | null>(null);
@@ -311,12 +335,19 @@ function PositionsTable({
       <EmptyState title="No positions yet" hint="Your positions appear here once an order fills." />
     );
   }
+  const markOf = freshMarkLookup(marksByMarket, now);
   const risks = exposureUnreadable
     ? unknownPositionRisks(open)
-    : positionRisks(open, collateral?.total ?? null, freshMarkLookup(marksByMarket, now));
+    : positionRisks(open, collateral?.total ?? null, markOf);
+  const room = roomOf(risks, exposureUnreadable, open, collateral, markOf, limits, marketSettings);
   return (
     <>
       {exposureUnreadable && <UnreadableExposureNote />}
+      {room && (
+        <div className="mb-2">
+          <RoomLine room={room} quoteSymbol={quoteSymbol} withNote={false} />
+        </div>
+      )}
       {triggers && <TriggerNotice controls={triggers} />}
       {triggers && editing && editingSettings && (
         <TriggerEditor
@@ -468,6 +499,26 @@ function PositionsTable({
                   />
                 )}
               </dl>
+              {risk && (
+                <PositionLiquidationHelp
+                  move={risk.move}
+                  level={room?.kind === "known" ? room.level : null}
+                  safeCutFor={(percent) =>
+                    exposureUnreadable
+                      ? { kind: "unknown" }
+                      : positionSafeCut(
+                          open,
+                          collateral?.total ?? null,
+                          markOf,
+                          position.market,
+                          percent,
+                          limits.get(position.market),
+                          settings,
+                        )
+                  }
+                  onReduceBy={(cut) => onReduce(position, cut)}
+                />
+              )}
               {triggers && (
                 <TriggerRow
                   position={position}
@@ -761,9 +812,10 @@ function MarginTable({
   limits: ReadonlyMap<string, MarketLimits>;
   exposureUnreadable: boolean;
 }) {
+  const markOf = freshMarkLookup(marksByMarket, now);
   const risks = exposureUnreadable
     ? unknownPositionRisks(positions)
-    : positionRisks(positions, collateral?.total ?? null, freshMarkLookup(marksByMarket, now));
+    : positionRisks(positions, collateral?.total ?? null, markOf);
   const perpPositions = positions.filter((position) => {
     const settings = marketSettings(position.market);
     return Number(position.size) !== 0 && settings?.kind === "perp";
@@ -778,12 +830,26 @@ function MarginTable({
     );
   }
   const accountLeverageShown = leverageCell(risks ? accountLeverage(risks) : null, null);
+  const room = roomOf(
+    risks,
+    exposureUnreadable,
+    positions,
+    collateral,
+    markOf,
+    limits,
+    marketSettings,
+  );
   const noted = limits.get(perpPositions[0].market);
   const noteFee = percentOfBps(noted?.takerFeeBps ?? ASSUMED_TAKER_FEE_BPS);
   const noteMaintenance = percentOfBps(noted?.mmBps ?? MAINTENANCE_MARGIN_BPS);
   return (
     <>
       {exposureUnreadable && <UnreadableExposureNote />}
+      {room && (
+        <div className="mb-3">
+          <RoomLine room={room} quoteSymbol={quoteSymbol} withNote />
+        </div>
+      )}
       <table className="tnum w-full text-left text-[13px]">
         <thead className="text-faint text-[11px] uppercase">
           <tr>

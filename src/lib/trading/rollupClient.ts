@@ -1184,6 +1184,7 @@ export class RollupTradingClient implements TradingClient {
           imBps: chain.imBps,
           mmBps: chain.mmBps,
           takerFeeBps: chain.takerFeeBps,
+          ...(chain.liqPenaltyBps !== undefined && { liqPenaltyBps: chain.liqPenaltyBps }),
           bandBps: chain.bandBps,
           minSize: lotsToSize(binding.units, chain.minSize),
           minNotional: quoteAtomsToAmount(chain.minNotional),

@@ -160,6 +160,23 @@ export interface PrefillRequest {
   requestId: number;
 }
 
+/** A reduce-only request against `position`, on its closing side, for `size`: the whole position unless given. */
+export function reduceOnlyPrefill(
+  position: Position,
+  submit: boolean,
+  requestId: number,
+  size: string = withoutSign(position.size),
+): PrefillRequest {
+  return {
+    market: position.market,
+    side: position.size.trim().startsWith("-") ? "buy" : "sell",
+    size,
+    reduceOnly: true,
+    submit,
+    requestId,
+  };
+}
+
 export function OrderEntry({
   market,
   mark,

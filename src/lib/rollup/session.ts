@@ -128,6 +128,8 @@ export interface ChainMarketLimits {
   /** Maintenance margin ratio. */
   mmBps: number;
   takerFeeBps: number;
+  /** What a liquidation takes for every lot it closes, in basis points of the mark. A test fake may omit it. */
+  liqPenaltyBps?: number;
   /** How far a crossing price may sit from the mark: a bid above it or an ask below it is refused. */
   bandBps: number;
   minSize: bigint;
@@ -339,6 +341,7 @@ async function marketsMatchingChain(
       imBps: chain.params.imBps,
       mmBps: chain.params.mmBps,
       takerFeeBps: chain.params.takerFeeBps,
+      liqPenaltyBps: chain.params.liqPenaltyBps,
       bandBps: chain.params.bandBps,
       minSize: chain.params.minSize,
       minNotional: chain.params.minNotional,

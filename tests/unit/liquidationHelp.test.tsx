@@ -1,0 +1,228 @@
+import { describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AccountDock, type Tab } from "@/components/AccountDock";
+import { SafeCutAction } from "@/components/LiquidationHelp";
+import { reduceOnlyPrefill } from "@/components/OrderEntry";
+import { createPersistedStore } from "@/lib/layout/persistedStore";
+import { DEFAULT_SAFE_MOVE, loadSafeMove, saveSafeMove } from "@/lib/layout/safeMove";
+import { CLOSE_TO_LIQUIDATION, FUNDING_NOTE } from "@/lib/trading/liquidationCopy";
+import { positionSafeCut } from "@/lib/trading/positionRisk";
+import type { MarketInfo } from "@/lib/market-data/types";
+import type { Balance, MarketLimits, Position } from "@/lib/trading/types";
+
+const NOW = 1_800_000_000_000;
+
+const SOL: MarketInfo = {
+  id: "NSOL-PERP",
+  kind: "perp",
+  base: "SOL",
+  quote: "nUSD",
+  tickSize: "0.010000",
+  lotSize: "0.001000",
+  maxLeverage: 10,
+  markPrice: "150.000000",
+  markPriceUpdatedAtMs: NOW,
+  change24hPercent: 0,
+  volume24h: "0",
+  openInterest: "0",
+};
+
+const LIMITS: MarketLimits = {
+  imBps: 1000,
+  mmBps: 500,
+  takerFeeBps: 5,
+  liqPenaltyBps: 200,
+  bandBps: 400,
+  minSize: "0.001",
+  minNotional: "1",
+  positionCap: "1000",
+  maxOpenOrders: 32,
+};
+
+/** Long 10 SOL bought for 1,500 nUSD, at a mark of 150. */
+const LONG: Position = {
+  market: SOL.id,
+  size: "10.000",
+  sizeDecimals: 3,
+  entryPrice: "150.000000",
+  quote: "-1500.000000",
+  maintenanceMarginBps: 500,
+};
+
+function collateralOf(total: string): Balance {
+  return { asset: "nUSD", available: total, reserved: "0", total };
+}
+
+function dock({
+  collateral,
+  position = LONG,
+  tab = "positions",
+  limits = LIMITS,
+}: {
+  collateral: string;
+  position?: Position;
+  tab?: Tab;
+  limits?: MarketLimits;
+}): string {
+  return renderToStaticMarkup(
+    <AccountDock
+      tab={tab}
+      onTabChange={() => {}}
+      positions={[position]}
+      openOrders={[]}
+      ownFills={[]}
+      balances={[]}
+      collateral={collateralOf(collateral)}
+      marketSettings={(id) => (id === SOL.id ? SOL : undefined)}
+      marksByMarket={{ [SOL.id]: { price: "150.000000", time: NOW } }}
+      now={NOW}
+      hasWallet
+      quoteSymbol="nUSD"
+      onTransfer={null}
+      onClosePosition={() => {}}
+      onReducePosition={() => {}}
+      onCancelOrder={null}
+      cancellingOrderIds={new Set()}
+      limits={new Map([[SOL.id, limits]])}
+    />,
+  );
+}
+
+const count = (html: string, text: string) => html.split(text).length - 1;
+
+describe("room before liquidation", () => {
+  it("states what the account can lose, less fees and the penalty, on the positions list and the Margin tab", () => {
+    // Equity 500, maintenance 75, closing fee 0.75, penalty 30.01.
+    const sentence = "You can lose about 394.24 nUSD more before liquidation.";
+    expect(dock({ collateral: "500" })).toContain(sentence);
+    const margin = dock({ collateral: "500", tab: "margin" });
+    expect(margin).toContain(sentence);
+    expect(margin).toContain(FUNDING_NOTE);
+    expect(margin).not.toContain(CLOSE_TO_LIQUIDATION);
+  });
+
+  it("warns on the line and the card under 20% of maintenance margin", () => {
+    const html = dock({ collateral: "116" });
+    expect(html).toContain("You can lose about 10.24 nUSD more before liquidation.");
+    expect(count(html, CLOSE_TO_LIQUIDATION)).toBe(2);
+    expect(html).toContain(
+      `role="status" class="text-warning text-[12px]">${CLOSE_TO_LIQUIDATION}`,
+    );
+  });
+
+  it("turns to danger under 5% of maintenance margin", () => {
+    const html = dock({ collateral: "107" });
+    expect(html).toContain("You can lose about 1.24 nUSD more before liquidation.");
+    expect(html).toContain(`role="alert" class="text-danger text-[12px]">${CLOSE_TO_LIQUIDATION}`);
+  });
+
+  it("says there is no room left once the costs are counted, and that the account can be liquidated below its line", () => {
+    const thin = dock({ collateral: "90" });
+    expect(thin).toContain(
+      "No room left before liquidation once closing fees and the liquidation penalty are counted.",
+    );
+    expect(thin).not.toContain("can be liquidated now");
+    const below = dock({ collateral: "70" });
+    expect(below).toContain("This account can be liquidated now.");
+    expect(below).toContain("Add funds or reduce a position.");
+  });
+
+  it("is unavailable until the market's liquidation penalty has been read", () => {
+    const html = dock({ collateral: "500", limits: { ...LIMITS, liqPenaltyBps: undefined } });
+    expect(html).toContain("Room before liquidation");
+    expect(html).toContain("Unavailable");
+    expect(html).not.toContain("You can lose");
+  });
+
+  it("is not shown where the account does not carry the program's figures", () => {
+    const devPosition: Position = { market: SOL.id, size: "10.000", entryPrice: "150.000000" };
+    const html = dock({ collateral: "500", position: devPosition });
+    expect(html).not.toContain("before liquidation");
+    expect(html).not.toContain("against you liquidates");
+    expect(html).not.toContain("Reduce to survive");
+  });
+});
+
+describe("a position card's move to liquidation", () => {
+  it("states the move in this market alone that liquidates the account, with its assumption", () => {
+    const html = dock({ collateral: "500" });
+    expect(html).toContain("A move of 29.83% against you liquidates this account.");
+    expect(html).toContain("This assumes the prices in your other markets do not move.");
+  });
+
+  it("says when no move in this market alone can liquidate the account", () => {
+    expect(dock({ collateral: "1500" })).toContain(
+      "No move in this market alone liquidates this account.",
+    );
+  });
+
+  it("says when the account has reached its line", () => {
+    expect(dock({ collateral: "70" })).toContain("This account has reached its liquidation line.");
+  });
+});
+
+describe("cut to a safe size", () => {
+  it("offers the reduce-only cut when the position would not survive the chosen move", () => {
+    const html = dock({ collateral: "116" });
+    expect(html).toContain("Reduce to survive a 10% move");
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).not.toContain("already survives");
+  });
+
+  it("is absent, and the card says so, when the position already survives", () => {
+    const html = dock({ collateral: "500" });
+    expect(html).not.toContain("Reduce to survive");
+    expect(html).toContain("Your account already survives a 10% move against this position.");
+  });
+
+  it("fills in a reduce-only order of the cut on the closing side, and sends nothing", () => {
+    const cut = positionSafeCut([LONG], "116", () => "150.000000", SOL.id, 10, LIMITS, SOL);
+    // Keeps 5.317 SOL: at 135, 116 less the cut's fee still covers a loss of 15 and maintenance of 6.75 per SOL kept.
+    expect(cut).toEqual({ kind: "cut", size: "4.683" });
+    if (cut.kind !== "cut") throw new Error("expected a cut");
+    const onReduceBy = vi.fn();
+    const button = SafeCutAction({ cut, percent: 10, onReduceBy });
+    (button as { props: { onClick: () => void } }).props.onClick();
+    expect(onReduceBy).toHaveBeenCalledWith(cut.size);
+    expect(reduceOnlyPrefill(LONG, false, 7, cut.size)).toEqual({
+      market: SOL.id,
+      side: "sell",
+      size: cut.size,
+      reduceOnly: true,
+      submit: false,
+      requestId: 7,
+    });
+    const short = { ...LONG, size: "-10.000" };
+    expect(reduceOnlyPrefill(short, false, 8, "1.5")).toMatchObject({ side: "buy", size: "1.5" });
+    expect(reduceOnlyPrefill(short, true, 9)).toMatchObject({ size: "10.000", submit: true });
+  });
+});
+
+describe("the chosen move", () => {
+  const storage = (raw: string | null) => ({ getItem: () => raw, setItem: vi.fn() });
+
+  it("is one of the three presets, 10 until chosen", () => {
+    expect(loadSafeMove(storage("20"))).toBe(20);
+    expect(loadSafeMove(storage("15"))).toBe(10);
+    expect(loadSafeMove(null)).toBe(10);
+  });
+
+  it("is written back as chosen", () => {
+    const written = storage(null);
+    saveSafeMove(written, 5);
+    expect(written.setItem).toHaveBeenCalledWith("noirwire-terminal-safe-move", "5");
+  });
+
+  it("is read from and written to the storage its store is given", () => {
+    const kept = storage("5");
+    const store = createPersistedStore({
+      load: loadSafeMove,
+      save: saveSafeMove,
+      fallback: DEFAULT_SAFE_MOVE,
+      storage: () => kept,
+    });
+    expect(store.read()).toBe(5);
+    store.write(20);
+    expect(kept.setItem).toHaveBeenCalledWith("noirwire-terminal-safe-move", "20");
+  });
+});

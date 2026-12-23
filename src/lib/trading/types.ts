@@ -41,6 +41,8 @@ export interface MarketLimits {
   /** Maintenance margin ratio, in basis points. */
   mmBps: number;
   takerFeeBps: number;
+  /** What a liquidation takes for every lot it closes, in basis points of the mark; absent where it was not read. */
+  liqPenaltyBps?: number;
   /** How far a crossing price may sit from the mark: a bid above it or an ask below it is refused. */
   bandBps: number;
   /** The smallest order size, in base units. */

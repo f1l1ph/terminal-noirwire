@@ -11,6 +11,15 @@ export function browserStorage(): ChoiceStorage | null {
   }
 }
 
+/** This tab's own storage: a choice kept here lasts for the browser session only. */
+export function sessionBrowserStorage(): ChoiceStorage | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function readChoice<T>(
   storage: ChoiceStorage | null,
   key: string,
@@ -42,22 +51,24 @@ export function writeChoice(
  * A module-level store for one remembered choice, shaped for
  * `useSyncExternalStore`: read from storage on first use, shared by every
  * reader, written back and announced on every change. `fallback` is what the
- * server renders.
+ * server renders. `storage` is this browser's lasting storage unless given.
  */
 export function createPersistedStore<T>({
   load,
   save,
   fallback,
+  storage = browserStorage,
 }: {
   load: (storage: ChoiceStorage | null) => T;
   save: (storage: ChoiceStorage | null, value: T) => void;
   fallback: T;
+  storage?: () => ChoiceStorage | null;
 }) {
   const listeners = new Set<() => void>();
   let current: { value: T } | null = null;
 
   function read(): T {
-    if (current === null) current = { value: load(browserStorage()) };
+    if (current === null) current = { value: load(storage()) };
     return current.value;
   }
 
@@ -68,7 +79,7 @@ export function createPersistedStore<T>({
 
   function write(value: T): void {
     current = { value };
-    save(browserStorage(), value);
+    save(storage(), value);
     for (const listener of listeners) listener();
   }
 
