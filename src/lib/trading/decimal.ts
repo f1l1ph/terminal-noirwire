@@ -74,6 +74,15 @@ export function divFixedPoint(a: bigint, b: bigint): bigint {
   return (a * FIXED_POINT_SCALE) / b;
 }
 
+export function floorToTick(value: bigint, tick: bigint): bigint {
+  return tick > 0n ? value - (value % tick) : value;
+}
+
+export function ceilToTick(value: bigint, tick: bigint): bigint {
+  const floored = floorToTick(value, tick);
+  return floored === value ? value : floored + tick;
+}
+
 export const BPS_SCALE = 10_000n;
 
 export function bpsOfFixedPoint(amount: bigint, bps: number): bigint {

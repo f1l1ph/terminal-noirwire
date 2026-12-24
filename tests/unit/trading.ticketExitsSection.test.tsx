@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { OrderEntry } from "@/components/OrderEntry";
 import { MaxLossLine, TicketExits } from "@/components/TicketExits";
 import { toFixedPoint } from "@/lib/trading/decimal";
-import { ticketExitsView, type ExitInputs } from "@/lib/trading/ticketExits";
+import { ticketExitsView, type ExitInputs, type TicketExitsView } from "@/lib/trading/ticketExits";
 import type { Balance, MarketLimits, Position } from "@/lib/trading/types";
 import { solPerp } from "./support/marketFixtures";
 
@@ -41,12 +41,17 @@ function view(inputs: ExitInputs, protect = false) {
   });
 }
 
-function section(open: boolean, inputs: ExitInputs, protect = false): string {
+function section(
+  open: boolean,
+  inputs: ExitInputs,
+  protect = false,
+  viewChange: Partial<TicketExitsView> = {},
+): string {
   return renderToStaticMarkup(
     <TicketExits
       open={open}
       onToggle={() => {}}
-      view={view(inputs, protect)}
+      view={{ ...view(inputs, protect), ...viewChange }}
       long
       quoteUnit="USDC"
       shownDecimals={2}
@@ -96,6 +101,14 @@ describe("the take profit and stop loss section", () => {
     expect(html).toContain('aria-invalid="true"');
   });
 
+  it("ties the refusal to both of its fields", () => {
+    const html = section(true, { takeProfit: { source: "price", text: "140" }, stopLoss: null });
+    const alert = /<p id="([^"]+)" role="alert"/.exec(html);
+    expect(alert).not.toBeNull();
+    const id = alert?.[1] ?? "";
+    expect(html.split(`aria-describedby="${id}"`)).toHaveLength(3);
+  });
+
   it("warns, in plain words, about a stop loss past the liquidation price and offers the safe stop", () => {
     const html = section(true, { takeProfit: null, stopLoss: { source: "price", text: "119" } });
     expect(html).toContain("liquidated before the stop could act");
@@ -114,20 +127,7 @@ describe("the take profit and stop loss section", () => {
   });
 
   it("says when no safe stop loss fits", () => {
-    const html = renderToStaticMarkup(
-      <TicketExits
-        open
-        onToggle={() => {}}
-        view={{ ...view(NONE, true), protectPrice: null }}
-        long
-        quoteUnit="USDC"
-        shownDecimals={2}
-        protect
-        onProtectChange={() => {}}
-        onChange={() => {}}
-        onUseSafeStop={() => {}}
-      />,
-    );
+    const html = section(true, NONE, true, { protectPrice: null });
     expect(html).toContain("No safe stop loss fits at this size");
   });
 });
@@ -137,8 +137,9 @@ describe("the most the trade can lose", () => {
     const html = renderToStaticMarkup(
       <MaxLossLine maxLoss={{ basis: "stop", amount: toFixedPoint("20.29") }} quoteUnit="USDC" />,
     );
-    expect(html).toContain("You can lose up to 20.29 USDC on this trade");
-    expect(html).not.toContain("(est.)");
+    expect(html).toContain("You can lose about 20.29 USDC on this trade if your stop loss is hit");
+    expect(html).toContain("(estimate)");
+    expect(html).toContain("does not guarantee its price");
   });
 
   it("is marked an estimate when it comes from liquidation", () => {

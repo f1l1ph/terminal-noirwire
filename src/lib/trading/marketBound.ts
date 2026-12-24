@@ -1,18 +1,9 @@
-import { fromFixedPoint, toFixedPoint } from "./decimal";
+import { ceilToTick, floorToTick, fromFixedPoint, toFixedPoint } from "./decimal";
 import type { Side } from "./types";
 
 /** How far past the mark a market order's worst price sits by default. */
 export const DEFAULT_SLIPPAGE_BPS = 100;
 const BPS = 10_000n;
-
-function floorToTick(value: bigint, tick: bigint): bigint {
-  return tick > 0n ? value - (value % tick) : value;
-}
-
-function ceilToTick(value: bigint, tick: bigint): bigint {
-  const floored = floorToTick(value, tick);
-  return floored === value ? value : floored + tick;
-}
 
 /**
  * The worst price a market order may fill at: a set distance past the mark,

@@ -19,6 +19,7 @@ import {
   validateExits,
   type ExitInputs,
 } from "@/lib/trading/ticketExits";
+import { DEFAULT_TRIGGER_SLIPPAGE_BPS, worstPriceFor } from "@/lib/trading/triggers";
 import type { MarketLimits, PlaceOrderResult } from "@/lib/trading/types";
 
 const TICK = "0.01";
@@ -173,8 +174,26 @@ describe("the stop loss the protect switch fills in", () => {
     expect(protectStop({ ...base, long: false, entry: "150", liquidation: "180" })).toBe("174.00");
   });
 
-  it("keeps at least the closing order's slippage between it and the liquidation price", () => {
-    expect(protectStop({ ...base, long: true, entry: "100", liquidation: "97" })).toBe("97.97");
+  it("keeps the closing order's worst price clear of the liquidation price", () => {
+    expect(protectStop({ ...base, long: true, entry: "100", liquidation: "97" })).toBe("97.98");
+    const stop = protectStop({ ...base, long: true, entry: "100", liquidation: "98.5" });
+    const worst = worstPriceFor({
+      triggerPrice: stop ?? "0",
+      long: true,
+      slippageBps: DEFAULT_TRIGGER_SLIPPAGE_BPS,
+      tick: TICK,
+      priceDecimals: DECIMALS,
+    });
+    expect(toFixedPoint(worst ?? "0")).toBeGreaterThanOrEqual(toFixedPoint("98.5"));
+    const shortStop = protectStop({ ...base, long: false, entry: "100", liquidation: "101.5" });
+    const shortWorst = worstPriceFor({
+      triggerPrice: shortStop ?? "0",
+      long: false,
+      slippageBps: DEFAULT_TRIGGER_SLIPPAGE_BPS,
+      tick: TICK,
+      priceDecimals: DECIMALS,
+    });
+    expect(toFixedPoint(shortWorst ?? "999")).toBeLessThanOrEqual(toFixedPoint("101.5"));
   });
 
   it("rounds toward the entry, never toward the liquidation price", () => {
@@ -270,15 +289,30 @@ describe("what an exit is worth", () => {
 });
 
 describe("the most a trade can lose", () => {
-  it("is the stop's loss when a stop is set", () => {
+  const stopped = { entry: "150", size: "2", takerFeeBps: 5, tick: TICK, priceDecimals: DECIMALS };
+
+  it("is the stop's loss at the closing order's worst price when a stop is set", () => {
+    const loss = maxLossOnStop({ ...stopped, long: true, stop: "140" });
+    expect(loss).toBeGreaterThanOrEqual(toFixedPoint("23.0886"));
+    expect(loss && fromFixedPoint(loss, 2)).toBe("23.08");
+  });
+
+  it("covers the worst price for a short too", () => {
+    const loss = maxLossOnStop({ ...stopped, long: false, stop: "160" });
+    expect(loss).toBeGreaterThanOrEqual(toFixedPoint("23.5116"));
+  });
+
+  it("rounds a fraction of an atom up, never down", () => {
     const loss = maxLossOnStop({
       long: true,
-      entry: "150",
-      stop: "140",
-      size: "2",
+      entry: "1.000000001",
+      stop: "1",
+      size: "0.000000003",
       takerFeeBps: 5,
+      tick: "0.000000001",
+      priceDecimals: 9,
     });
-    expect(loss && fromFixedPoint(loss, 2)).toBe("20.29");
+    expect(loss).toBeGreaterThan(0n);
   });
 
   it("is the room before liquidation without one", () => {
@@ -388,7 +422,7 @@ describe("the exits view", () => {
       inputs: { takeProfit: null, stopLoss: { source: "price", text: "140" } },
     });
     expect(withStop.maxLoss?.basis).toBe("stop");
-    expect(fromFixedPoint(withStop.maxLoss?.amount ?? 0n, 2)).toBe("20.29");
+    expect(fromFixedPoint(withStop.maxLoss?.amount ?? 0n, 2)).toBe("23.08");
     const without = ticketExitsView(base);
     expect(without.maxLoss?.basis).toBe("liquidation");
     expect(fromFixedPoint(without.maxLoss?.amount ?? 0n, 2)).toBe("84.85");
@@ -412,12 +446,12 @@ describe("setting the exits once the order has an outcome", () => {
     priceDecimals: DECIMALS,
   };
 
-  it("sets both on the whole position after a full fill", () => {
+  it("sets both on exactly what filled after a full fill, so a position that was there before is not covered", () => {
     const outcome = planExitsAfterOrder({ ...plan, outcome: result({}) });
     expect(outcome.note).toBeNull();
     expect(outcome.requests).toEqual([
-      { kind: "takeProfit", price: "160", worstPrice: "158.40", size: null },
-      { kind: "stopLoss", price: "140", worstPrice: "138.60", size: null },
+      { kind: "takeProfit", price: "160", worstPrice: "158.40", size: "2" },
+      { kind: "stopLoss", price: "140", worstPrice: "138.60", size: "2" },
     ]);
   });
 

@@ -1,17 +1,25 @@
 import { UNCONFIRMED_OUTCOME_REASON, UNCONFIRMED_PLACE_RESULT } from "@/lib/rollup/outcome";
-import { abs, bpsOfFixedPoint, fromFixedPoint, mulFixedPoint, parseFixed } from "./decimal";
+import {
+  bpsOfFixedPoint,
+  ceilDiv,
+  ceilToTick,
+  FIXED_POINT_SCALE,
+  floorToTick,
+  fromFixedPoint,
+  mulFixedPoint,
+  parseFixed,
+} from "./decimal";
 import { positionNotionalAtoms } from "./liquidation";
 import { roomBeforeLiquidation, type RoomPosition } from "./liquidationRoom";
 import { DEFAULT_SLIPPAGE_BPS } from "./marketBound";
 import { ASSUMED_TAKER_FEE_BPS } from "./risk";
 import {
   bpsFromMark,
-  ceilToTick,
   describeTriggerError,
   DEFAULT_TRIGGER_SLIPPAGE_BPS,
   estimatedPnl,
-  floorToTick,
   percentFromBps,
+  plainNumber,
   priceFromBps,
   slippageBpsFromPercent,
   TRIGGER_KINDS,
@@ -169,11 +177,10 @@ export function protectStop(params: {
   const distance = params.long ? entry - liquidation : liquidation - entry;
   if (distance <= 0n || liquidation <= 0n) return null;
   const share = (distance * PROTECT_DISTANCE_SHARE_PERCENT) / 100n;
-  const slippage = (liquidation * BigInt(DEFAULT_SLIPPAGE_BPS)) / BPS;
-  const margin = share > slippage ? share : slippage;
+  const slippage = BigInt(DEFAULT_SLIPPAGE_BPS);
   const stop = params.long
-    ? ceilToTick(liquidation + margin, tick)
-    : floorToTick(liquidation - margin, tick);
+    ? ceilToTick(maxOf(liquidation + share, ceilDiv(liquidation * BPS, BPS - slippage)), tick)
+    : floorToTick(liquidation - maxOf(share, (liquidation * slippage) / BPS), tick);
   const clear = params.long
     ? stop > liquidation && stop < entry
     : stop < liquidation && stop > entry && stop > 0n;
@@ -194,8 +201,20 @@ export function stopPastLiquidation(params: {
   return past ? { suggested: params.protect } : null;
 }
 
+function maxOf(a: bigint, b: bigint): bigint {
+  return a > b ? a : b;
+}
+
 function feeOn(size: bigint, price: bigint, takerFeeBps: number): bigint {
   return bpsOfFixedPoint(mulFixedPoint(size, price), takerFeeBps);
+}
+
+function mulRoundedUp(a: bigint, b: bigint): bigint {
+  return ceilDiv(a * b, FIXED_POINT_SCALE);
+}
+
+function feeRoundedUp(size: bigint, price: bigint, takerFeeBps: number): bigint {
+  return ceilDiv(mulRoundedUp(size, price) * BigInt(Math.round(takerFeeBps)), BPS);
 }
 
 /** What closing at `price` would add to the account at the ticket's size, after the fee to open and the fee to close. A fixed-point amount in the quote token. */
@@ -214,17 +233,38 @@ export function exitOutcome(params: {
   return pnl - feeOn(size, entry, params.takerFeeBps) - feeOn(size, price, params.takerFeeBps);
 }
 
-/** The most the trade loses if it stops out at `stop`, fees included; never below zero. */
+/**
+ * The most the trade loses if it stops out at `stop`: the closing order fills
+ * as badly as its worst price allows, both fees are paid, and every figure is
+ * rounded against the trader, so the amount is never below the real loss.
+ * Never below zero.
+ */
 export function maxLossOnStop(params: {
   long: boolean;
   entry: string;
   stop: string;
   size: string;
   takerFeeBps: number;
+  tick: string;
+  priceDecimals: number;
 }): bigint | null {
-  const outcome = exitOutcome({ ...params, price: params.stop });
-  if (outcome === null) return null;
-  return outcome < 0n ? -outcome : 0n;
+  const worstText = worstPriceFor({
+    triggerPrice: params.stop,
+    long: params.long,
+    slippageBps: DEFAULT_TRIGGER_SLIPPAGE_BPS,
+    tick: params.tick,
+    priceDecimals: params.priceDecimals,
+  });
+  const size = parseFixed(params.size);
+  const entry = parseFixed(params.entry);
+  const worst = worstText === null ? null : parseFixed(worstText);
+  if (size === null || size <= 0n || entry === null || worst === null) return null;
+  const move = mulRoundedUp(params.long ? entry - worst : worst - entry, size);
+  const loss =
+    move +
+    feeRoundedUp(size, entry, params.takerFeeBps) +
+    feeRoundedUp(size, worst, params.takerFeeBps);
+  return loss > 0n ? loss : 0n;
 }
 
 /** What this order's account can lose before liquidation if the order were its only position, from the program's own margin test. */
@@ -315,24 +355,9 @@ export function ticketExitsView(params: {
         : inputs.stopLoss,
   };
 
-  const resolved = {
-    takeProfit: resolveExit({
-      kind: "takeProfit",
-      long,
-      entry,
-      tick,
-      priceDecimals,
-      input: effective.takeProfit,
-    }),
-    stopLoss: resolveExit({
-      kind: "stopLoss",
-      long,
-      entry,
-      tick,
-      priceDecimals,
-      input: effective.stopLoss,
-    }),
-  };
+  const resolveKind = (kind: TriggerKind) =>
+    resolveExit({ kind, long, entry, tick, priceDecimals, input: effective[kind] });
+  const resolved = { takeProfit: resolveKind("takeProfit"), stopLoss: resolveKind("stopLoss") };
   const checked = validateExits({
     long,
     entry,
@@ -371,7 +396,15 @@ export function ticketExitsView(params: {
     const stopped =
       prices.stopLoss === null
         ? null
-        : maxLossOnStop({ long, entry, stop: prices.stopLoss, size, takerFeeBps });
+        : maxLossOnStop({
+            long,
+            entry,
+            stop: prices.stopLoss,
+            size,
+            takerFeeBps,
+            tick,
+            priceDecimals,
+          });
     if (stopped !== null) {
       maxLoss = { basis: "stop", amount: stopped };
     } else {
@@ -407,10 +440,6 @@ export interface ExitPlan {
   note: string | null;
 }
 
-function plain(text: string): string {
-  return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
-}
-
 /**
  * What to set on the new position once its order has an outcome: exits sized
  * to what filled (the whole position when it filled in full), nothing when it
@@ -438,7 +467,7 @@ export function planExitsAfterOrder(params: {
   }
   const ordered = parseFixed(params.orderSize) ?? filled;
   const partial = outcome.status === "partiallyFilled" || filled < ordered;
-  const size = partial ? outcome.filledSize : null;
+  const size = outcome.filledSize;
   const requests: TriggerRequest[] = [];
   for (const kind of TRIGGER_KINDS) {
     const price = exits[kind];
@@ -458,13 +487,12 @@ export function planExitsAfterOrder(params: {
     }
     requests.push({ kind, price, worstPrice, size });
   }
-  const covered = plain(outcome.filledSize);
-  const rest =
-    abs(ordered - filled) > 0n && partial ? " The rest of the order is not covered." : "";
+  const covered = plainNumber(outcome.filledSize);
+  const rest = partial && ordered !== filled ? " The rest of the order is not covered." : "";
   return {
     requests,
     note: partial
-      ? `Only ${covered} of ${plain(params.orderSize)} filled, so the take profit and stop loss cover the ${covered} that filled.${rest}`
+      ? `Only ${covered} of ${plainNumber(params.orderSize)} filled, so the take profit and stop loss cover the ${covered} that filled.${rest}`
       : null,
   };
 }

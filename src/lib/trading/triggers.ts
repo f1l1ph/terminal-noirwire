@@ -1,4 +1,4 @@
-import { fromFixedPoint, mulFixedPoint, parseFixed } from "./decimal";
+import { ceilToTick, floorToTick, fromFixedPoint, mulFixedPoint, parseFixed } from "./decimal";
 import { DEFAULT_SLIPPAGE_BPS } from "./marketBound";
 import type { LocalTrigger, LocalTriggers } from "./triggerStore";
 import type { TriggerChainState, TriggerKind } from "./types";
@@ -25,19 +25,12 @@ export function positionIsLong(signedSize: string): boolean {
   return !signedSize.trim().startsWith("-");
 }
 
-export function floorToTick(value: bigint, tick: bigint): bigint {
-  return tick > 0n ? value - (value % tick) : value;
-}
+export { ceilToTick, floorToTick };
 
 function roundToTick(value: bigint, tick: bigint): bigint {
   if (tick <= 0n) return value;
   const floored = floorToTick(value, tick);
   return (value - floored) * 2n >= tick ? floored + tick : floored;
-}
-
-export function ceilToTick(value: bigint, tick: bigint): bigint {
-  const floored = floorToTick(value, tick);
-  return floored === value ? value : floored + tick;
 }
 
 /** How far `price` sits from `mark`, in basis points, signed and cut toward zero; null when either cannot be read or the mark is not positive. */
@@ -240,7 +233,7 @@ export function describeTriggerError(
   }
 }
 
-function plainNumber(text: string): string {
+export function plainNumber(text: string): string {
   return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
 }
 

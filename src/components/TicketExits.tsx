@@ -24,8 +24,10 @@ export function MaxLossLine({ maxLoss, quoteUnit }: { maxLoss: MaxLoss; quoteUni
   const amount = formatFixedPoint(maxLoss.amount, 2, "up");
   return (
     <p className="text-ink tnum text-[12px]" data-basis={maxLoss.basis}>
-      {`You can lose up to ${amount} ${quoteUnit}`.trim()} on this trade
-      {maxLoss.basis === "liquidation" ? " (est.)" : ""}
+      {maxLoss.basis === "stop"
+        ? `You can lose about ${amount} ${quoteUnit}`.trim() +
+          " on this trade if your stop loss is hit (estimate). A stop loss does not guarantee its price."
+        : `${`You can lose up to ${amount} ${quoteUnit}`.trim()} on this trade (est.)`}
     </p>
   );
 }
@@ -78,6 +80,8 @@ export function TicketExits({
             const line = outcomeLine(field, quoteUnit);
             const name = TRIGGER_NAME[kind];
             const invalid = field.message !== null;
+            const errorId = `${bodyId}-${kind}-error`;
+            const describedBy = invalid ? errorId : undefined;
             return (
               <div key={kind}>
                 <label className="text-faint text-[12px]" htmlFor={FIELD_ID[kind]}>
@@ -92,6 +96,7 @@ export function TicketExits({
                     autoComplete="off"
                     placeholder="Price"
                     aria-invalid={invalid}
+                    aria-describedby={describedBy}
                     value={field.priceText}
                     onChange={(event) => onChange(kind, "price", event.target.value)}
                   />
@@ -103,6 +108,7 @@ export function TicketExits({
                       autoComplete="off"
                       placeholder="0"
                       aria-invalid={invalid}
+                      aria-describedby={describedBy}
                       value={field.percentText}
                       onChange={(event) => onChange(kind, "percent", event.target.value)}
                     />
@@ -112,7 +118,7 @@ export function TicketExits({
                   </div>
                 </div>
                 {field.message ? (
-                  <p role="alert" className="text-danger mt-1 text-[12px]">
+                  <p id={errorId} role="alert" className="text-danger mt-1 text-[12px]">
                     {field.message}
                   </p>
                 ) : (
