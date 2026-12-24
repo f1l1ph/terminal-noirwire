@@ -7,6 +7,8 @@ import { ageMs, isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
 import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { ASSUMED_TAKER_FEE_BPS } from "@/lib/trading/risk";
 import { fundingCapText, fundingExplanation, fundingScheduleText } from "@/lib/trading/funding";
+import { fundingBarText } from "@/lib/trading/fundingRate";
+import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
 import type { FundingTerms } from "@/lib/trading/types";
 import {
   changePercent,
@@ -94,9 +96,9 @@ export function PriceHeadline({
   );
 }
 
-export function BarStat({ label, value }: { label: string; value: string }) {
+export function BarStat({ label, value, title }: { label: string; value: string; title?: string }) {
   return (
-    <span className="flex flex-col gap-0.5">
+    <span className="flex flex-col gap-0.5" title={title}>
       <span className="text-faint text-[11px]">{label}</span>
       <span className="text-ink text-[13px]">{value}</span>
     </span>
@@ -124,7 +126,10 @@ export function MarketContextBar({
   markets,
   onSelectMarket,
   viewOnlyIds,
+  margin = MARGIN_NOT_AVAILABLE,
 }: {
+  /** Where the market's current funding rate and next step come from; nothing is shown while it has none. */
+  margin?: MarginAdapter;
   wizard?: WizardSpotData | null;
   market: MarketInfo | undefined;
   mark: Mark;
@@ -156,6 +161,8 @@ export function MarketContextBar({
   const showVolume = hasAmount(market.volume24h);
   const showOpenInterest = market.kind === "perp" && hasAmount(market.openInterest);
   const isPerp = market.kind === "perp";
+  const fundingNow = isPerp ? margin.funding(market.id) : null;
+  const fundingRate = fundingNow ? fundingBarText(fundingNow, now) : null;
 
   return (
     <MarketBarFrame
@@ -183,6 +190,9 @@ export function MarketContextBar({
           {isPerp && <BarStat label="Max leverage" value={`${market.maxLeverage}x`} />}
           {isPerp && <BarStat label="Taker fee" value={`${takerFeeBps / 100}%`} />}
           {isPerp && funding && <BarStat label="Funding" value={fundingScheduleText(funding)} />}
+          {fundingRate && (
+            <BarStat label="Funding rate" value={fundingRate.value} title={fundingRate.title} />
+          )}
           {showVolume && (
             <BarStat
               label="24h volume"

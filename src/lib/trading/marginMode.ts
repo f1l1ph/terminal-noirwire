@@ -1,0 +1,169 @@
+import {
+  BPS_SCALE,
+  abs,
+  ceilDiv,
+  ceilToTick,
+  FIXED_POINT_SCALE,
+  floorDiv,
+  floorToTick,
+  fromFixedPoint,
+  parseFixed,
+} from "./decimal";
+import type { IsolatedPositionState, MarginMode, MarketMarginState } from "./marginAdapter";
+
+/** What an isolated position must keep as margin: 5x, in basis points of its value at the mark. */
+export const ISOLATED_INITIAL_MARGIN_BPS = 2_000n;
+
+const CENT = FIXED_POINT_SCALE / 100n;
+
+export const MODE_LABEL: Record<MarginMode, string> = { cross: "Cross", isolated: "Isolated" };
+
+export const MODE_EXPLANATION: Record<MarginMode, string> = {
+  cross: "Cross: your whole account backs every position, so a bad loss here can use all of it.",
+  isolated:
+    "Isolated: each position gets its own margin. You can lose only that margin, and you can add more.",
+};
+
+export type ModeLock = "position" | "order" | "exit";
+
+export type ModeChange = { allowed: true } | { allowed: false; reasons: ModeLock[]; text: string };
+
+const LOCK_WORDS: Record<ModeLock, string> = {
+  position: "you hold a position here",
+  order: "you have an order waiting here",
+  exit: "you have a take profit or stop loss set here",
+};
+
+function joinWords(items: string[]): string {
+  const last = items[items.length - 1];
+  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${last}`;
+}
+
+/** Whether the market's mode may change now, and if not, why in plain words. */
+export function modeChange(state: MarketMarginState): ModeChange {
+  const reasons: ModeLock[] = [];
+  if (state.holdsPosition) reasons.push("position");
+  if (state.hasRestingOrder) reasons.push("order");
+  if (state.hasExit) reasons.push("exit");
+  if (reasons.length === 0) return { allowed: true };
+  const because = joinWords(reasons.map((reason) => LOCK_WORDS[reason]));
+  return {
+    allowed: false,
+    reasons,
+    text: `The mode is locked because ${because}. It can change only when this market has no position, no waiting order and no exit.`,
+  };
+}
+
+/** Why Isolated cannot be chosen, or null when it can (or is already chosen). */
+export function isolatedUnavailable(state: MarketMarginState): string | null {
+  if (state.mode === "isolated" || state.freeDirectSlots > 0) return null;
+  return "Isolated needs one of your account's four direct slots, and none is free.";
+}
+
+/** The most a trader can lose on a position, in a sentence. */
+export function lossLimitSentence(
+  mode: MarginMode,
+  bucketMargin: string | null,
+  quoteSymbol: string,
+): string {
+  if (mode === "cross") {
+    return "A loss on this position can use your whole account, not only the margin it needs.";
+  }
+  const margin = bucketMargin === null ? null : parseFixed(bucketMargin);
+  if (margin === null) {
+    return "The most you can lose on this position is its own margin. The rest of your account is not touched.";
+  }
+  return `The most you can lose on this position is its margin, ${fromFixedPoint(margin, 2)} ${quoteSymbol}. The rest of your account is not touched.`;
+}
+
+/** The margin an isolated position of this size must keep at this mark, rounded up. */
+export function initialMarginRequirement(size: bigint, mark: bigint): bigint {
+  return ceilDiv(abs(size) * mark * ISOLATED_INITIAL_MARGIN_BPS, FIXED_POINT_SCALE * BPS_SCALE);
+}
+
+/**
+ * The most margin that can be taken out of an isolated position: what leaves
+ * its bucket's equity at the initial requirement, never more than was put in,
+ * cut down to a whole cent. Null when a figure cannot be read.
+ */
+export function maxRemovableMargin(position: IsolatedPositionState, mark: string): bigint | null {
+  const margin = parseFixed(position.bucketMargin);
+  const size = parseFixed(position.size);
+  const quote = parseFixed(position.quote);
+  const markPrice = parseFixed(mark);
+  if (margin === null || size === null || quote === null || markPrice === null) return null;
+  const equity = margin + floorDiv(size * markPrice, FIXED_POINT_SCALE) + quote;
+  const spare = equity - initialMarginRequirement(size, markPrice);
+  const removable = spare < margin ? spare : margin;
+  return removable > 0n ? floorToTick(removable, CENT) : 0n;
+}
+
+export type MarginDirection = "add" | "remove";
+
+export type MarginAmount =
+  { kind: "empty" } | { kind: "problem"; text: string } | { kind: "ok"; amount: bigint };
+
+/**
+ * A typed margin amount checked against what can move: adding is capped by
+ * the funds the account has free (when known), removing by `maxRemovable`.
+ */
+export function checkMarginAmount(params: {
+  direction: MarginDirection;
+  text: string;
+  maxRemovable: bigint | null;
+  available: bigint | null;
+}): MarginAmount {
+  const { direction, text, maxRemovable, available } = params;
+  if (text.trim() === "") return { kind: "empty" };
+  const amount = parseFixed(text);
+  if (amount === null || amount <= 0n) {
+    return { kind: "problem", text: "Enter an amount above zero." };
+  }
+  if (direction === "remove") {
+    if (maxRemovable === null || amount > maxRemovable) {
+      return {
+        kind: "problem",
+        text: "That is more than can be taken out while the position keeps its required margin.",
+      };
+    }
+  } else if (available !== null && amount > available) {
+    return { kind: "problem", text: "That is more than your account has free." };
+  }
+  return { kind: "ok", amount };
+}
+
+export type IsolatedLiquidation =
+  { kind: "price"; price: bigint } | { kind: "none" } | { kind: "now" } | { kind: "unknown" };
+
+/**
+ * The mark at which an isolated position's own margin falls below its
+ * maintenance requirement: `margin + quote + size * p < |size| * p * mm`.
+ * A long's line is rounded up and a short's down, so it is never further
+ * away than it really is. `extraMargin` previews adding (positive) or
+ * removing (negative) margin, in fixed-point quote units.
+ */
+export function isolatedLiquidation(params: {
+  position: IsolatedPositionState;
+  mark: bigint | null;
+  tick: bigint;
+  extraMargin: bigint;
+}): IsolatedLiquidation {
+  const { position, mark, tick, extraMargin } = params;
+  const margin = parseFixed(position.bucketMargin);
+  const size = parseFixed(position.size);
+  const quote = parseFixed(position.quote);
+  if (margin === null || size === null || quote === null || size === 0n) return { kind: "unknown" };
+  if (position.maintenanceBps <= 0) return { kind: "unknown" };
+  const cash = margin + extraMargin + quote;
+  const mm = BigInt(position.maintenanceBps);
+  if (size > 0n) {
+    const exact = ceilDiv(-cash * BPS_SCALE * FIXED_POINT_SCALE, size * (BPS_SCALE - mm));
+    if (exact <= 0n) return { kind: "none" };
+    const price = ceilToTick(exact, tick);
+    return mark !== null && mark < price ? { kind: "now" } : { kind: "price", price };
+  }
+  if (cash <= 0n) return { kind: "now" };
+  const exact = floorDiv(cash * BPS_SCALE * FIXED_POINT_SCALE, -size * (BPS_SCALE + mm));
+  const price = floorToTick(exact, tick);
+  return mark !== null && mark > price ? { kind: "now" } : { kind: "price", price };
+}

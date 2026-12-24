@@ -103,6 +103,8 @@ import type { OrderDescriptor } from "@/components/WitnessRail";
 import type { TriggerApplyResult, TriggerStep } from "@/components/hooks/usePositionTriggers";
 import { ConfirmOrderDialog, RealMoneyDialog, type FrozenOrder } from "@/components/OrderDialogs";
 import { MaxLossLine, TicketExits } from "@/components/TicketExits";
+import { MarginModeControl } from "@/components/MarginModeControl";
+import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
 import {
   editExitInput,
   exitsNotice,
@@ -244,7 +246,10 @@ export function OrderEntry({
   onSizeChange,
   applyExits = null,
   announceExits = null,
+  margin = MARGIN_NOT_AVAILABLE,
 }: {
+  /** Where this market's margin mode and its limits on changing it come from; the ticket shows no mode switch while it has none. */
+  margin?: MarginAdapter;
   /** Shows how setting the exits came out wherever the trader is, since a switch of market closes this ticket before the answer arrives. */
   announceExits?: ((market: string, lines: string[], failure: string | null) => void) | null;
   /** Sets a take profit and stop loss on the position an opening order created, through the same path the positions list uses. Null where they cannot be set: the ticket then offers none. */
@@ -1488,6 +1493,14 @@ export function OrderEntry({
           <option value="limit">Limit</option>
         </select>
       </div>
+
+      {isPerp && (
+        <MarginModeControl
+          market={market.id}
+          state={margin.marketMargin(market.id)}
+          adapter={margin}
+        />
+      )}
 
       {marketBlock && (
         <p

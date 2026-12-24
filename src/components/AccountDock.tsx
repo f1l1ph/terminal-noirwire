@@ -53,6 +53,13 @@ import { TransferControl, type TransferFn } from "@/components/TransferControl";
 import { isMainnetBuild } from "@/lib/network";
 import { walletlessDockText } from "@/lib/trading/uiRules";
 import { ACCOUNT_NOT_SHOWN_AWAY } from "@/lib/trading/openCopy";
+import { fundingLineFor } from "@/lib/trading/fundingRate";
+import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
+import {
+  IsolatedMarginLine,
+  liquidationWords,
+  positionLiquidation,
+} from "@/components/IsolatedMargin";
 
 const NO_LIMITS: ReadonlyMap<string, MarketLimits> = new Map();
 
@@ -94,7 +101,10 @@ export function AccountDock({
   bordered = true,
   triggers = null,
   figuresAway = false,
+  margin = MARGIN_NOT_AVAILABLE,
 }: {
+  /** Where each position's margin mode, margin and funding come from; nothing about them is shown while it has none. */
+  margin?: MarginAdapter;
   /** Trading is on another device, so the lists are not loaded here: each tab says so instead of showing an empty state that would claim there is nothing. */
   figuresAway?: boolean;
   tab: Tab;
@@ -191,6 +201,7 @@ export function AccountDock({
             onClose={onClosePosition}
             onReduce={onReducePosition}
             triggers={triggers}
+            margin={margin}
           />
         )}
         {showsFigures && tab === "openOrders" && (
@@ -315,7 +326,9 @@ function PositionsTable({
   onClose,
   onReduce,
   triggers,
+  margin,
 }: {
+  margin: MarginAdapter;
   positions: Position[];
   collateral: Balance | null;
   marketSettings: MarketSettingsLookup;
@@ -428,6 +441,38 @@ function PositionsTable({
                 title: `Estimate: a ${percentOfBps(limits.get(position.market)?.mmBps ?? MAINTENANCE_MARGIN_BPS)} maintenance margin, computed on this device. Not confirmed by the exchange.`,
               };
 
+          const margined = margin.position(position.market);
+          const isolatedTarget =
+            margined?.mode === "isolated" && settings
+              ? {
+                  market: position.market,
+                  name: marketDisplayName(position.market),
+                  position: margined,
+                  mark: markUsable ? mark.price : null,
+                  tickSize: settings.tickSize,
+                  priceDecimals,
+                  quoteSymbol,
+                  available: collateral?.available ?? null,
+                }
+              : null;
+          if (isolatedTarget) marginUsed = isolatedTarget.position.bucketMargin;
+          const liquidationLine = isolatedTarget
+            ? {
+                value: liquidationWords(positionLiquidation(isolatedTarget, 0n), priceDecimals, ""),
+                title:
+                  "Estimate from this position's own margin and this market's maintenance margin, computed on this device. Not confirmed by the exchange.",
+              }
+            : liquidationShown;
+          const fundingState = settings?.kind === "perp" ? margin.funding(position.market) : null;
+          const fundingLine = fundingState
+            ? fundingLineFor(
+                fundingState,
+                position.size,
+                markUsable ? mark.price : null,
+                quoteSymbol,
+              )
+            : null;
+
           const leverageShown = leverageCell(
             risk ? leverageRatio(risk.notionalAtoms, risk.equityAtoms) : null,
             settings?.kind === "perp" ? settings.maxLeverage : null,
@@ -509,8 +554,8 @@ function PositionsTable({
                 />
                 <PositionStat
                   label="Liquidation (est.)"
-                  title={liquidationShown.title}
-                  value={liquidationShown.value}
+                  title={liquidationLine.title}
+                  value={liquidationLine.value}
                 />
                 {risk && (
                   <PositionStat
@@ -520,6 +565,8 @@ function PositionsTable({
                   />
                 )}
               </dl>
+              {isolatedTarget && <IsolatedMarginLine target={isolatedTarget} adapter={margin} />}
+              {fundingLine && <p className="text-dim tnum mt-2 text-[12px]">{fundingLine}</p>}
               {risk && (
                 <PositionLiquidationHelp
                   move={risk.move}
