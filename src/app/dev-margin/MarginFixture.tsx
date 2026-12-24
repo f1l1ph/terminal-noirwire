@@ -161,7 +161,12 @@ export function MarginFixture() {
             return (
               <div key={item.label} className={`${panel} flex flex-col gap-2 p-3`}>
                 <p className={sectionLabel}>{item.label}</p>
-                <BarStat label="Funding rate" value={shown.value} title={shown.title} />
+                <BarStat
+                  label="Funding rate"
+                  value={shown.value}
+                  title={shown.title}
+                  note={shown.note}
+                />
               </div>
             );
           })}

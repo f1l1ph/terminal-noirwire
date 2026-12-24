@@ -168,22 +168,29 @@ describe("the ladder out", () => {
       tp("c", "180", amount("1")),
     ]);
     expect(result.rows.map((row) => row.summary)).toEqual([
-      "Closes 33% at 160.00",
-      "Closes 33% at 170.00",
-      "Closes 33% at 180.00",
+      "Closes 33.3% at 160.00",
+      "Closes 33.3% at 170.00",
+      "Closes 33.3% at 180.00",
     ]);
   });
 
   it("closes only what is left when sizes add up to more than the position", () => {
     const result = view([tp("a", "160", amount("2")), tp("b", "170", amount("2"))]);
-    expect(result.rows[0]?.summary).toBe("Closes 66% at 160.00");
-    expect(result.rows[1]?.summary).toBe("Closes 33% at 170.00");
+    expect(result.rows[0]?.summary).toBe("Closes 66.6% at 160.00");
+    expect(result.rows[1]?.summary).toBe("Closes 33.3% at 170.00");
+  });
+
+  it("shows a whole percent without a decimal and never rounds a share up", () => {
+    const result = view([tp("a", "160", amount("1.5"))]);
+    expect(result.rows[0]?.summary).toBe("Closes 50% at 160.00");
+    const sixth = view([tp("a", "160", amount("0.5"))]);
+    expect(sixth.rows[0]?.summary).toBe("Closes 16.6% at 160.00");
   });
 
   it("works through take profits from the nearest price, whatever order the rows are in", () => {
     const result = view([tp("far", "170", amount("2")), tp("near", "160", amount("2"))]);
-    expect(result.rows[0]?.summary).toBe("Closes 33% at 170.00");
-    expect(result.rows[1]?.summary).toBe("Closes 66% at 160.00");
+    expect(result.rows[0]?.summary).toBe("Closes 33.3% at 170.00");
+    expect(result.rows[1]?.summary).toBe("Closes 66.6% at 160.00");
   });
 
   it("says when earlier take profits already close everything", () => {
@@ -390,8 +397,8 @@ describe("what happened to each row", () => {
     expect(lines).toEqual([
       "Take profit 1 set at 160.00.",
       "Stop loss 1 set at 140.00.",
-      "Take profit 2 at 170.00 was not sent: your order filled only in part, so only the exits sent with it apply. Set it on the position.",
-      "Take profit 3 at 180.00 was not sent: your order filled only in part, so only the exits sent with it apply. Set it on the position.",
+      "Take profit 2 at 170.00 was not sent: Your order filled only in part, so only the exits sent with it apply. Set it on the position.",
+      "Take profit 3 at 180.00 was not sent: Your order filled only in part, so only the exits sent with it apply. Set it on the position.",
     ]);
   });
 
@@ -399,13 +406,24 @@ describe("what happened to each row", () => {
     const lines = exitRowLines(exitRowReports({ split, order: "resting", refusals: {} }));
     expect(lines).toHaveLength(4);
     expect(lines[0]).toBe(
-      "Take profit 1 at 160.00 was not sent: your order has not filled yet. Set it on the position once it fills.",
+      "Take profit 1 at 160.00 was not sent: Your order has not filled yet. Set it on the position once it fills.",
     );
   });
 
   it("says so when the order did not fill", () => {
     const lines = exitRowLines(exitRowReports({ split, order: "notFilled", refusals: {} }));
-    expect(lines[0]).toBe("Take profit 1 at 160.00 was not sent: your order did not fill.");
+    expect(lines[0]).toBe("Take profit 1 at 160.00 was not sent: Your order did not fill.");
+  });
+
+  it("gives every exit exactly one line", () => {
+    const reports = exitRowReports({
+      split,
+      order: "partial",
+      refusals: { d: "There is no room for another exit." },
+    });
+    const lines = exitRowLines(reports);
+    expect(lines).toHaveLength(rows.length);
+    expect(lines.filter((line) => line.startsWith("Stop loss 1 "))).toHaveLength(1);
   });
 });
 

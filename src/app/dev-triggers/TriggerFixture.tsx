@@ -141,16 +141,9 @@ const ROW_NOTICE_CONTROLS: PositionTriggerControls = {
         exitRowReports({
           split: splitExitRows(FIXTURE_EXITS, 2),
           order: "partial",
-          refusals: {},
+          refusals: { c: "There is no room for another exit on this position." },
         }),
       ).lines,
-      ...exitListNotice(
-        exitRowReports({
-          split: splitExitRows(FIXTURE_EXITS, 4),
-          order: "filled",
-          refusals: { d: "There is no room for another exit on this position." },
-        }),
-      ).lines.slice(-1),
     ],
     failure: null,
   },

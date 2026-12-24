@@ -386,19 +386,32 @@ describe("what the exchange's report is shown as", () => {
       kind: "takeProfit",
       price: "160.00",
       setAtMs: 1_000,
-      status: "Armed",
+      status: "Active",
       tone: "ok",
       detail: null,
+      explain: "Waits for the mark price to reach it, then tries to close.",
     });
   });
 
   it("shows a trigger set on another device without a price", () => {
-    expect(line({ state: "armed" }, false)).toMatchObject({ price: null, status: "Armed" });
+    expect(line({ state: "armed" }, false)).toMatchObject({ price: null, status: "Active" });
+  });
+
+  it("gives every live status a plain one-line meaning", () => {
+    for (const chain of [
+      { state: "armed" },
+      { state: "unfillable" },
+      { state: "blockedByRestingOrders" },
+    ] as const) {
+      const explain = line(chain)?.explain ?? "";
+      expect(explain.length).toBeGreaterThan(10);
+      expect(explain).not.toMatch(/armed|guarantee/i);
+    }
   });
 
   it("says a trigger that cannot place an order at its size cannot close at that size, with when it tries next", () => {
     expect(line({ state: "unfillable", nextAttemptMs: 5 })).toMatchObject({
-      status: "Cannot close at this size",
+      status: "Could not close yet",
       tone: "warn",
       detail: "Next try t5.",
     });
@@ -407,7 +420,7 @@ describe("what the exchange's report is shown as", () => {
 
   it("says open orders hold the margin without promising a fix", () => {
     expect(line({ state: "blockedByRestingOrders", nextAttemptMs: 9 })).toMatchObject({
-      status: "Blocked by your open orders",
+      status: "Held back by open orders",
       tone: "warn",
       detail: "Next try t9.",
     });

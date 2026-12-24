@@ -301,7 +301,13 @@ function summaryFor(
   const price = item.price === null ? null : parseFixed(item.price);
   if (price === null || closing === null || orderSize === null) return null;
   if (closing <= 0n) return "Closes nothing: earlier take profits already close the whole position";
-  return `Closes ${(closing * 100n) / orderSize}% at ${fromFixedPoint(price, priceDecimals)}`;
+  return `Closes ${shareOf(closing, orderSize)} at ${fromFixedPoint(price, priceDecimals)}`;
+}
+
+/** A share as a percent, cut down to one decimal when it is not whole so shares never add up to more than 100%. */
+function shareOf(part: bigint, whole: bigint): string {
+  const tenths = (part * 1000n) / whole;
+  return tenths % 10n === 0n ? `${tenths / 10n}%` : `${tenths / 10n}.${tenths % 10n}%`;
 }
 
 function nearestStopLoss(
@@ -460,9 +466,9 @@ export function exitRowReports(params: {
 
 const NOT_SENT_BECAUSE: Record<Exclude<ExitOrderState, "filled">, string> = {
   partial:
-    "your order filled only in part, so only the exits sent with it apply. Set it on the position.",
-  resting: "your order has not filled yet. Set it on the position once it fills.",
-  notFilled: "your order did not fill.",
+    "Your order filled only in part, so only the exits sent with it apply. Set it on the position.",
+  resting: "Your order has not filled yet. Set it on the position once it fills.",
+  notFilled: "Your order did not fill.",
 };
 
 function endWithStop(text: string): string {

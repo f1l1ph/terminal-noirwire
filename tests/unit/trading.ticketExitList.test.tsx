@@ -159,7 +159,7 @@ describe("the list of exits", () => {
 
   it("shows what each row closes and its result", () => {
     const html = list([row("a", "takeProfit", "160", { mode: "amount", text: "1" })]);
-    expect(html).toContain("Closes 33% at 160.00");
+    expect(html).toContain("Closes 33.3% at 160.00");
     expect(html).toContain("Estimated profit +");
     expect(html).toContain("If every take profit fills in order");
   });

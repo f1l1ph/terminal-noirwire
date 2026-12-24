@@ -98,11 +98,22 @@ export function PriceHeadline({
   );
 }
 
-export function BarStat({ label, value, title }: { label: string; value: string; title?: string }) {
+export function BarStat({
+  label,
+  value,
+  title,
+  note,
+}: {
+  label: string;
+  value: string;
+  title?: string;
+  note?: string;
+}) {
   return (
     <span className="flex flex-col gap-0.5" title={title}>
       <span className="text-faint text-[11px]">{label}</span>
       <span className="text-ink text-[13px]">{value}</span>
+      {note && <span className="text-dim text-[11px]">{note}</span>}
     </span>
   );
 }
@@ -200,7 +211,12 @@ export function MarketContextBar({
           {isPerp && <BarStat label="Taker fee" value={`${takerFeeBps / 100}%`} />}
           {isPerp && funding && <BarStat label="Funding" value={fundingScheduleText(funding)} />}
           {fundingRate && (
-            <BarStat label="Funding rate" value={fundingRate.value} title={fundingRate.title} />
+            <BarStat
+              label="Funding rate"
+              value={fundingRate.value}
+              title={fundingRate.title}
+              note={fundingRate.note}
+            />
           )}
           {showVolume && (
             <BarStat

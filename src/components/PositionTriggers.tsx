@@ -137,11 +137,17 @@ export function TriggerRow({
                   className="text-dim"
                   title="Set on another device. The exchange keeps the price sealed."
                 >
-                  Set elsewhere
+                  Set on another device
                 </span>
               )}
               <span className={TONE_CLASS[line.tone]}>{line.status}</span>
               {line.detail && <span className="tnum text-faint">{line.detail}</span>}
+              {line.explain && (
+                <span className="text-faint basis-full text-[12px]">
+                  {line.explain}
+                  {line.price === null && " Its price is not shown here."}
+                </span>
+              )}
             </li>
           ))}
         </ul>

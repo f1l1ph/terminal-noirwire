@@ -301,9 +301,11 @@ export interface TriggerLine {
   tone: TriggerTone;
   /** A second sentence: when the next attempt comes. */
   detail: string | null;
+  /** One plain line saying what the status means, shown without hover. */
+  explain?: string;
 }
 
-export const UNFILLABLE_STATUS = "Cannot close at this size";
+export const UNFILLABLE_STATUS = "Could not close yet";
 
 /**
  * What to say about one trigger. `chain` is what the exchange last reported
@@ -356,17 +358,34 @@ export function describeTriggerLine(params: {
     chain.nextAttemptMs !== undefined ? `Next try ${formatTime(chain.nextAttemptMs)}.` : null;
   switch (chain.state) {
     case "armed":
-      return { kind, price, setAtMs, status: "Armed", tone: "ok", detail: null };
+      return {
+        kind,
+        price,
+        setAtMs,
+        status: "Active",
+        tone: "ok",
+        detail: null,
+        explain: "Waits for the mark price to reach it, then tries to close.",
+      };
     case "unfillable":
-      return { kind, price, setAtMs, status: UNFILLABLE_STATUS, tone: "warn", detail: nextTry };
+      return {
+        kind,
+        price,
+        setAtMs,
+        status: UNFILLABLE_STATUS,
+        tone: "warn",
+        detail: nextTry,
+        explain: "It cannot close at the size set. Edit it to close the whole position.",
+      };
     case "blockedByRestingOrders":
       return {
         kind,
         price,
         setAtMs,
-        status: "Blocked by your open orders",
+        status: "Held back by open orders",
         tone: "warn",
         detail: nextTry,
+        explain: "Your open orders hold the margin it needs. Cancel one to let it go through.",
       };
   }
 }

@@ -52,6 +52,7 @@ import { closesSoonAt, closingSoonTicketText, sessionAt } from "@/lib/market-dat
 import { EARNINGS, earningsFor } from "@/lib/market-data/earnings";
 import { earningsAhead } from "@/lib/trading/earningsAhead";
 import { TicketEarningsNote } from "@/components/EarningsAhead";
+import { TicketLiquidationLine } from "@/components/TicketLiquidationLine";
 import {
   amountForPercent,
   displayBase,
@@ -1772,13 +1773,11 @@ export function OrderEntry({
             className={`${rangeBrand} mt-3`}
           />
           {liquidation && (
-            <p className="text-dim tnum mt-2 text-[12px]">
-              {liquidation.kind === "price"
-                ? `Liquidates near ${formatDecimal(liquidation.price, shownDecimals)} ${quoteUnit} (est.)`
-                : liquidation.kind === "otherPositions"
-                  ? "The liquidation price depends on your other open positions."
-                  : "No liquidation price at this size (est.)"}
-            </p>
+            <TicketLiquidationLine
+              liquidation={liquidation}
+              decimals={shownDecimals}
+              quoteUnit={quoteUnit}
+            />
           )}
         </div>
       )}

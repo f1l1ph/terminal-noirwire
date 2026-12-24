@@ -83,11 +83,14 @@ export function positionFundingLine(params: {
 export function fundingBarText(
   state: MarketFundingState,
   now: number,
-): { value: string; title: string } {
-  if (!state.sessionOpen) return { value: "Paused, market closed", title: FUNDING_CLOSED_NOTE };
+): { value: string; title: string; note: string } {
+  if (!state.sessionOpen) {
+    return { value: "Paused, market closed", title: FUNDING_CLOSED_NOTE, note: "" };
+  }
   return {
     value: `${fundingRateLine(state.ratePerHourPpm)}, next ${fundingCountdown(state.nextStepAtMs, now)}`,
     title: `${fundingPayer(state.ratePerHourPpm)}.`,
+    note: fundingPayer(state.ratePerHourPpm),
   };
 }
 
@@ -100,11 +103,13 @@ export function fundingLineFor(
 ): string | null {
   const parsedSize = parseFixed(size);
   if (parsedSize === null) return null;
-  return positionFundingLine({
+  const cost = positionFundingLine({
     ppm: state.ratePerHourPpm,
     size: parsedSize,
     mark: mark === null ? null : parseFixed(mark),
     quoteSymbol,
     sessionOpen: state.sessionOpen,
   });
+  if (cost === null || !state.sessionOpen || state.ratePerHourPpm === 0) return cost;
+  return `${fundingPayer(state.ratePerHourPpm)}. ${cost}`;
 }
