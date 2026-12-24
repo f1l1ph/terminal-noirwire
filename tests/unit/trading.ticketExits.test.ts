@@ -369,16 +369,48 @@ describe("the most a trade can lose", () => {
     expect(loss).toBeGreaterThan(0n);
   });
 
-  it("is the room before liquidation without one", () => {
-    const loss = liquidationRoomLoss({
+  const unstopped = {
+    entry: "150",
+    size: "2",
+    collateral: "100",
+    lot: "0.001",
+    limits: LIMITS,
+  };
+
+  it("is the room before liquidation plus the liquidation penalty without a stop", () => {
+    const loss = liquidationRoomLoss({ ...unstopped, long: true });
+    expect(loss && fromFixedPoint(loss, 2)).toBe("90.85");
+  });
+
+  it("charges the penalty the market states, and none where it is not stated", () => {
+    const without = liquidationRoomLoss({
+      ...unstopped,
       long: true,
-      entry: "150",
-      size: "2",
-      collateral: "100",
-      lot: "0.001",
-      limits: LIMITS,
+      limits: { ...LIMITS, liqPenaltyBps: 0 },
     });
-    expect(loss && fromFixedPoint(loss, 2)).toBe("84.85");
+    const withPenalty = liquidationRoomLoss({ ...unstopped, long: true });
+    expect(without && fromFixedPoint(without, 2)).toBe("84.85");
+    expect(withPenalty! - without!).toBeGreaterThanOrEqual(toFixedPoint("6"));
+    expect(withPenalty! - without!).toBeLessThan(toFixedPoint("6.01"));
+  });
+
+  it("takes a short's penalty on its larger value at the liquidation price", () => {
+    const short = liquidationRoomLoss({ ...unstopped, long: false });
+    const noPenalty = liquidationRoomLoss({
+      ...unstopped,
+      long: false,
+      limits: { ...LIMITS, liqPenaltyBps: 0 },
+    });
+    expect(short! - noPenalty!).toBeGreaterThan(toFixedPoint("6.5"));
+  });
+
+  it("never exceeds the collateral", () => {
+    const loss = liquidationRoomLoss({
+      ...unstopped,
+      long: true,
+      limits: { ...LIMITS, liqPenaltyBps: 5000 },
+    });
+    expect(loss).toBe(toFixedPoint("100"));
   });
 
   it("is unknown when the market's settings are not read", () => {
@@ -479,7 +511,7 @@ describe("the exits view", () => {
     expect(fromFixedPoint(withStop.maxLoss?.amount ?? 0n, 2)).toBe("23.08");
     const without = ticketExitsView(base);
     expect(without.maxLoss?.basis).toBe("liquidation");
-    expect(fromFixedPoint(without.maxLoss?.amount ?? 0n, 2)).toBe("84.85");
+    expect(fromFixedPoint(without.maxLoss?.amount ?? 0n, 2)).toBe("90.85");
   });
 
   it("moves with size, and drops out without one", () => {

@@ -1,7 +1,11 @@
 import {
   BPS_SCALE,
   bpsOfFixedPoint,
+  ceilDiv,
+  ceilToTick,
   divFixedPoint,
+  floorDiv,
+  floorToTick,
   fromFixedPoint,
   mulFixedPoint,
   toFixedPoint,
@@ -21,10 +25,6 @@ function leverageFixedPoint(leverage: number): bigint {
 
 function trimZeros(text: string): string {
   return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
-}
-
-function floorTo(value: bigint, step: bigint): bigint {
-  return value - (value % step);
 }
 
 /** A positive decimal the trader typed, or null when it is empty, malformed or not above zero. */
@@ -69,7 +69,7 @@ export function sizeFromAmount(params: {
       mulFixedPoint(amount, leverageFixedPoint(params.leverage)),
       price,
     );
-    const rounded = lot > 0n ? floorTo(quantity, lot) : quantity;
+    const rounded = floorToTick(quantity, lot);
     return rounded > 0n ? trimZeros(fromFixedPoint(rounded, 9)) : "";
   } catch {
     return "";
@@ -139,7 +139,7 @@ export function maxAmount(params: {
             mulFixedPoint(toFixedPoint(params.sizeRoom), refPrice),
             leverageFixedPoint(params.leverage),
           );
-    return fromFixedPoint(floorTo(byRoom < capped ? byRoom : capped, CENT), 2);
+    return fromFixedPoint(floorToTick(byRoom < capped ? byRoom : capped, CENT), 2);
   } catch {
     return "0.00";
   }
@@ -149,7 +149,7 @@ export function maxAmount(params: {
 export function maxSpotSellAmount(availableBase: string, refPrice: string): string {
   try {
     const value = mulFixedPoint(toFixedPoint(availableBase), toFixedPoint(refPrice));
-    return fromFixedPoint(floorTo(value, CENT), 2);
+    return fromFixedPoint(floorToTick(value, CENT), 2);
   } catch {
     return "0.00";
   }
@@ -161,7 +161,7 @@ export function amountForPercent(max: string, percent: number): string {
     const maxFp = toFixedPoint(max);
     if (maxFp <= 0n) return "";
     if (percent >= 100) return fromFixedPoint(maxFp, 2);
-    const share = floorTo((maxFp * BigInt(Math.round(percent))) / 100n, CENT);
+    const share = floorToTick((maxFp * BigInt(Math.round(percent))) / 100n, CENT);
     return share > 0n ? fromFixedPoint(share, 2) : "";
   } catch {
     return "";
@@ -174,7 +174,8 @@ export type LiquidationEstimate = { kind: "price"; price: string } | { kind: "no
  * Where the account is liquidated if this order were its only position,
  * under cross margin: the account's available collateral less the entry fee
  * backs the position until its equity falls to the maintenance ratio of its
- * value. Null for a zero size or unusable inputs. "none" when the collateral
+ * value. The price is rounded against the trader: up for a long, down for a
+ * short. Null for a zero size or unusable inputs. "none" when the collateral
  * covers the whole notional of a long, so the price would have to reach zero.
  */
 export function estimateLiquidation(params: {
@@ -196,20 +197,34 @@ export function estimateLiquidation(params: {
     const equity = toFixedPoint(params.collateral) - fee;
     if (equity <= 0n) return null;
     const maintenance = bpsOfFixedPoint(ONE, params.maintenanceBps ?? MAINTENANCE_MARGIN_BPS);
+    const tick = 10n ** BigInt(Math.max(9 - params.priceDecimals, 0));
     if (params.side === "buy") {
       if (equity >= notional) return { kind: "none" };
-      const ratio = divFixedPoint(notional - equity, mulFixedPoint(notional, ONE - maintenance));
+      const exact = ceilDiv(entry * (notional - equity) * ONE, notional * (ONE - maintenance));
       return {
         kind: "price",
-        price: fromFixedPoint(mulFixedPoint(entry, ratio), params.priceDecimals),
+        price: fromFixedPoint(ceilToTick(exact, tick), params.priceDecimals),
       };
     }
-    const ratio = divFixedPoint(equity + notional, mulFixedPoint(notional, ONE + maintenance));
-    return {
-      kind: "price",
-      price: fromFixedPoint(mulFixedPoint(entry, ratio), params.priceDecimals),
-    };
+    const exact = floorDiv(entry * (equity + notional) * ONE, notional * (ONE + maintenance));
+    return { kind: "price", price: fromFixedPoint(floorToTick(exact, tick), params.priceDecimals) };
   } catch {
     return null;
   }
+}
+
+export type TicketLiquidation = LiquidationEstimate | { kind: "otherPositions" };
+
+/**
+ * The estimate the ticket shows. It holds only where the order would be the
+ * account's one position; with any other open position the liquidation price
+ * depends on their margin and results, which the ticket does not carry.
+ */
+export function estimateTicketLiquidation(
+  params: Parameters<typeof estimateLiquidation>[0] & { otherOpenPositions: boolean },
+): TicketLiquidation | null {
+  const { otherOpenPositions, ...own } = params;
+  if (!otherOpenPositions) return estimateLiquidation(own);
+  const quantity = parseAmount(own.quantity);
+  return quantity === null ? null : { kind: "otherPositions" };
 }

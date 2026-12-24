@@ -1,4 +1,5 @@
 import {
+  BPS_SCALE as BPS,
   ceilDiv,
   ceilToTick,
   floorToTick,
@@ -25,8 +26,6 @@ export const TRIGGER_SHORT: Record<TriggerKind, string> = {
   takeProfit: "TP",
   stopLoss: "SL",
 };
-
-const BPS = 10_000n;
 
 export function positionIsLong(signedSize: string): boolean {
   return !signedSize.trim().startsWith("-");

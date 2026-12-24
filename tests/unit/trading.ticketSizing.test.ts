@@ -3,6 +3,7 @@ import {
   amountForPercent,
   displayBase,
   estimateLiquidation,
+  estimateTicketLiquidation,
   leverageLabel,
   maxAmount,
   maxSpotSellAmount,
@@ -166,14 +167,14 @@ describe("estimateLiquidation", () => {
       quantity: "5",
       collateral: "100",
     });
-    expect(long).toEqual({ kind: "price", price: "84.26" });
+    expect(long).toEqual({ kind: "price", price: "84.27" });
     expect(short).toEqual({ kind: "price", price: "114.23" });
   });
 
   it("moves closer to entry as the size grows against the same collateral", () => {
     const small = estimateLiquidation({ ...params, side: "buy", quantity: "2", collateral: "100" });
     const large = estimateLiquidation({ ...params, side: "buy", quantity: "5", collateral: "100" });
-    expect(small).toEqual({ kind: "price", price: "52.68" });
+    expect(small).toEqual({ kind: "price", price: "52.69" });
     expect(Number((large as { price: string }).price)).toBeGreaterThan(
       Number((small as { price: string }).price),
     );
@@ -188,6 +189,61 @@ describe("estimateLiquidation", () => {
   it("is null when the collateral cannot even pay the fee", () => {
     expect(
       estimateLiquidation({ ...params, side: "buy", quantity: "5", collateral: "0" }),
+    ).toBeNull();
+  });
+});
+
+describe("the liquidation price rounds against the trader", () => {
+  const params = { entryPrice: "100", priceDecimals: 2, collateral: "100" };
+
+  it("rounds a long's price up, so liquidation is never shown later than it comes", () => {
+    const long = estimateLiquidation({ ...params, side: "buy", quantity: "5" });
+    expect(long).toEqual({ kind: "price", price: "84.27" });
+  });
+
+  it("rounds a short's price down", () => {
+    const short = estimateLiquidation({ ...params, side: "sell", quantity: "5" });
+    expect(short).toEqual({ kind: "price", price: "114.23" });
+  });
+
+  it("keeps a price that is exactly on the tick", () => {
+    const exact = estimateLiquidation({
+      side: "buy",
+      quantity: "1",
+      entryPrice: "100",
+      collateral: "10.5",
+      takerFeeBps: 50,
+      maintenanceBps: 0,
+      priceDecimals: 2,
+    });
+    expect(exact).toEqual({ kind: "price", price: "90.00" });
+  });
+});
+
+describe("the ticket's liquidation estimate on a cross margin account", () => {
+  const params = {
+    side: "buy",
+    quantity: "5",
+    entryPrice: "100",
+    collateral: "100",
+    priceDecimals: 2,
+  } as const;
+
+  it("is the order's own estimate when the account holds nothing else", () => {
+    expect(estimateTicketLiquidation({ ...params, otherOpenPositions: false })).toEqual(
+      estimateLiquidation(params),
+    );
+  });
+
+  it("says it depends on the other positions instead of assuming there are none", () => {
+    expect(estimateTicketLiquidation({ ...params, otherOpenPositions: true })).toEqual({
+      kind: "otherPositions",
+    });
+  });
+
+  it("says nothing without a size", () => {
+    expect(
+      estimateTicketLiquidation({ ...params, quantity: "", otherOpenPositions: true }),
     ).toBeNull();
   });
 });
@@ -240,8 +296,8 @@ describe("ticket sizing with the market account's ratios", () => {
     } as const;
     const assumed = estimateLiquidation(base);
     const chain = estimateLiquidation({ ...base, maintenanceBps: 1000 });
-    expect(assumed).toEqual({ kind: "price", price: "84.26" });
-    expect(chain).toEqual({ kind: "price", price: "88.94" });
+    expect(assumed).toEqual({ kind: "price", price: "84.27" });
+    expect(chain).toEqual({ kind: "price", price: "88.95" });
   });
 });
 

@@ -80,7 +80,7 @@ function feeAtoms(value: bigint, takerFeeBps: number): bigint {
  * to a whole atom per lot, so one atom more for every size step it holds.
  * A liquidation takes it only on the size it closes, so this is a ceiling.
  */
-function penaltyAtoms(position: RoomPosition, value: bigint): bigint {
+export function penaltyAtoms(position: RoomPosition, value: bigint): bigint {
   if (position.liqPenaltyBps <= 0) return 0n;
   const steps = ceilDiv(abs(position.size), position.sizeStep);
   return ceilDiv(

@@ -1,5 +1,7 @@
 import { UNCONFIRMED_OUTCOME_REASON, UNCONFIRMED_PLACE_RESULT } from "@/lib/rollup/outcome";
 import {
+  abs,
+  BPS_SCALE as BPS,
   bpsOfFixedPoint,
   ceilDiv,
   ceilToTick,
@@ -9,8 +11,8 @@ import {
   mulFixedPoint,
   parseFixed,
 } from "./decimal";
-import { positionNotionalAtoms } from "./liquidation";
-import { roomBeforeLiquidation, type RoomPosition } from "./liquidationRoom";
+import { estimateLiquidation, positionNotionalAtoms } from "./liquidation";
+import { penaltyAtoms, roomBeforeLiquidation, type RoomPosition } from "./liquidationRoom";
 import { DEFAULT_SLIPPAGE_BPS } from "./marketBound";
 import { ASSUMED_TAKER_FEE_BPS } from "./risk";
 import {
@@ -44,7 +46,6 @@ export const RESTING_NOTE =
 export const UNKNOWN_OUTCOME_NOTE =
   "The order's outcome is unknown, so no take profit or stop loss was set. Check Positions, then set them there.";
 
-const BPS = 10_000n;
 const ATOMS_PER_FIXED_UNIT = 1_000n;
 
 /** What the trader entered for one exit: a price, or a percent from the entry. Null: nothing entered. */
@@ -308,7 +309,7 @@ export function maxLossOnStop(params: {
   return loss > 0n ? loss : 0n;
 }
 
-/** What this order's account can lose before liquidation if the order were its only position, from the program's own margin test. */
+/** What this order's account can lose before liquidation and the liquidation penalty, if the order were its only position, never more than the collateral. */
 export function liquidationRoomLoss(params: {
   long: boolean;
   entry: string;
@@ -334,8 +335,14 @@ export function liquidationRoomLoss(params: {
     liqPenaltyBps: limits.liqPenaltyBps ?? 0,
     sizeStep: lot,
   };
-  const room = roomBeforeLiquidation(collateral / ATOMS_PER_FIXED_UNIT, [position]);
-  return room.kind === "known" ? room.roomAtoms * ATOMS_PER_FIXED_UNIT : null;
+  const collateralAtoms = collateral / ATOMS_PER_FIXED_UNIT;
+  const room = roomBeforeLiquidation(collateralAtoms, [position]);
+  if (room.kind !== "known") return null;
+  const liquidation = estimateLiquidation(collateralAtoms, [position], 0);
+  const penaltyMark = liquidation.kind === "price" && !params.long ? liquidation.price : entry;
+  const penalty = penaltyAtoms(position, abs(position.size) * penaltyMark);
+  const loss = room.roomAtoms + penalty;
+  return (loss < collateralAtoms ? loss : collateralAtoms) * ATOMS_PER_FIXED_UNIT;
 }
 
 export interface MaxLoss {

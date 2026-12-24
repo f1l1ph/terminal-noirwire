@@ -945,6 +945,9 @@ export function Terminal() {
       limits={trading.marketLimits.get(market.id)}
       limitsState={trading.marketLimitsState}
       exposureUnreadable={trading.state.exposureUnreadable === true}
+      otherOpenPositions={positionsArray.some(
+        (held) => held.market !== market.id && Number(held.size) !== 0,
+      )}
       tradingPaused={tradingPaused}
       viewOnly={viewOnlyIds.has(market.id)}
       onFund={() => trading.fund()}

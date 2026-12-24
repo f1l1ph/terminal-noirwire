@@ -55,7 +55,7 @@ import { TicketEarningsNote } from "@/components/EarningsAhead";
 import {
   amountForPercent,
   displayBase,
-  estimateLiquidation,
+  estimateTicketLiquidation,
   LEVERAGE_STEP,
   leverageLabel,
   maxAmount,
@@ -235,6 +235,7 @@ export function OrderEntry({
   limits,
   limitsState = "ready",
   exposureUnreadable = false,
+  otherOpenPositions = false,
   tradingPaused = false,
   viewOnly = false,
   onLimitLineChange,
@@ -329,6 +330,8 @@ export function OrderEntry({
   limitsState?: LimitsState;
   /** The account holds exposure in a market this terminal cannot read: orders that could add risk are off. */
   exposureUnreadable?: boolean;
+  /** The account holds an open position in another market: its liquidation price depends on that position too. */
+  otherOpenPositions?: boolean;
   /** The market maker has no quotes up: only an order that can rest is accepted, and the ticket says so. Null when trading is not known to be paused. */
   tradingPaused?: boolean;
   /** The market is listed and charted here but cannot be traded through this terminal: no order is sent, and the ticket says so. */
@@ -736,9 +739,11 @@ export function OrderEntry({
     : null;
 
   const noOtherPosition = !position || Number(position.size) === 0;
+  const accountHoldsOthers = otherOpenPositions || exposureUnreadable;
   const liquidation =
     isPerp && noOtherPosition && !reduceOnly && !availableUnknown && quantityText.trim()
-      ? estimateLiquidation({
+      ? estimateTicketLiquidation({
+          otherOpenPositions: accountHoldsOthers,
           side,
           quantity: quantityText,
           entryPrice: referencePrice,
@@ -759,7 +764,12 @@ export function OrderEntry({
           priceDecimals,
           takerFeeBps: limits?.takerFeeBps,
           liquidation: liquidation?.kind === "price" ? liquidation.price : null,
-          collateral: availableUnknown ? null : collateral ? collateral.total : availableQuote,
+          collateral:
+            availableUnknown || accountHoldsOthers
+              ? null
+              : collateral
+                ? collateral.total
+                : availableQuote,
           lot: market.lotSize,
           limits,
           inputs: exitInputs,
@@ -1621,7 +1631,9 @@ export function OrderEntry({
             <p className="text-dim tnum mt-2 text-[12px]">
               {liquidation.kind === "price"
                 ? `Liquidates near ${formatDecimal(liquidation.price, shownDecimals)} ${quoteUnit} (est.)`
-                : "No liquidation price at this size (est.)"}
+                : liquidation.kind === "otherPositions"
+                  ? "The liquidation price depends on your other open positions."
+                  : "No liquidation price at this size (est.)"}
             </p>
           )}
         </div>
