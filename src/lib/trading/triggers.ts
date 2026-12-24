@@ -25,7 +25,7 @@ export function positionIsLong(signedSize: string): boolean {
   return !signedSize.trim().startsWith("-");
 }
 
-function floorToTick(value: bigint, tick: bigint): bigint {
+export function floorToTick(value: bigint, tick: bigint): bigint {
   return tick > 0n ? value - (value % tick) : value;
 }
 
@@ -35,7 +35,7 @@ function roundToTick(value: bigint, tick: bigint): bigint {
   return (value - floored) * 2n >= tick ? floored + tick : floored;
 }
 
-function ceilToTick(value: bigint, tick: bigint): bigint {
+export function ceilToTick(value: bigint, tick: bigint): bigint {
   const floored = floorToTick(value, tick);
   return floored === value ? value : floored + tick;
 }

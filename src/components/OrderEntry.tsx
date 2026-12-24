@@ -96,10 +96,22 @@ import type {
   Position,
   Side,
   SpotAssets,
+  TriggerKind,
 } from "@/lib/trading/types";
 import { marketDisplayName } from "@/lib/market-data/displayName";
 import type { OrderDescriptor } from "@/components/WitnessRail";
+import type { TriggerApplyResult, TriggerStep } from "@/components/hooks/usePositionTriggers";
 import { ConfirmOrderDialog, RealMoneyDialog, type FrozenOrder } from "@/components/OrderDialogs";
+import { MaxLossLine, TicketExits } from "@/components/TicketExits";
+import {
+  NO_EXIT_INPUTS,
+  planExitsAfterOrder,
+  settledPlaceResult,
+  ticketExitsView,
+  UNKNOWN_OUTCOME_NOTE,
+  type ExitInputs,
+} from "@/lib/trading/ticketExits";
+import { DEFAULT_TRIGGER_SLIPPAGE_BPS, TRIGGER_NAME } from "@/lib/trading/triggers";
 import { OrderSummary, type SummaryRow } from "@/components/OrderSummary";
 import { PriceForSizeLine } from "@/components/PriceForSizeLine";
 import type { PriceCurve } from "@/lib/market-data/curve";
@@ -120,6 +132,8 @@ export const BOUND_MOVED_NOTE =
 
 export const CLOSING_ONLY_NOTICE =
   "Price service unreachable. Only orders that close a position can be placed until it is back.";
+
+const EXIT_ERROR_REASON = "Fix the take profit or stop loss, or clear it.";
 
 const PERCENT_SHORTCUTS = [25, 50, 100];
 const GOOD_FOR_OPTIONS = [
@@ -224,7 +238,10 @@ export function OrderEntry({
   onRequestDeposit = null,
   priceCurve = null,
   onSizeChange,
+  applyExits = null,
 }: {
+  /** Sets a take profit and stop loss on the position an opening order created, through the same path the positions list uses. Null where they cannot be set: the ticket then offers none. */
+  applyExits?: ((market: string, steps: TriggerStep[]) => Promise<TriggerApplyResult>) | null;
   /** The house maker's shown prices for this market, null while there are none to trust: the ticket then says nothing about them. */
   priceCurve?: PriceCurve | null;
   /** Told the ticket's size whenever it changes, null while there is none. */
@@ -341,6 +358,11 @@ export function OrderEntry({
   const [showAck, setShowAck] = useState(false);
   const [ackedBy, setAckedBy] = useState<string | null>(null);
   const [boundNote, setBoundNote] = useState<string | null>(null);
+  const [exitsOpen, setExitsOpen] = useState(false);
+  const [exitInputs, setExitInputs] = useState<ExitInputs>(NO_EXIT_INPUTS);
+  const [protectMe, setProtectMe] = useState(false);
+  const [frozenExits, setFrozenExits] = useState<Record<TriggerKind, string | null> | null>(null);
+  const [exitNotes, setExitNotes] = useState<string[]>([]);
   const submittingRef = useRef(false);
   const amountInputRef = useRef<HTMLInputElement>(null);
   const priceInputRef = useRef<HTMLInputElement>(null);
@@ -721,6 +743,25 @@ export function OrderEntry({
         })
       : null;
 
+  const exitsView =
+    market && isPerp && applyExits && !reduceOnly && noOtherPosition
+      ? ticketExitsView({
+          long: side === "buy",
+          entry: referencePrice.trim() ? referencePrice : null,
+          size: quantityText,
+          tick: market.tickSize,
+          priceDecimals,
+          takerFeeBps: limits?.takerFeeBps,
+          liquidation: liquidation?.kind === "price" ? liquidation.price : null,
+          collateral: availableUnknown ? null : collateral ? collateral.total : availableQuote,
+          lot: market.lotSize,
+          limits,
+          inputs: exitInputs,
+          protect: protectMe,
+        })
+      : null;
+  const exitError = exitsView?.hasError ?? false;
+
   const shortfall = funds?.shortfall ?? null;
   const unaffordable = shortfall !== null;
 
@@ -819,6 +860,7 @@ export function OrderEntry({
     !!validation?.valid &&
     !amountOverAvailable &&
     !unaffordable &&
+    !exitError &&
     !staleBlock &&
     !closingOnlyBlock &&
     !submitting &&
@@ -844,6 +886,7 @@ export function OrderEntry({
     if (validation?.errors.price) {
       return describeFieldError(validation.errors.price, fieldMarket ?? market, limits);
     }
+    if (exitError) return EXIT_ERROR_REASON;
     if (staleBlock) return "Market data is too old. Wait for a fresh mark.";
     if (closingOnlyBlock) return CLOSING_ONLY_NOTICE;
     if (amountOverAvailable) return "Your amount is more than your available balance.";
@@ -936,6 +979,7 @@ export function OrderEntry({
         code: "invalid_price",
       };
     }
+    if (exitError) return { text: EXIT_ERROR_REASON, tone: "error", code: null };
     if (shortfall) {
       return {
         text:
@@ -996,8 +1040,80 @@ export function OrderEntry({
       worstCost,
       leverage: effectiveLeverage,
       priceTyped: priceOverride !== null,
-      summaryRows,
+      summaryRows: summaryRows ? [...summaryRows, ...exitSummaryRows()] : summaryRows,
     };
+  }
+
+  function exitSummaryRows(): SummaryRow[] {
+    if (!exitsView) return [];
+    return (["takeProfit", "stopLoss"] as const).flatMap((kind) => {
+      const price = exitsView.prices[kind];
+      return price
+        ? [
+            {
+              label: TRIGGER_NAME[kind],
+              value: `${formatDecimal(price, shownDecimals)} ${quoteUnit}`.trim(),
+            },
+          ]
+        : [];
+    });
+  }
+
+  function exitsToSet(): Record<TriggerKind, string | null> | null {
+    if (!exitsView) return null;
+    return exitsView.prices.takeProfit || exitsView.prices.stopLoss ? exitsView.prices : null;
+  }
+
+  function changeExit(kind: TriggerKind, source: "price" | "percent", text: string) {
+    setExitInputs((prev) => ({ ...prev, [kind]: { source, text } }));
+  }
+
+  function changeProtect(on: boolean) {
+    setProtectMe(on);
+    setExitInputs((prev) =>
+      prev.stopLoss && prev.stopLoss.text.trim() === "" ? { ...prev, stopLoss: null } : prev,
+    );
+  }
+
+  /** Sets the exits on the position the order opened, once the order's outcome is certain; says why when it sets none. */
+  async function placeExits(
+    outcome: PlacedOrderOutcome["result"] | "unknown",
+    exits: Record<TriggerKind, string | null>,
+    submitted: NewOrderInput,
+  ) {
+    if (!applyExits || !market) return;
+    const settled = outcome === "unknown" ? outcome : await settledPlaceResult(outcome);
+    const long = submitted.side === "buy";
+    const plan = planExitsAfterOrder({
+      outcome: settled,
+      orderSize: submitted.size,
+      long,
+      exits,
+      tick: market.tickSize,
+      priceDecimals,
+    });
+    const notes = plan.note ? [plan.note] : [];
+    if (plan.requests.length > 0) {
+      const steps: TriggerStep[] = plan.requests.map((request) => ({
+        op: "set",
+        request,
+        remember: {
+          price: request.price,
+          size: request.size,
+          slippageBps: DEFAULT_TRIGGER_SLIPPAGE_BPS,
+          long,
+        },
+      }));
+      let failure: string | null;
+      try {
+        ({ failure } = await applyExits(market.id, steps));
+      } catch (error) {
+        failure = userMessageLine(error, { nothingSent: true });
+      }
+      if (failure) notes.push(`Your order went through. ${failure}`);
+      setExitInputs(NO_EXIT_INPUTS);
+    }
+    setExitNotes(notes);
   }
 
   /** The one entry to the confirmation, from a click and from a dock Close: nothing opens unless the order can be placed right now. */
@@ -1015,6 +1131,8 @@ export function OrderEntry({
     // The price stops following the mark while it is under review.
     setPriceOverride(order.draft.price);
     setFrozen(order);
+    setFrozenExits(exitsToSet());
+    setExitNotes([]);
     setSubmitError(null);
     setShowConfirm(true);
   }
@@ -1085,7 +1203,7 @@ export function OrderEntry({
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [reviewLostLimits, frozen]);
 
-  async function runSubmit(order: FrozenOrder) {
+  async function runSubmit(order: FrozenOrder, exits: Record<TriggerKind, string | null> | null) {
     if (!market || submittingRef.current) return;
     // The full check again, on the frozen order and the mark as it is now.
     const recheck = validateOrder(
@@ -1126,6 +1244,7 @@ export function OrderEntry({
         setQuantityOverride(null);
         setPriceOverride(null);
       }
+      if (exits) await placeExits(outcome.result, exits, submitted);
       // The panel must always start at its top, or the side and type buttons
       // can end up scrolled out of view: a fill grows the summary above the
       // button, which can leave the scroll position mid-panel on the next
@@ -1135,6 +1254,7 @@ export function OrderEntry({
       track("order_result", { result: "error", reason: failureReasonOf(error) });
       if (error instanceof OrderOutcomeUnknownError) {
         onOrderUnknown(descriptor, error.hold);
+        if (exits) setExitNotes([UNKNOWN_OUTCOME_NOTE]);
       } else {
         setSubmitError(userMessageLine(error, { nothingSent: true }));
       }
@@ -1208,7 +1328,7 @@ export function OrderEntry({
   function handleConfirm() {
     if (!frozen || reviewInvalid || !canSubmit) return;
     closeReview();
-    void runSubmit(frozen);
+    void runSubmit(frozen, frozenExits);
   }
 
   function toggleReduceOnly(checked: boolean) {
@@ -1563,6 +1683,24 @@ export function OrderEntry({
         </label>
       )}
 
+      {exitsView && (
+        <>
+          <TicketExits
+            open={exitsOpen}
+            onToggle={() => setExitsOpen((value) => !value)}
+            view={exitsView}
+            long={side === "buy"}
+            quoteUnit={quoteUnit}
+            shownDecimals={shownDecimals}
+            protect={protectMe}
+            onProtectChange={changeProtect}
+            onChange={changeExit}
+            onUseSafeStop={(price) => changeExit("stopLoss", "price", price)}
+          />
+          {exitsView.maxLoss && <MaxLossLine maxLoss={exitsView.maxLoss} quoteUnit={quoteUnit} />}
+        </>
+      )}
+
       {accountUnknown && accountError && (
         <p role="alert" className="text-danger text-[12px]">
           Could not read your account, so your balance is unknown (not zero). Trading
@@ -1650,6 +1788,11 @@ export function OrderEntry({
         {noFaucet && noFunds && testCopy && (
           <p className="text-dim text-center text-[12px]">{testCopy.noFaucetNotice}</p>
         )}
+        {exitNotes.map((note) => (
+          <p key={note} role="status" className="text-warning text-center text-[12px]">
+            {note}
+          </p>
+        ))}
         {submitError && (
           <p role="alert" className="text-danger text-center text-[13px]">
             {submitError}
