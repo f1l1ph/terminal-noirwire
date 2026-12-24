@@ -8,6 +8,8 @@ import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision"
 import { ASSUMED_TAKER_FEE_BPS } from "@/lib/trading/risk";
 import { fundingCapText, fundingExplanation, fundingScheduleText } from "@/lib/trading/funding";
 import { fundingBarText } from "@/lib/trading/fundingRate";
+import { SESSION_NOT_AVAILABLE, type SessionAdapter } from "@/lib/trading/sessionAdapter";
+import { closedTagText } from "@/lib/trading/sessionOrders";
 import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
 import type { FundingTerms } from "@/lib/trading/types";
 import {
@@ -127,7 +129,10 @@ export function MarketContextBar({
   onSelectMarket,
   viewOnlyIds,
   margin = MARGIN_NOT_AVAILABLE,
+  session = SESSION_NOT_AVAILABLE,
 }: {
+  /** Where the market's trading session comes from; the bar shows no closed tag while it has none. */
+  session?: SessionAdapter;
   /** Where the market's current funding rate and next step come from; nothing is shown while it has none. */
   margin?: MarginAdapter;
   wizard?: WizardSpotData | null;
@@ -163,6 +168,8 @@ export function MarketContextBar({
   const isPerp = market.kind === "perp";
   const fundingNow = isPerp ? margin.funding(market.id) : null;
   const fundingRate = fundingNow ? fundingBarText(fundingNow, now) : null;
+  const sessionNow = session.session(market.id);
+  const closedTag = closedTagText({ open: true }, sessionNow, now);
 
   return (
     <MarketBarFrame
@@ -174,6 +181,7 @@ export function MarketContextBar({
           onSelect={onSelectMarket}
           now={now}
           viewOnlyIds={viewOnlyIds}
+          session={session}
           placement="popover"
         />
       }
@@ -181,6 +189,7 @@ export function MarketContextBar({
       wizard={wizard}
       stats={
         <>
+          {closedTag && <span className="text-warning text-[12px]">{closedTag}</span>}
           {dayRange && reference.product !== null && (
             <BarStat
               label={`${referencePair(reference.product)} 24h range`}

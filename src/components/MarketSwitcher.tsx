@@ -12,7 +12,9 @@ import {
 } from "@/lib/market-data/marketPicker";
 import { ageMs, isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
 import { shownPriceDecimals } from "@/lib/market-data/precision";
-import { closedBadgeText, sessionAt } from "@/lib/market-data/session";
+import { sessionAt } from "@/lib/market-data/session";
+import { SESSION_NOT_AVAILABLE, type SessionAdapter } from "@/lib/trading/sessionAdapter";
+import { closedTagText } from "@/lib/trading/sessionOrders";
 import { input, sectionLabel } from "@/components/ui/styles";
 
 type Mark = { price: string; time: number } | null;
@@ -35,10 +37,13 @@ function MarketRow({
   selectedMark,
   now,
   viewOnly,
+  closedTag,
   onSelect,
   onKeyDown,
   buttonRef,
 }: {
+  /** The "Closed until ..." tag for this market, or null while it is not closed. */
+  closedTag: string | null;
   market: MarketInfo;
   selected: boolean;
   selectedMark: Mark;
@@ -53,7 +58,6 @@ function MarketRow({
   const updatedAtMs = live ? selectedMark.time : market.markPriceUpdatedAtMs;
   const age = ageMs(updatedAtMs, now);
   const old = age !== null && isStale(updatedAtMs, now, STALE_MARK_MS);
-  const session = sessionAt(market, now);
   return (
     <li>
       <button
@@ -77,11 +81,9 @@ function MarketRow({
             {changeText(market.change24hPercent)}
           </span>
         </span>
-        {(!session.open || viewOnly || old) && (
+        {(closedTag !== null || viewOnly || old) && (
           <span className="flex flex-wrap items-baseline gap-x-2 text-[11px]">
-            {!session.open && (
-              <span className="text-warning">{closedBadgeText(session.opensAtMs, now)}</span>
-            )}
+            {closedTag !== null && <span className="text-warning">{closedTag}</span>}
             {viewOnly && <span className="text-faint">View only</span>}
             {old && <span className="text-faint">{formatUpdatedAge(age)}</span>}
           </span>
@@ -106,7 +108,10 @@ export function MarketSwitcher({
   now,
   viewOnlyIds = NO_VIEW_ONLY,
   autoFocusSearch = false,
+  session = SESSION_NOT_AVAILABLE,
 }: {
+  /** Where each market's trading session comes from; a market it holds no state for follows its listed session. */
+  session?: SessionAdapter;
   markets: MarketInfo[];
   selectedId: string;
   /** The mark the price header shows for the selected market, so the list row reads the same price and age. */
@@ -185,6 +190,11 @@ export function MarketSwitcher({
                     selectedMark={selectedMark}
                     now={now}
                     viewOnly={viewOnlyIds.has(market.id)}
+                    closedTag={closedTagText(
+                      sessionAt(market, now),
+                      session.session(market.id),
+                      now,
+                    )}
                     onSelect={() => onSelect(market.id)}
                     onKeyDown={(event) => onKey(event, at)}
                     buttonRef={(element) => {

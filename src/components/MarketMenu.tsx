@@ -6,6 +6,7 @@ import { MarketSwitcher } from "@/components/MarketSwitcher";
 import { Dialog } from "@/components/ui/Dialog";
 import { marketDisplayName } from "@/lib/market-data/displayName";
 import type { MarketInfo } from "@/lib/market-data/types";
+import type { SessionAdapter } from "@/lib/trading/sessionAdapter";
 
 type Mark = { price: string; time: number } | null;
 
@@ -32,7 +33,9 @@ export function MarketMenu({
   now,
   viewOnlyIds,
   placement,
+  session,
 }: {
+  session?: SessionAdapter;
   market: MarketInfo | undefined;
   markets: MarketInfo[];
   /** The selected market's live mark, so its row reads the same price as the header. */
@@ -67,6 +70,7 @@ export function MarketMenu({
       onSelect={pick}
       now={now}
       viewOnlyIds={viewOnlyIds}
+      session={session}
       autoFocusSearch={placement === "popover"}
     />
   );

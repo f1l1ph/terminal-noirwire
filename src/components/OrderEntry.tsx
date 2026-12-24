@@ -117,6 +117,8 @@ import {
 } from "@/lib/trading/exitList";
 import { MarginModeControl } from "@/components/MarginModeControl";
 import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
+import { SESSION_NOT_AVAILABLE, type SessionAdapter } from "@/lib/trading/sessionAdapter";
+import { sessionDecision, sessionNoticeText } from "@/lib/trading/sessionOrders";
 import {
   editExitInput,
   exitsNotice,
@@ -261,7 +263,10 @@ export function OrderEntry({
   announceExits = null,
   exitCapability = DEFAULT_EXIT_CAPABILITY,
   margin = MARGIN_NOT_AVAILABLE,
+  session = SESSION_NOT_AVAILABLE,
 }: {
+  /** Where this market's trading session comes from; the ticket says nothing about sessions it does not hold, and falls back to the listed session. */
+  session?: SessionAdapter;
   /** How many take profits and stop losses the exchange takes on one position. At one of each the ticket offers the single pair; above one it offers a list of rows. */
   exitCapability?: ExitCapability;
   /** Where this market's margin mode and its limits on changing it come from; the ticket shows no mode switch while it has none. */
@@ -856,10 +861,23 @@ export function OrderEntry({
   const closesOpenPosition =
     isPerp && ((side === "sell" && openSize > 0) || (side === "buy" && openSize < 0));
   const limitsBlock = limitsGate(mainnet, limits, limitsState);
+  const sessionState = market ? session.session(market.id) : null;
+  const sessionVerdict = sessionDecision({
+    state: sessionState,
+    side,
+    size: quantityText,
+    reduceOnly: isPerp && reduceOnly,
+    position: isPerp && position ? position.size : null,
+    now,
+  });
+  const sessionBlock = sessionVerdict.kind === "allowed" ? null : sessionVerdict.reason;
+  const sessionRule = sessionVerdict.kind === "allowed" ? null : sessionVerdict.rule;
+  const sessionNotice = sessionNoticeText(sessionState, now);
+  const holdsOpenPosition = isPerp && openSize !== 0;
   const marketBlock = market
     ? marketOrdersBlock({
         viewOnly,
-        session: sessionAt(market, now),
+        session: sessionState ? { open: true } : sessionAt(market, now),
         now,
         holdsPosition: isPerp && openSize !== 0,
       })
@@ -924,6 +942,7 @@ export function OrderEntry({
   const canSubmit =
     hasWallet &&
     !marketBlock &&
+    !sessionBlock &&
     !gate &&
     !accountUnknown &&
     !availableBlocks &&
@@ -944,6 +963,7 @@ export function OrderEntry({
   const confirmBlocker = (() => {
     if (!market) return null;
     if (marketBlock) return marketBlock;
+    if (sessionBlock) return sessionBlock;
     if (gate) return tradeGateLabel(gate);
     if (unknownHold) return "An earlier order may have reached the venue. Check it first.";
     if (accountUnknown) return "Your account could not be read, so this order cannot be placed.";
@@ -973,6 +993,7 @@ export function OrderEntry({
   const reason: { text: string; tone: ReasonTone; code: OrderBlockReason | null } | null = (() => {
     if (!market || !validation) return null;
     if (marketBlock || !hasWallet || gate || accountUnknown) return null;
+    if (sessionRule) return { text: sessionRule, tone: "warning", code: null };
     if (limitsBlock) {
       return {
         text: limitsGateText(limitsBlock),
@@ -1444,6 +1465,17 @@ export function OrderEntry({
     setQuantityOverride(closes && position ? withoutSign(position.size) : "");
   }
 
+  function closePositionNow() {
+    if (!position) return;
+    const request = reduceOnlyPrefill(position, false, 0);
+    setOrderType("market");
+    setSide(request.side);
+    setQuantityOverride(request.size);
+    setAmountText("");
+    setPriceOverride(null);
+    setReduceOnly(true);
+  }
+
   if (!market) {
     return (
       <div
@@ -1475,6 +1507,10 @@ export function OrderEntry({
     primaryDisabled = action.disabled;
   } else if (marketBlock) {
     primaryLabel = viewOnly ? "View only" : "Market closed";
+    primaryClass = btnGhost;
+    primaryDisabled = true;
+  } else if (sessionBlock) {
+    primaryLabel = "Market closed";
     primaryClass = btnGhost;
     primaryDisabled = true;
   } else if (gate) {
@@ -1570,6 +1606,24 @@ export function OrderEntry({
           <option value="limit">Limit</option>
         </select>
       </div>
+
+      {sessionNotice !== null && (
+        <div
+          role="status"
+          className="text-warning bg-surface-raised rounded-tile flex flex-col gap-2 p-2 text-[12px]"
+        >
+          <p>{sessionNotice}</p>
+          {sessionState?.state === "closed" && holdsOpenPosition && (
+            <button
+              type="button"
+              className={`${btnGhost} min-h-11 w-full text-[13px]`}
+              onClick={closePositionNow}
+            >
+              Close position
+            </button>
+          )}
+        </div>
+      )}
 
       {isPerp && (
         <MarginModeControl

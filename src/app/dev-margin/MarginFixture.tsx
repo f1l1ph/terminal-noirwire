@@ -5,6 +5,7 @@ import { AccountDock, type Tab } from "@/components/AccountDock";
 import { MarginModeControl } from "@/components/MarginModeControl";
 import { BarStat } from "@/components/MarketContextBar";
 import { panel, sectionLabel } from "@/components/ui/styles";
+import { SessionFixture } from "./SessionFixture";
 import type { MarketInfo } from "@/lib/market-data/types";
 import { fundingBarText } from "@/lib/trading/fundingRate";
 import type {
@@ -196,6 +197,7 @@ export function MarginFixture() {
           />
         </div>
       </section>
+      <SessionFixture />
     </main>
   );
 }
