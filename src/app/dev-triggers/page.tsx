@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
-import { EXIT_LIST_SCENARIOS, ExitListFixture } from "./ExitListFixture";
+import { ExitListFixture } from "./ExitListFixture";
+import { EXIT_LIST_SCENARIOS } from "./exitListScenarios";
 import { TriggerFixture } from "./TriggerFixture";
 
 export default async function DevTriggersPage({

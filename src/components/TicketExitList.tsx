@@ -5,6 +5,7 @@ import { formatFixedPoint } from "@/lib/format";
 import {
   canAddExit,
   ladderRoom,
+  MAX_EXITS_PER_POSITION,
   type ExitCapability,
   type ExitListView,
   type ExitRow,
@@ -15,7 +16,7 @@ import { TRIGGER_NAME } from "@/lib/trading/triggers";
 import type { TriggerKind } from "@/lib/trading/types";
 import { btnGhost, input } from "@/components/ui/styles";
 
-const SMALL_BUTTON = `${btnGhost} h-8 min-h-8 px-3 text-[12px]`;
+const SMALL_BUTTON = `${btnGhost} h-8 min-h-8 px-3 text-[12px] max-[899px]:h-11 max-[899px]:min-h-11`;
 const MIN_LADDER_STEPS = 2;
 
 function signed(amount: bigint, quoteUnit: string): string {
@@ -99,7 +100,7 @@ function ExitRowFields({
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
         <select
-          className={input}
+          className={`${input} ${row.size.mode === "whole" ? "col-span-2" : ""}`}
           aria-label={`${view.name} size`}
           value={row.size.mode}
           onChange={(event) =>
@@ -144,11 +145,9 @@ function ExitRowFields({
 
 function Ladder({
   room,
-  quoteUnit,
   onLadder,
 }: {
   room: number;
-  quoteUnit: string;
   onLadder: (from: string, to: string, steps: number) => boolean;
 }) {
   const id = useId();
@@ -170,7 +169,7 @@ function Ladder({
           className={`${input} tnum`}
           inputMode="decimal"
           autoComplete="off"
-          placeholder={`First price${quoteUnit ? ` (${quoteUnit})` : ""}`}
+          placeholder="First price"
           aria-label="Ladder first price"
           value={from}
           onChange={(event) => setFrom(event.target.value)}
@@ -248,6 +247,8 @@ export function TicketExitList({
   onLadder: (from: string, to: string, steps: number) => boolean;
 }) {
   const bodyId = useId();
+  const listFull =
+    !canAddExit(rows, "takeProfit", capability) && !canAddExit(rows, "stopLoss", capability);
   return (
     <div>
       <button
@@ -292,9 +293,14 @@ export function TicketExitList({
               </button>
             ))}
           </div>
+          {listFull && (
+            <p className="text-faint text-[11px]">
+              {`This position already has the most exits it can hold (${MAX_EXITS_PER_POSITION} at most).`}
+            </p>
+          )}
 
           {capability.takeProfits >= MIN_LADDER_STEPS && (
-            <Ladder room={ladderRoom(rows, capability)} quoteUnit={quoteUnit} onLadder={onLadder} />
+            <Ladder room={ladderRoom(rows, capability)} onLadder={onLadder} />
           )}
 
           {view.totalProfit !== null && (

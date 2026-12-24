@@ -142,6 +142,14 @@ describe("the list of exits", () => {
     expect(html).toContain('aria-label="Stop loss 1 price"');
   });
 
+  it("explains why nothing more can be added once the limit is reached", () => {
+    const few = list([row("a", "takeProfit", "160")]);
+    expect(few).not.toContain("most exits it can hold");
+    const kinds = ["takeProfit", "takeProfit", "takeProfit", "stopLoss", "stopLoss"] as const;
+    const full = list(kinds.map((kind, index) => row(`r${index}`, kind, "160")));
+    expect(full).toContain("most exits it can hold");
+  });
+
   it("shows an amount field only for a row sized by amount", () => {
     const whole = list([row("a", "takeProfit", "160")]);
     expect(whole).not.toContain("Take profit 1 amount");

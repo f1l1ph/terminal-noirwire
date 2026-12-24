@@ -222,7 +222,7 @@ export function IsolatedMarginLine({
       </span>
       <button
         type="button"
-        className="text-faint hover:text-ink ml-auto text-[11px] underline"
+        className="text-faint hover:text-ink relative ml-auto text-[11px] underline before:absolute before:-inset-x-2 before:-inset-y-[14px]"
         onClick={() => setOpen(true)}
       >
         Add or remove margin

@@ -11,15 +11,7 @@ import {
   type ExitRow,
 } from "@/lib/trading/exitList";
 
-export type ExitListScenario = "single" | "ladder" | "eight" | "refused" | "narrow";
-
-export const EXIT_LIST_SCENARIOS: readonly ExitListScenario[] = [
-  "single",
-  "ladder",
-  "eight",
-  "refused",
-  "narrow",
-];
+import type { ExitListScenario } from "./exitListScenarios";
 
 const ENTRY = "150.00";
 const SIZE = "3";
