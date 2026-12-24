@@ -103,11 +103,24 @@ import type { OrderDescriptor } from "@/components/WitnessRail";
 import type { TriggerApplyResult, TriggerStep } from "@/components/hooks/usePositionTriggers";
 import { ConfirmOrderDialog, RealMoneyDialog, type FrozenOrder } from "@/components/OrderDialogs";
 import { MaxLossLine, TicketExits } from "@/components/TicketExits";
+import { TicketExitList } from "@/components/TicketExitList";
+import {
+  addExitRow,
+  allowsExitList,
+  DEFAULT_EXIT_CAPABILITY,
+  ladderRoom,
+  ladderRows,
+  ticketExitListView,
+  type ExitCapability,
+  type ExitRow,
+  type ExitRowSize,
+} from "@/lib/trading/exitList";
 import { MarginModeControl } from "@/components/MarginModeControl";
 import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
 import {
   editExitInput,
   exitsNotice,
+  liquidationRoomLoss,
   NO_EXIT_INPUTS,
   planExitsAfterOrder,
   settledPlaceResult,
@@ -246,8 +259,11 @@ export function OrderEntry({
   onSizeChange,
   applyExits = null,
   announceExits = null,
+  exitCapability = DEFAULT_EXIT_CAPABILITY,
   margin = MARGIN_NOT_AVAILABLE,
 }: {
+  /** How many take profits and stop losses the exchange takes on one position. At one of each the ticket offers the single pair; above one it offers a list of rows. */
+  exitCapability?: ExitCapability;
   /** Where this market's margin mode and its limits on changing it come from; the ticket shows no mode switch while it has none. */
   margin?: MarginAdapter;
   /** Shows how setting the exits came out wherever the trader is, since a switch of market closes this ticket before the answer arrives. */
@@ -375,6 +391,8 @@ export function OrderEntry({
   const [exitsOpen, setExitsOpen] = useState(false);
   const [exitInputs, setExitInputs] = useState<ExitInputs>(NO_EXIT_INPUTS);
   const [protectMe, setProtectMe] = useState(false);
+  const [exitRows, setExitRows] = useState<ExitRow[]>([]);
+  const nextExitRowId = useRef(0);
   const [frozenExits, setFrozenExits] = useState<Record<TriggerKind, string | null> | null>(null);
   const [exitNotes, setExitNotes] = useState<string[]>([]);
   const submittingRef = useRef(false);
@@ -759,29 +777,59 @@ export function OrderEntry({
         })
       : null;
 
+  const exitsOffered = !!market && isPerp && !!applyExits && !reduceOnly && noOtherPosition;
+  const exitListMode = allowsExitList(exitCapability);
+  const exitsEntry = referencePrice.trim() ? referencePrice : null;
+  const exitsCollateral =
+    availableUnknown || accountHoldsOthers ? null : collateral ? collateral.total : availableQuote;
   const exitsView =
-    market && isPerp && applyExits && !reduceOnly && noOtherPosition
+    market && exitsOffered && !exitListMode
       ? ticketExitsView({
           long: side === "buy",
-          entry: referencePrice.trim() ? referencePrice : null,
+          entry: exitsEntry,
           size: quantityText,
           tick: market.tickSize,
           priceDecimals,
           takerFeeBps: limits?.takerFeeBps,
           liquidation: liquidation?.kind === "price" ? liquidation.price : null,
-          collateral:
-            availableUnknown || accountHoldsOthers
-              ? null
-              : collateral
-                ? collateral.total
-                : availableQuote,
+          collateral: exitsCollateral,
           lot: market.lotSize,
           limits,
           inputs: exitInputs,
           protect: protectMe,
         })
       : null;
-  const exitError = exitsView?.hasError ?? false;
+  const exitListView =
+    market && exitsOffered && exitListMode
+      ? ticketExitListView({
+          rows: exitRows,
+          long: side === "buy",
+          entry: exitsEntry,
+          size: quantityText,
+          tick: market.tickSize,
+          lot: market.lotSize,
+          priceDecimals,
+          takerFeeBps: limits?.takerFeeBps,
+          capability: exitCapability,
+        })
+      : null;
+  const exitListMaxLoss = (() => {
+    if (!exitListView || !market) return null;
+    if (exitListView.maxLoss) return exitListView.maxLoss;
+    const room =
+      exitsEntry === null
+        ? null
+        : liquidationRoomLoss({
+            long: side === "buy",
+            entry: exitsEntry,
+            size: quantityText,
+            collateral: exitsCollateral,
+            lot: market.lotSize,
+            limits,
+          });
+    return room === null ? null : { basis: "liquidation" as const, amount: room };
+  })();
+  const exitError = (exitsView?.hasError ?? false) || (exitListView?.hasError ?? false);
 
   const shortfall = funds?.shortfall ?? null;
   const unaffordable = shortfall !== null;
@@ -1094,6 +1142,35 @@ export function OrderEntry({
     const next = editExitInput({ inputs: exitInputs, protect: protectMe }, kind, source, text);
     setExitInputs(next.inputs);
     setProtectMe(next.protect);
+  }
+
+  function newExitRowId(): string {
+    nextExitRowId.current += 1;
+    return `exit-row-${nextExitRowId.current}`;
+  }
+
+  function changeExitRow(id: string, change: Partial<Pick<ExitRow, "input" | "size">>) {
+    setExitRows((rows) => rows.map((row) => (row.id === id ? { ...row, ...change } : row)));
+  }
+
+  function spreadTakeProfits(from: string, to: string, steps: number): boolean {
+    if (!market) return false;
+    const kept = exitRows.filter((row) => row.kind !== "takeProfit");
+    if (steps > ladderRoom(kept, exitCapability)) return false;
+    const ladder = ladderRows({
+      from,
+      to,
+      steps,
+      size: quantityText,
+      lot: market.lotSize,
+      long: side === "buy",
+      tick: market.tickSize,
+      priceDecimals,
+      idFor: newExitRowId,
+    });
+    if (!ladder) return false;
+    setExitRows([...ladder, ...kept]);
+    return true;
   }
 
   /** Says how the exits came out in the ticket and, through the terminal's own notice, wherever the trader is by then. */
@@ -1733,6 +1810,27 @@ export function OrderEntry({
             onUseSafeStop={(price) => changeExit("stopLoss", "price", price)}
           />
           {exitsView.maxLoss && <MaxLossLine maxLoss={exitsView.maxLoss} quoteUnit={quoteUnit} />}
+        </>
+      )}
+
+      {exitListView && (
+        <>
+          <TicketExitList
+            open={exitsOpen}
+            onToggle={() => setExitsOpen((value) => !value)}
+            rows={exitRows}
+            view={exitListView}
+            capability={exitCapability}
+            quoteUnit={quoteUnit}
+            onPrice={(id, source, text) => changeExitRow(id, { input: { source, text } })}
+            onSize={(id, size: ExitRowSize) => changeExitRow(id, { size })}
+            onRemove={(id) => setExitRows((rows) => rows.filter((row) => row.id !== id))}
+            onAdd={(kind) =>
+              setExitRows((rows) => addExitRow(rows, kind, exitCapability, newExitRowId()))
+            }
+            onLadder={spreadTakeProfits}
+          />
+          {exitListMaxLoss && <MaxLossLine maxLoss={exitListMaxLoss} quoteUnit={quoteUnit} />}
         </>
       )}
 

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AccountDock, type Tab } from "@/components/AccountDock";
 import type { PositionTriggerControls } from "@/components/hooks/usePositionTriggers";
 import type { MarketInfo } from "@/lib/market-data/types";
+import { exitListNotice, exitRowReports, splitExitRows } from "@/lib/trading/exitList";
 import type { LocalTriggers } from "@/lib/trading/triggerStore";
 import type { MarketLimits, Position, TriggerStatuses } from "@/lib/trading/types";
 
@@ -123,13 +124,47 @@ const NOTICE_CONTROLS: PositionTriggerControls = {
   notice: { market: "NSOL-PERP", lines: ["Take profit set at 160.00."], failure: null },
 };
 
+const FIXTURE_EXITS = [
+  { id: "a", kind: "takeProfit", price: "160.00" },
+  { id: "b", kind: "takeProfit", price: "170.00" },
+  { id: "c", kind: "stopLoss", price: "140.00" },
+  { id: "d", kind: "takeProfit", price: "180.00" },
+] as const;
+
+const ROW_NOTICE_CONTROLS: PositionTriggerControls = {
+  ...CONTROLS,
+  notice: {
+    market: "NSOL-PERP",
+    lines: [
+      "Your order filled only in part: 1.2 of 2.5.",
+      ...exitListNotice(
+        exitRowReports({
+          split: splitExitRows(FIXTURE_EXITS, 2),
+          order: "partial",
+          refusals: {},
+        }),
+      ).lines,
+      ...exitListNotice(
+        exitRowReports({
+          split: splitExitRows(FIXTURE_EXITS, 4),
+          order: "filled",
+          refusals: { d: "There is no room for another exit on this position." },
+        }),
+      ).lines.slice(-1),
+    ],
+    failure: null,
+  },
+};
+
 /** A development-only stand-in for the account dock with take profit and stop loss filled in, so the interface can be looked at without a live exchange. */
 export function TriggerFixture({
   withNotice,
   partial = false,
+  withRowNotice = false,
 }: {
   withNotice: boolean;
   partial?: boolean;
+  withRowNotice?: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("positions");
   return (
@@ -156,7 +191,15 @@ export function TriggerFixture({
           onCancelOrder={null}
           cancellingOrderIds={new Set()}
           limits={LIMITS}
-          triggers={withNotice ? NOTICE_CONTROLS : partial ? PARTIAL_CONTROLS : CONTROLS}
+          triggers={
+            withRowNotice
+              ? ROW_NOTICE_CONTROLS
+              : withNotice
+                ? NOTICE_CONTROLS
+                : partial
+                  ? PARTIAL_CONTROLS
+                  : CONTROLS
+          }
           bordered={false}
         />
       </div>

@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { EXIT_LIST_SCENARIOS, ExitListFixture } from "./ExitListFixture";
 import { TriggerFixture } from "./TriggerFixture";
 
 export default async function DevTriggersPage({
@@ -7,6 +8,14 @@ export default async function DevTriggersPage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   if (process.env.NODE_ENV === "production") notFound();
-  const { notice, partial } = await searchParams;
-  return <TriggerFixture withNotice={notice !== undefined} partial={partial !== undefined} />;
+  const { notice, partial, exits, rows } = await searchParams;
+  const scenario = EXIT_LIST_SCENARIOS.find((name) => name === exits);
+  if (scenario) return <ExitListFixture scenario={scenario} />;
+  return (
+    <TriggerFixture
+      withNotice={notice !== undefined}
+      partial={partial !== undefined}
+      withRowNotice={rows !== undefined}
+    />
+  );
 }
