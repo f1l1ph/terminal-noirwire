@@ -955,6 +955,7 @@ export function Terminal() {
       placeOrder={trading.placeOrder}
       onOrderPlaced={handleOrderPlaced}
       applyExits={positionTriggers ? positionTriggers.apply : null}
+      announceExits={positionTriggers ? positionTriggers.announce : null}
       onTransferToSpot={
         transferBetweenBalances
           ? async (toSpot, amount) => {

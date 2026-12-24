@@ -52,6 +52,8 @@ export interface PositionTriggerControls {
    */
   refresh(market: string, positionSize: string, force?: boolean): void;
   notice: TriggerNoticeState | null;
+  /** Shows how a change that was made elsewhere came out, in the same notice. */
+  announce(market: string, lines: string[], failure: string | null): void;
   dismissNotice(): void;
   /** Why changes are off right now, or null. While set, an unread trigger status stays unread. */
   blocked: string | null;
@@ -207,7 +209,12 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
     [standing],
   );
   const dismissNotice = useCallback(() => setNotice(null), []);
+  const announce = useCallback(
+    (market: string, lines: string[], failure: string | null) =>
+      setNotice({ market, lines, failure }),
+    [],
+  );
 
   if (!live) return null;
-  return { statusesFor, localFor, apply, refresh, notice, dismissNotice, blocked };
+  return { statusesFor, localFor, apply, refresh, notice, announce, dismissNotice, blocked };
 }

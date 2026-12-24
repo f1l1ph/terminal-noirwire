@@ -131,8 +131,8 @@ export function TicketExits({
           {past && (
             <div role="status" className="text-warning text-[12px]">
               <p>
-                Your stop loss is at or past the price where you would be liquidated. The position
-                would be liquidated before the stop could act.
+                Your stop loss is too close to the price where you would be liquidated. The position
+                could be liquidated before the stop closes it.
               </p>
               {past.suggested ? (
                 <button

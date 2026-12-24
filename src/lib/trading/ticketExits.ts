@@ -95,10 +95,38 @@ export function resolveExit(params: {
   }
   const bps = slippageBpsFromPercent(text);
   if (bps === null || entry === null) return { price: null, percent: null };
-  return {
-    price: priceFromBps(bps * direction(kind, long), entry, tick, priceDecimals),
-    percent: text,
-  };
+  const sign = direction(kind, long);
+  const towardEntry = kind === "stopLoss";
+  const price = priceFromBps(
+    bps * sign,
+    entry,
+    tick,
+    priceDecimals,
+    (sign === 1) !== towardEntry ? "up" : "down",
+  );
+  return { price, percent: price === null ? null : exitPercent(kind, long, price, entry) };
+}
+
+export interface ExitDraft {
+  inputs: ExitInputs;
+  protect: boolean;
+}
+
+/**
+ * The draft after the trader edits one exit field. Emptying the stop loss
+ * turns "Protect me" off, so the switch never stays on over a field it no
+ * longer fills; whatever is typed over the filled stop is kept.
+ */
+export function editExitInput(
+  draft: ExitDraft,
+  kind: TriggerKind,
+  source: ExitInput["source"],
+  text: string,
+): ExitDraft {
+  if (kind === "stopLoss" && text.trim() === "") {
+    return { inputs: { ...draft.inputs, stopLoss: null }, protect: false };
+  }
+  return { ...draft, inputs: { ...draft.inputs, [kind]: { source, text } } };
 }
 
 /** The same side, tick and number rules a trigger on an open position has, held against the estimated entry price. */
@@ -177,17 +205,25 @@ export function protectStop(params: {
   const distance = params.long ? entry - liquidation : liquidation - entry;
   if (distance <= 0n || liquidation <= 0n) return null;
   const share = (distance * PROTECT_DISTANCE_SHARE_PERCENT) / 100n;
-  const slippage = BigInt(DEFAULT_SLIPPAGE_BPS);
+  const bound = slippageBound(params.long, liquidation);
   const stop = params.long
-    ? ceilToTick(maxOf(liquidation + share, ceilDiv(liquidation * BPS, BPS - slippage)), tick)
-    : floorToTick(liquidation - maxOf(share, (liquidation * slippage) / BPS), tick);
+    ? ceilToTick(maxOf(liquidation + share, bound), tick)
+    : floorToTick(minOf(liquidation - share, bound), tick);
   const clear = params.long
     ? stop > liquidation && stop < entry
     : stop < liquidation && stop > entry && stop > 0n;
   return clear ? fromFixedPoint(stop, params.priceDecimals) : null;
 }
 
-/** Set when the stop loss sits at or past the liquidation price, with the stop to use instead (null when none is safe). */
+/** The nearest a stop loss may sit to the liquidation price: the closing order's worst price, one slippage from the stop, stays on the safe side of it. */
+function slippageBound(long: boolean, liquidation: bigint): bigint {
+  const slippage = BigInt(DEFAULT_SLIPPAGE_BPS);
+  return long
+    ? ceilDiv(liquidation * BPS, BPS - slippage)
+    : liquidation - (liquidation * slippage) / BPS;
+}
+
+/** Set when the stop loss sits closer to the liquidation price than the safe bound "Protect me" keeps, with the stop to use instead (null when none is safe). */
 export function stopPastLiquidation(params: {
   long: boolean;
   stop: string;
@@ -197,12 +233,17 @@ export function stopPastLiquidation(params: {
   const stop = parseFixed(params.stop);
   const liquidation = params.liquidation === null ? null : parseFixed(params.liquidation);
   if (stop === null || liquidation === null) return null;
-  const past = params.long ? stop <= liquidation : stop >= liquidation;
+  const bound = slippageBound(params.long, liquidation);
+  const past = params.long ? stop < bound : stop > bound;
   return past ? { suggested: params.protect } : null;
 }
 
 function maxOf(a: bigint, b: bigint): bigint {
   return a > b ? a : b;
+}
+
+function minOf(a: bigint, b: bigint): bigint {
+  return a < b ? a : b;
 }
 
 function feeOn(size: bigint, price: bigint, takerFeeBps: number): bigint {
@@ -494,6 +535,25 @@ export function planExitsAfterOrder(params: {
     note: partial
       ? `Only ${covered} of ${plainNumber(params.orderSize)} filled, so the take profit and stop loss cover the ${covered} that filled.${rest}`
       : null,
+  };
+}
+
+export interface ExitsNotice {
+  /** What went through, and what a partial fill leaves uncovered. */
+  lines: string[];
+  /** Why the exits were not set, or not all of them. */
+  failure: string | null;
+}
+
+/** What to tell the trader once the plan has been carried out: null `applied` when no exit was sent. */
+export function exitsNotice(
+  plan: ExitPlan,
+  applied: { done: string[]; failure: string | null } | null,
+): ExitsNotice {
+  if (!applied) return { lines: [], failure: plan.note };
+  return {
+    lines: plan.note ? [plan.note, ...applied.done] : applied.done,
+    failure: applied.failure ? `Your order went through. ${applied.failure}` : null,
   };
 }
 

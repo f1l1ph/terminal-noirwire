@@ -210,20 +210,26 @@ export function unknownCollateralBlocks(params: {
 
 const VIEW_ONLY_NOTICE = "You can follow this market here, but not trade it.";
 
+const CLOSED_WITH_POSITION_NOTE =
+  "An order that only closes your position waits for the opening too, so it can be closed once the market reopens.";
+
 /**
  * The one sentence that stops every order in this market, or null while
  * orders can go ahead: the market is listed here for viewing only, or it is
  * outside its trading session. Unlike a stale mark, neither lets even an
- * order that closes a position through.
+ * order that closes a position through. A trader holding a position is told
+ * so, since an order that only closes it waits for the opening too.
  */
 export function marketOrdersBlock(params: {
   viewOnly: boolean;
   session: SessionNow;
   now: number;
+  holdsPosition?: boolean;
 }): string | null {
   if (params.viewOnly) return VIEW_ONLY_NOTICE;
-  if (!params.session.open) return closedTicketText(params.session.opensAtMs, params.now);
-  return null;
+  if (params.session.open) return null;
+  const closed = closedTicketText(params.session.opensAtMs, params.now);
+  return params.holdsPosition ? `${closed} ${CLOSED_WITH_POSITION_NOTE}` : closed;
 }
 
 /**

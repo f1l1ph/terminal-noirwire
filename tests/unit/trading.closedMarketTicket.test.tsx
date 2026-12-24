@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { OrderEntry } from "@/components/OrderEntry";
 import { opensAtText } from "@/lib/market-data/session";
 import type { MarketInfo } from "@/lib/market-data/types";
-import type { Balance } from "@/lib/trading/types";
+import type { Balance, Position } from "@/lib/trading/types";
 import { marketOrdersBlock } from "@/lib/trading/sizing";
 
 const NOW = new Date(2026, 11, 23, 10, 0).getTime();
@@ -36,7 +36,12 @@ const FUNDED: Balance = {
   total: "1000.000000",
 };
 
-function ticket(market: MarketInfo, now = NOW, viewOnly = false): string {
+function ticket(
+  market: MarketInfo,
+  now = NOW,
+  viewOnly = false,
+  position: Position | null = null,
+): string {
   return renderToStaticMarkup(
     <OrderEntry
       market={market}
@@ -51,7 +56,7 @@ function ticket(market: MarketInfo, now = NOW, viewOnly = false): string {
       onOrderUnknown={() => {}}
       unknownHold={null}
       onClearUnknownHold={() => {}}
-      position={null}
+      position={position}
       onCreateWallet={() => {}}
       onFund={async () => ({ kind: "noFaucet" })}
       grantAlreadyUsed={false}
@@ -95,6 +100,12 @@ describe("the ticket for a market outside its session", () => {
     expect(lines[0]).toContain(opensAtText(OPENS_AT, NOW));
   });
 
+  it("keeps the order button off for a trader holding a position, and says why", () => {
+    const html = ticket(GME, NOW, false, { market: GME.id, size: "2", entryPrice: "20.000000" });
+    expect(primaryButton(html)).toMatch(/ disabled(=|>)/);
+    expect(statusLines(html).join(" ")).toContain("only closes your position");
+  });
+
   it("takes orders again once the opening time comes", () => {
     const html = ticket(GME, OPENS_AT);
     expect(primaryButton(html)).not.toContain("Market closed");
@@ -119,6 +130,16 @@ describe("the ticket for a view-only market", () => {
 describe("what stops every order in a market", () => {
   it("is nothing for an open, tradable market", () => {
     expect(marketOrdersBlock({ viewOnly: false, session: { open: true }, now: NOW })).toBeNull();
+  });
+
+  it("tells a trader holding a position that closing it waits for the opening too", () => {
+    const session = { open: false, opensAtMs: OPENS_AT } as const;
+    const held = marketOrdersBlock({ viewOnly: false, session, now: NOW, holdsPosition: true });
+    expect(held).toContain(opensAtText(OPENS_AT, NOW));
+    expect(held).toContain("only closes your position");
+    expect(held).not.toContain("—");
+    const flat = marketOrdersBlock({ viewOnly: false, session, now: NOW, holdsPosition: false });
+    expect(flat).not.toContain("only closes your position");
   });
 
   it("is the closed session, or the view-only listing, whichever applies", () => {

@@ -1,4 +1,11 @@
-import { ceilToTick, floorToTick, fromFixedPoint, mulFixedPoint, parseFixed } from "./decimal";
+import {
+  ceilDiv,
+  ceilToTick,
+  floorToTick,
+  fromFixedPoint,
+  mulFixedPoint,
+  parseFixed,
+} from "./decimal";
 import { DEFAULT_SLIPPAGE_BPS } from "./marketBound";
 import type { LocalTrigger, LocalTriggers } from "./triggerStore";
 import type { TriggerChainState, TriggerKind } from "./types";
@@ -47,19 +54,27 @@ export function formatBpsFromMark(bps: number): string {
   return bps > 0 ? `+${percent}%` : `${percent}%`;
 }
 
-/** The price `bps` basis points from `mark`, rounded to the nearest tick. */
+/** The price `bps` basis points from `mark`, on the tick: the nearest unless told to round up or down. */
 export function priceFromBps(
   bps: number,
   mark: string,
   tick: string,
   priceDecimals: number,
+  rounding: "nearest" | "up" | "down" = "nearest",
 ): string | null {
   const markValue = parseFixed(mark);
   const tickValue = parseFixed(tick);
   if (markValue === null || tickValue === null || markValue <= 0n) return null;
-  const moved = (markValue * (BPS + BigInt(Math.round(bps)))) / BPS;
+  const scaled = markValue * (BPS + BigInt(Math.round(bps)));
+  const moved = rounding === "up" ? ceilDiv(scaled, BPS) : scaled / BPS;
   if (moved <= 0n) return null;
-  return fromFixedPoint(roundToTick(moved, tickValue), priceDecimals);
+  const onTick =
+    rounding === "up"
+      ? ceilToTick(moved, tickValue)
+      : rounding === "down"
+        ? floorToTick(moved, tickValue)
+        : roundToTick(moved, tickValue);
+  return onTick > 0n ? fromFixedPoint(onTick, priceDecimals) : null;
 }
 
 /**

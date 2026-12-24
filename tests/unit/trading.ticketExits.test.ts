@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { UNCONFIRMED_PLACE_RESULT } from "@/lib/rollup/outcome";
 import { fromFixedPoint, toFixedPoint } from "@/lib/trading/decimal";
 import {
+  editExitInput,
   exitOutcome,
   exitPercent,
+  exitsNotice,
   liquidationRoomLoss,
   maxLossOnStop,
   NOT_FILLED_NOTE,
@@ -91,6 +93,29 @@ describe("price and percent from the estimated entry", () => {
   it("rounds a percent's price to the market's tick", () => {
     const input = { source: "percent", text: "1.234" } as const;
     expect(resolveExit({ ...base, kind: "takeProfit", long: true, input }).price).toBe("151.85");
+  });
+
+  it("never rounds a take profit percent toward less profit", () => {
+    const coarse = { ...base, tick: "0.05" };
+    const input = { source: "percent", text: "1.21" } as const;
+    expect(resolveExit({ ...coarse, kind: "takeProfit", long: true, input }).price).toBe("151.85");
+    expect(resolveExit({ ...coarse, kind: "takeProfit", long: false, input }).price).toBe("148.15");
+  });
+
+  it("never rounds a stop loss percent toward more loss", () => {
+    const coarse = { ...base, tick: "0.05" };
+    const input = { source: "percent", text: "1.23" } as const;
+    expect(resolveExit({ ...coarse, kind: "stopLoss", long: true, input }).price).toBe("148.20");
+    expect(resolveExit({ ...coarse, kind: "stopLoss", long: false, input }).price).toBe("151.80");
+  });
+
+  it("reports the real percent of the rounded price", () => {
+    const coarse = { ...base, tick: "0.05" };
+    const input = { source: "percent", text: "1.21" } as const;
+    expect(resolveExit({ ...coarse, kind: "takeProfit", long: true, input })).toEqual({
+      price: "151.85",
+      percent: "1.23",
+    });
   });
 
   it("gives no price for an unreadable percent or without an entry", () => {
@@ -222,19 +247,48 @@ describe("a stop loss at or past the liquidation price", () => {
     });
   });
 
-  it("is quiet for a long stop above it", () => {
-    expect(stopPastLiquidation({ long: true, stop: "120.01", liquidation: "120", protect })).toBe(
-      null,
-    );
+  it("warns for a long stop whose worst price is past it, up to the slippage above it", () => {
+    for (const stop of ["120.01", "121", "121.21"]) {
+      expect(stopPastLiquidation({ long: true, stop, liquidation: "120", protect })).toEqual({
+        suggested: protect,
+      });
+    }
+  });
+
+  it("is quiet for a long stop whose worst price stays clear of it", () => {
+    for (const stop of ["121.22", "126"]) {
+      expect(stopPastLiquidation({ long: true, stop, liquidation: "120", protect })).toBe(null);
+    }
   });
 
   it("mirrors for a short", () => {
-    expect(
-      stopPastLiquidation({ long: false, stop: "180", liquidation: "180", protect: "174.00" }),
-    ).toEqual({ suggested: "174.00" });
-    expect(
-      stopPastLiquidation({ long: false, stop: "179.99", liquidation: "180", protect: "174.00" }),
-    ).toBe(null);
+    const short = { long: false, liquidation: "180", protect: "174.00" };
+    expect(stopPastLiquidation({ ...short, stop: "180" })).toEqual({ suggested: "174.00" });
+    for (const stop of ["179.99", "179", "178.21"]) {
+      expect(stopPastLiquidation({ ...short, stop })).toEqual({ suggested: "174.00" });
+    }
+    for (const stop of ["178.2", "178.19", "174"]) {
+      expect(stopPastLiquidation({ ...short, stop })).toBe(null);
+    }
+  });
+
+  it("is quiet once the warning's own fix is used, long or short", () => {
+    const base = { tick: TICK, priceDecimals: DECIMALS };
+    const cases = [
+      { long: true, entry: "100", liquidation: "97" },
+      { long: true, entry: "100", liquidation: "98.5" },
+      { long: true, entry: "150", liquidation: "120" },
+      { long: false, entry: "100", liquidation: "101.5" },
+      { long: false, entry: "150", liquidation: "180" },
+    ];
+    for (const item of cases) {
+      const protect = protectStop({ ...base, ...item });
+      expect(protect).not.toBeNull();
+      const stop = protect ?? "";
+      expect(
+        stopPastLiquidation({ long: item.long, stop, liquidation: item.liquidation, protect }),
+      ).toBe(null);
+    }
   });
 
   it("warns without a fix when no safe stop exists", () => {
@@ -544,5 +598,84 @@ describe("waiting for an order that is still being checked", () => {
       pending: { expiresAtMs: 0, settled: Promise.reject(new Error("gone")) },
     });
     expect(await settledPlaceResult(provisional)).toBe(UNCONFIRMED_PLACE_RESULT);
+  });
+});
+
+describe("editing the exits with the protect switch on", () => {
+  function viewOf(inputs: ExitInputs, protect: boolean) {
+    return ticketExitsView({
+      long: true,
+      entry: "150",
+      size: "2",
+      tick: TICK,
+      priceDecimals: DECIMALS,
+      takerFeeBps: 5,
+      liquidation: "120.00",
+      collateral: "100",
+      lot: "0.001",
+      limits: LIMITS,
+      inputs,
+      protect,
+    });
+  }
+
+  it("turns the switch off when the filled stop is cleared", () => {
+    expect(viewOf(NO_INPUTS, true).protectFilled).toBe(true);
+    const next = editExitInput({ inputs: NO_INPUTS, protect: true }, "stopLoss", "price", "");
+    expect(next).toEqual({ inputs: NO_INPUTS, protect: false });
+  });
+
+  it("turns the switch off when the filled stop is cleared from the percent field", () => {
+    const next = editExitInput({ inputs: NO_INPUTS, protect: true }, "stopLoss", "percent", " ");
+    expect(next.protect).toBe(false);
+    expect(next.inputs.stopLoss).toBeNull();
+  });
+
+  it("keeps what is typed over the filled stop, and the switch does not take it back", () => {
+    const typed = editExitInput({ inputs: NO_INPUTS, protect: true }, "stopLoss", "price", "130");
+    expect(typed.inputs.stopLoss).toEqual({ source: "price", text: "130" });
+    for (const protect of [true, false, true]) {
+      expect(viewOf(typed.inputs, protect).prices.stopLoss).toBe("130");
+    }
+  });
+
+  it("leaves the switch alone when the take profit is cleared or the stop is edited", () => {
+    const start = { inputs: NO_INPUTS, protect: true };
+    expect(editExitInput(start, "takeProfit", "price", "").protect).toBe(true);
+    expect(editExitInput(start, "stopLoss", "price", "1").protect).toBe(true);
+  });
+});
+
+describe("telling the trader how the exits came out", () => {
+  const set = ["Take profit set at 165.", "Stop loss set at 140."];
+
+  it("lists what was set and says nothing is wrong", () => {
+    const plan = { requests: [], note: null };
+    expect(exitsNotice(plan, { done: set, failure: null })).toEqual({ lines: set, failure: null });
+  });
+
+  it("names what a partial fill leaves uncovered beside what was set", () => {
+    const plan = {
+      requests: [],
+      note: "Only 1 of 2 filled, so the stops cover the 1 that filled.",
+    };
+    expect(exitsNotice(plan, { done: set, failure: null })).toEqual({
+      lines: [plan.note, ...set],
+      failure: null,
+    });
+  });
+
+  it("says the order went through when setting an exit failed", () => {
+    const plan = { requests: [], note: null };
+    const notice = exitsNotice(plan, { done: [set[0]], failure: "The stop loss was refused." });
+    expect(notice.lines).toEqual([set[0]]);
+    expect(notice.failure).toBe("Your order went through. The stop loss was refused.");
+  });
+
+  it("gives the reason as the problem when nothing was set", () => {
+    expect(exitsNotice({ requests: [], note: NOT_FILLED_NOTE }, null)).toEqual({
+      lines: [],
+      failure: NOT_FILLED_NOTE,
+    });
   });
 });

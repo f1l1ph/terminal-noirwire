@@ -104,6 +104,7 @@ const CONTROLS: PositionTriggerControls = {
   }),
   refresh: () => {},
   notice: null,
+  announce: () => {},
   dismissNotice: () => {},
   blocked: null,
 };

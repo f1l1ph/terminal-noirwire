@@ -104,12 +104,15 @@ import type { TriggerApplyResult, TriggerStep } from "@/components/hooks/usePosi
 import { ConfirmOrderDialog, RealMoneyDialog, type FrozenOrder } from "@/components/OrderDialogs";
 import { MaxLossLine, TicketExits } from "@/components/TicketExits";
 import {
+  editExitInput,
+  exitsNotice,
   NO_EXIT_INPUTS,
   planExitsAfterOrder,
   settledPlaceResult,
   ticketExitsView,
   UNKNOWN_OUTCOME_NOTE,
   type ExitInputs,
+  type ExitsNotice,
 } from "@/lib/trading/ticketExits";
 import { DEFAULT_TRIGGER_SLIPPAGE_BPS, TRIGGER_NAME } from "@/lib/trading/triggers";
 import { OrderSummary, type SummaryRow } from "@/components/OrderSummary";
@@ -239,7 +242,10 @@ export function OrderEntry({
   priceCurve = null,
   onSizeChange,
   applyExits = null,
+  announceExits = null,
 }: {
+  /** Shows how setting the exits came out wherever the trader is, since a switch of market closes this ticket before the answer arrives. */
+  announceExits?: ((market: string, lines: string[], failure: string | null) => void) | null;
   /** Sets a take profit and stop loss on the position an opening order created, through the same path the positions list uses. Null where they cannot be set: the ticket then offers none. */
   applyExits?: ((market: string, steps: TriggerStep[]) => Promise<TriggerApplyResult>) | null;
   /** The house maker's shown prices for this market, null while there are none to trust: the ticket then says nothing about them. */
@@ -788,7 +794,12 @@ export function OrderEntry({
     isPerp && ((side === "sell" && openSize > 0) || (side === "buy" && openSize < 0));
   const limitsBlock = limitsGate(mainnet, limits, limitsState);
   const marketBlock = market
-    ? marketOrdersBlock({ viewOnly, session: sessionAt(market, now), now })
+    ? marketOrdersBlock({
+        viewOnly,
+        session: sessionAt(market, now),
+        now,
+        holdsPosition: isPerp && openSize !== 0,
+      })
     : null;
   const closesSoon = market && !marketBlock ? closesSoonAt(market, now) : null;
   const earningsNote =
@@ -1065,14 +1076,15 @@ export function OrderEntry({
   }
 
   function changeExit(kind: TriggerKind, source: "price" | "percent", text: string) {
-    setExitInputs((prev) => ({ ...prev, [kind]: { source, text } }));
+    const next = editExitInput({ inputs: exitInputs, protect: protectMe }, kind, source, text);
+    setExitInputs(next.inputs);
+    setProtectMe(next.protect);
   }
 
-  function changeProtect(on: boolean) {
-    setProtectMe(on);
-    setExitInputs((prev) =>
-      prev.stopLoss && prev.stopLoss.text.trim() === "" ? { ...prev, stopLoss: null } : prev,
-    );
+  /** Says how the exits came out in the ticket and, through the terminal's own notice, wherever the trader is by then. */
+  function reportExits(marketId: string, notice: ExitsNotice) {
+    setExitNotes(notice.failure ? [...notice.lines, notice.failure] : notice.lines);
+    announceExits?.(marketId, notice.lines, notice.failure);
   }
 
   /** Sets the exits on the position the order opened, once the order's outcome is certain; says why when it sets none. */
@@ -1092,7 +1104,7 @@ export function OrderEntry({
       tick: market.tickSize,
       priceDecimals,
     });
-    const notes = plan.note ? [plan.note] : [];
+    let applied: { done: string[]; failure: string | null } | null = null;
     if (plan.requests.length > 0) {
       const steps: TriggerStep[] = plan.requests.map((request) => ({
         op: "set",
@@ -1104,16 +1116,14 @@ export function OrderEntry({
           long,
         },
       }));
-      let failure: string | null;
       try {
-        ({ failure } = await applyExits(market.id, steps));
+        applied = await applyExits(market.id, steps);
       } catch (error) {
-        failure = userMessageLine(error, { nothingSent: true });
+        applied = { done: [], failure: userMessageLine(error, { nothingSent: true }) };
       }
-      if (failure) notes.push(`Your order went through. ${failure}`);
       setExitInputs(NO_EXIT_INPUTS);
     }
-    setExitNotes(notes);
+    reportExits(market.id, exitsNotice(plan, applied));
   }
 
   /** The one entry to the confirmation, from a click and from a dock Close: nothing opens unless the order can be placed right now. */
@@ -1254,7 +1264,7 @@ export function OrderEntry({
       track("order_result", { result: "error", reason: failureReasonOf(error) });
       if (error instanceof OrderOutcomeUnknownError) {
         onOrderUnknown(descriptor, error.hold);
-        if (exits) setExitNotes([UNKNOWN_OUTCOME_NOTE]);
+        if (exits) reportExits(market.id, { lines: [], failure: UNKNOWN_OUTCOME_NOTE });
       } else {
         setSubmitError(userMessageLine(error, { nothingSent: true }));
       }
@@ -1693,7 +1703,7 @@ export function OrderEntry({
             quoteUnit={quoteUnit}
             shownDecimals={shownDecimals}
             protect={protectMe}
-            onProtectChange={changeProtect}
+            onProtectChange={setProtectMe}
             onChange={changeExit}
             onUseSafeStop={(price) => changeExit("stopLoss", "price", price)}
           />

@@ -111,13 +111,13 @@ describe("the take profit and stop loss section", () => {
 
   it("warns, in plain words, about a stop loss past the liquidation price and offers the safe stop", () => {
     const html = section(true, { takeProfit: null, stopLoss: { source: "price", text: "119" } });
-    expect(html).toContain("liquidated before the stop could act");
+    expect(html).toContain("liquidated before the stop closes it");
     expect(html).toContain("Use 126.00 USDC");
   });
 
   it("does not warn about a stop loss before the liquidation price", () => {
     const html = section(true, { takeProfit: null, stopLoss: { source: "price", text: "130" } });
-    expect(html).not.toContain("before the stop could act");
+    expect(html).not.toContain("before the stop closes it");
   });
 
   it("shows the stop loss Protect me filled in", () => {
