@@ -5,6 +5,7 @@ import { hexToBytes, ownerDataKeys } from "../wallet/index";
 import { isMainnetBuild } from "../network";
 import { userMessageLine } from "../userMessage";
 import type { PublicDeployment } from "../rollup/deployment";
+import { LAYOUT_FRESH_MS, type ExchangeLayout } from "../rollup/layout";
 import { loadTrackedSecrets } from "../rollup/secretStore";
 import { createTradingClient } from "./index";
 import { createLatestReads } from "./latestRead";
@@ -71,6 +72,8 @@ interface OwnerFlow {
   sessionStopped: boolean;
   /** The exchange runs the active layout, which is when take profit and stop loss exist. */
   triggersLive: boolean;
+  /** Which layout the exchange account says trading runs on; unknown until read. */
+  layout: ExchangeLayout;
 }
 
 /** The rollup's clock is read again this often; the client keeps a reading for 5 minutes. */
@@ -93,6 +96,7 @@ const NO_FLOW: OwnerFlow = {
   deployment: null,
   sessionStopped: false,
   triggersLive: false,
+  layout: "unknown",
 };
 
 interface AccountRead {
@@ -370,6 +374,27 @@ export function useTrading(
       stopWatchingGenerations?.();
     };
   }, [client, wallet, patchFlow, statusReads, readLimits]);
+
+  // The exchange's layout is read when the wallet connects and then as often
+  // as a read stays fresh, so a pause for an upgrade shows while it lasts.
+  useEffect(() => {
+    if (!wallet || !client.layoutOf) return;
+    const read = client.layoutOf.bind(client);
+    let active = true;
+    const refresh = () =>
+      read(wallet).then(
+        (layout) => {
+          if (active) patchFlow(wallet.address, { layout });
+        },
+        () => {},
+      );
+    void refresh();
+    const timer = setInterval(() => void refresh(), LAYOUT_FRESH_MS);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [client, wallet, patchFlow]);
 
   // A read of the market limits that failed is tried again, and each new
   // attempt builds on the session as it stands then, so one replaced since
@@ -826,6 +851,8 @@ export function useTrading(
     rollupNowMs,
     /** True once the exchange refused a freshly signed token: nothing signs in on its own until `signInAgain`. */
     sessionStopped: flow.sessionStopped,
+    /** Which layout the exchange runs: current, next, moving (trading paused for an upgrade) or unknown. */
+    layout: flow.layout,
     signInAgain,
     /** The deployment this wallet's session was built against; null until it is. */
     sessionDeployment: flow.deployment,

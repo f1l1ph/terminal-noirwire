@@ -42,6 +42,7 @@ import {
   transferErrorToResult,
 } from "../rollup/outcome";
 import { PROGRAM_ERROR } from "../rollup/refusals";
+import { MOVING_REASON, type ExchangeLayout } from "../rollup/layout";
 import {
   TRIGGERS_NOT_LIVE_REASON,
   TRIGGERS_PERPS_ONLY_REASON,
@@ -1543,6 +1544,7 @@ export class RollupTradingClient implements TradingClient {
   ): Promise<T> {
     return this.withSession(wallet, async (session) => {
       if (this.away.has(session)) return withReason(KEYS_AWAY_REASON);
+      if ((await session.layout?.fresh()) === "moving") return withReason(MOVING_REASON);
       return body(session, (run) => this.sendKeyed(wallet, session, withReason, run));
     });
   }
@@ -1911,6 +1913,14 @@ export class RollupTradingClient implements TradingClient {
       );
       return attempt.value;
     });
+  }
+
+  /** Which layout the exchange account says trading runs on now; unknown when it cannot be read. */
+  async layoutOf(wallet: WalletIdentity): Promise<ExchangeLayout> {
+    return this.withSession(
+      wallet,
+      async (session) => (await session.layout?.fresh()) ?? "unknown",
+    );
   }
 
   /** Whether the exchange runs the active layout, which is when take profit and stop loss exist. */

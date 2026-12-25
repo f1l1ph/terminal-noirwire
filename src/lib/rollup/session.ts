@@ -17,6 +17,7 @@ import {
 } from "./deployment";
 import { installOrderKeysSigned } from "./ownerMessages";
 import { isMainnetOwnerSigner } from "./mainnetOwner";
+import { watchLayout, type LayoutWatch } from "./layout";
 import { fundingTermsOf, marketMatchesChain } from "./markets";
 import {
   deviceOrderKeys,
@@ -155,6 +156,8 @@ export interface RollupSession {
   gate: PublicKey;
   /** The exchange runs the active seat layout when this session was built, which is when take profit and stop loss exist. A test fake may omit it. */
   triggersLive?: boolean;
+  /** Which layout the exchange account says trading runs on, read again as it ages. A test fake may omit it, which reads as unknown. */
+  layout?: LayoutWatch;
   /** Market id -> the oldest mark, in seconds, its account accepts an order against (`maxPriceAge`). A test fake may omit it. */
   maxPriceAgeSeconds?: ReadonlyMap<number, number>;
   /** Market id -> its account's maintenance margin ratio in basis points, which decides when a position is liquidated. A test fake may omit it. */
@@ -264,6 +267,15 @@ async function readExchangeTokens(
     gate: exchange.gate,
     layoutLive: exchange.layoutState === "live",
   };
+}
+
+/** The layout word of the Exchange account, or null when the account is not there. */
+async function readLayoutWord(
+  connection: Connection,
+  exchangeAddress: PublicKey,
+): Promise<number | null> {
+  const account = await connection.getAccountInfo(exchangeAddress);
+  return account ? decodeExchangeAccount(account.data).layout : null;
 }
 
 /**
@@ -649,6 +661,7 @@ async function buildSession(
     collateralToken: exchangeTokens.collateral,
     gate: exchangeTokens.gate,
     triggersLive: exchangeTokens.layoutLive,
+    layout: watchLayout(() => readLayoutWord(anonymous, programAddresses(programId).exchange)),
     maxPriceAgeSeconds: matching.maxPriceAgeSeconds,
     maintenanceMarginBps: matching.maintenanceMarginBps,
     limits: matching.limits,

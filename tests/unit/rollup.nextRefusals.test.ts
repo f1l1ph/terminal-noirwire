@@ -79,12 +79,12 @@ describe("profit that waits", () => {
   const NOW = Date.UTC(2026, 11, 25, 10, 0, 0);
 
   it("frees up the profit wait after the last market settled", () => {
-    expect(profitFreesAtMs([100n, 300n, 200n], 600, NOW)).toBe((300 + 600) * 1000);
+    expect(profitFreesAtMs([100n, 300n, 200n], 600)).toBe((300 + 600) * 1000);
   });
 
   it("knows no time when no market has a settle time yet", () => {
-    expect(profitFreesAtMs([0n, 0n], 600, NOW)).toBeNull();
-    expect(profitFreesAtMs([], 600, NOW)).toBeNull();
+    expect(profitFreesAtMs([0n, 0n], 600)).toBeNull();
+    expect(profitFreesAtMs([], 600)).toBeNull();
   });
 
   it("is said in plain words, with the time when it is known", () => {

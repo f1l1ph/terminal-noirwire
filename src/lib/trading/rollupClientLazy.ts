@@ -1,6 +1,7 @@
 import type { Connection } from "@solana/web3.js";
 import type { UnknownHold } from "../rollup/accountMemory";
 import type { DeploymentOverrides, PublicDeployment } from "../rollup/deployment";
+import type { ExchangeLayout } from "../rollup/layout";
 import type {
   AccountStatus,
   CancelResult,
@@ -191,6 +192,10 @@ export class LazyRollupTradingClient implements TradingClient {
     const client = await this.load();
     if (!client.cancelOrder) throw new Error("Per-order cancel is not available");
     return client.cancelOrder(wallet, market, orderId);
+  }
+
+  async layoutOf(wallet: WalletIdentity): Promise<ExchangeLayout> {
+    return (await (await this.load()).layoutOf?.(wallet)) ?? "unknown";
   }
 
   async triggersAvailable(wallet: WalletIdentity): Promise<boolean> {

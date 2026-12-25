@@ -5,6 +5,7 @@ import type { UnknownHold } from "../rollup/accountMemory";
 import type { PublicDeployment } from "../rollup/deployment";
 import type { OpenRefusal } from "../rollup/openClient";
 import type { OrderKeyStatus as SetupStatus } from "../rollup/orderKeySetup";
+import type { ExchangeLayout } from "../rollup/layout";
 import type { OwnerSigner } from "../wallet/ownerSigner";
 import type { OrderStatus, OrderType, Side } from "../sim-api/schema";
 
@@ -408,6 +409,8 @@ export interface TradingClient {
    * shows a per-order cancel control only when this is present.
    */
   cancelOrder?(wallet: WalletIdentity, market: string, orderId: string): Promise<CancelResult>;
+  /** Which layout the exchange account says trading runs on. Optional: dev mode has none, which reads as unknown. */
+  layoutOf?(wallet: WalletIdentity): Promise<ExchangeLayout>;
   /** Whether this exchange takes take profit and stop loss now (its active layout is live). Optional: dev mode has none. */
   triggersAvailable?(wallet: WalletIdentity): Promise<boolean>;
   /** Sets or replaces a take profit or stop loss on an open perpetual position. Optional: dev mode has none. */

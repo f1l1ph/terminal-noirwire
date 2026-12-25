@@ -57,6 +57,7 @@ import { OrderNotice } from "@/components/OrderNotice";
 import { QuestToggle } from "@/components/QuestPoints";
 import { SettingsMenu } from "@/components/SettingsMenu";
 import { TerminalShell } from "@/components/TerminalShell";
+import { LayoutNotice } from "@/components/LayoutNotice";
 import { TerminalNotices, TRADING_IN_OTHER_TAB_NOTICE } from "@/components/TerminalNotices";
 import { DesktopWorkspace } from "@/components/DesktopWorkspace";
 import { PhoneLayout, type PhoneView } from "@/components/PhoneLayout";
@@ -1163,16 +1164,19 @@ export function Terminal() {
       wizard={wizard}
       wizardInHeader={isDesktop}
       notices={
-        <TerminalNotices
-          owner={ownerIdentity?.address ?? null}
-          funded={fundedForQuest(depositedUsdc)}
-          pricesUnreachable={allData.marketsUnreachable}
-          usingKeptSettings={allData.marketsFromKept}
-          tradingElsewhere={tabGuard.elsewhere}
-          onUseThisTab={tabGuard.takeOver}
-          sessionStopped={trading.sessionStopped}
-          onSignInAgain={() => void trading.signInAgain()}
-        />
+        <>
+          <LayoutNotice layout={trading.layout} />
+          <TerminalNotices
+            owner={ownerIdentity?.address ?? null}
+            funded={fundedForQuest(depositedUsdc)}
+            pricesUnreachable={allData.marketsUnreachable}
+            usingKeptSettings={allData.marketsFromKept}
+            tradingElsewhere={tabGuard.elsewhere}
+            onUseThisTab={tabGuard.takeOver}
+            sessionStopped={trading.sessionStopped}
+            onSignInAgain={() => void trading.signInAgain()}
+          />
+        </>
       }
     >
       {content}

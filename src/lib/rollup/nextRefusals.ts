@@ -112,11 +112,9 @@ export function describeNextLayoutError(number: number): string | null {
 export function profitFreesAtMs(
   settledAt: readonly bigint[],
   profitWaitSeconds: number,
-  now: number,
 ): number | null {
   const latest = settledAt.reduce((most, at) => (at > most ? at : most), 0n);
   if (latest <= 0n) return null;
-  const freesAt = (Number(latest) + profitWaitSeconds) * 1000;
   return (Number(latest) + profitWaitSeconds) * 1000;
 }
 
