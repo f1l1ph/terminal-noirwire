@@ -1,4 +1,5 @@
 import type { Side } from "../trading/types";
+import { describeNextLayoutError } from "./nextRefusals";
 
 /** What this session knows about the order's own market, used to word a refusal. */
 export interface RefusalContext {
@@ -302,7 +303,7 @@ export const NOT_RAISED_BY_TRADERS: ReadonlySet<number> = new Set([
 /** A plain sentence for a program refusal by its number in the program's error list, or null for one this terminal has no sentence for. */
 export function describeProgramError(number: number, market: RefusalContext = {}): string | null {
   const sentence = SENTENCES[number];
-  if (sentence === undefined) return null;
+  if (sentence === undefined) return describeNextLayoutError(number);
   return typeof sentence === "string" ? sentence : sentence(market);
 }
 
