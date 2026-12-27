@@ -40,7 +40,7 @@ import { UNCONFIRMED_PLACE_RESULT } from "@/lib/rollup/outcome";
 import { fetchDeployment, quoteSymbolOf, type PublicDeployment } from "@/lib/rollup/deployment";
 import { tradableHere } from "@/lib/rollup/markets";
 import { chainMarginAdapter, chainSessionAdapter } from "@/lib/trading/chainAdapters";
-import { marginLookup } from "@/lib/trading/positionRisk";
+import { marginLookup, otherCrossPositionsBeside } from "@/lib/trading/positionRisk";
 import { exitCapabilityFor } from "@/lib/trading/orderExits";
 import { describeRejectReason } from "@/lib/trading/validation";
 import { offersSpotTrading, tradeGate } from "@/lib/trading/uiRules";
@@ -971,9 +971,7 @@ export function Terminal() {
       limits={trading.marketLimits.get(market.id)}
       limitsState={trading.marketLimitsState}
       exposureUnreadable={trading.state.exposureUnreadable === true}
-      otherOpenPositions={positionsArray.some(
-        (held) => held.market !== market.id && Number(held.size) !== 0,
-      )}
+      otherCrossPositions={otherCrossPositionsBeside(market.id, positionsArray, marginOf)}
       tradingPaused={tradingPaused}
       viewOnly={viewOnlyIds.has(market.id)}
       onFund={() => trading.fund()}

@@ -1944,6 +1944,7 @@ export class RollupTradingClient implements TradingClient {
       limit: order.type === "limit",
       positionCap: chain && lotsToSize(binding.units, chain.positionCap, binding.sizeDecimals),
       maxOpenOrders: chain?.maxOpenOrders,
+      makerLimit: session.next !== undefined,
     };
     const sent = {
       side: SIDE_CODE[order.side],
@@ -2416,8 +2417,9 @@ export class RollupTradingClient implements TradingClient {
     market: string,
     mode: "cross" | "isolated",
   ): Promise<MarginCallResult> {
-    return this.marginCall(wallet, market, NEXT_RESULT_KIND.marginMode, (calls, call) =>
-      calls.setMarginMode(call, mode === "isolated"),
+    const isolating = mode === "isolated";
+    return this.marginCall(wallet, market, NEXT_RESULT_KIND.marginMode, isolating, (calls, call) =>
+      calls.setMarginMode(call, isolating),
     );
   }
 
@@ -2434,16 +2436,25 @@ export class RollupTradingClient implements TradingClient {
       return marginRefused(MARGIN_AMOUNT_REASON);
     }
     if (atoms === 0n) return marginRefused(MARGIN_AMOUNT_REASON);
-    return this.marginCall(wallet, market, NEXT_RESULT_KIND.moveIsolated, (calls, call) =>
-      calls.moveIsolated(call, atoms),
+    return this.marginCall(
+      wallet,
+      market,
+      NEXT_RESULT_KIND.moveIsolated,
+      atoms > 0n,
+      (calls, call) => calls.moveIsolated(call, atoms),
     );
   }
 
-  /** One margin call of the next layout and what it came to; one that ran has its market read again. */
+  /**
+   * One margin call of the next layout and what it came to; one that ran has its
+   * market read again. Only a call that `isolates` (into isolated margin, or money
+   * into a bucket) needs margin modes switched on, so a trader can always unwind.
+   */
   private marginCall(
     wallet: WalletIdentity,
     market: string,
     kind: number,
+    isolates: boolean,
     build: (calls: NextLayoutCalls, call: OrderKeyCall) => TransactionInstruction,
   ): Promise<MarginCallResult> {
     return this.keyedPath(wallet, marginRefused, async (_session, send) => {
@@ -2451,10 +2462,10 @@ export class RollupTradingClient implements TradingClient {
         const binding = this.bindings(live).get(market);
         if (!binding) throw new Error(`${market} was not found on chain`);
         const { next } = live;
-        const sending =
-          next && gateOpen(next.gates, NEXT_GATE.isolatedMargin)
-            ? (next.keyedCall?.(kind, binding.numericId, (call) => build(next.calls, call)) ?? null)
-            : null;
+        const allowed = next && (!isolates || gateOpen(next.gates, NEXT_GATE.isolatedMargin));
+        const sending = allowed
+          ? (next.keyedCall?.(kind, binding.numericId, (call) => build(next.calls, call)) ?? null)
+          : null;
         if (!sending) return { value: marginRefused(MARGIN_NOT_HERE_REASON), refusal: null };
         try {
           const result = await sending;
@@ -2684,16 +2695,18 @@ export class RollupTradingClient implements TradingClient {
     }
   }
 
-  /** Each traded perpetual's margin mode on the seat, where the program has margin modes and the view has been read for them. */
+  /**
+   * Each traded perpetual's margin mode as the seat stores it, once the view has
+   * been read for them. The stored mode stands with margin modes switched off
+   * too, since the program judges margin by it either way.
+   */
   private marginModesOf(
     session: RollupSession,
     seat: View["snapshot"]["seat"],
     bindings: Map<string, MarketBinding>,
   ): Pick<TraderState, "marginModes" | "freeDirectSlots" | "exitsHeld"> {
     const read = this.nextReads.get(session.owner.publicKey.toBase58());
-    if (!session.next || !read || !gateOpen(session.next.gates, NEXT_GATE.isolatedMargin)) {
-      return {};
-    }
+    if (!session.next || !read) return {};
     return nextAccountFigures(read, session.next.calls, seat, bindings.values());
   }
 

@@ -42,6 +42,8 @@ export interface PriceForSizeInput {
   size: SizeAmount;
   /** Only levels at this price or better are walked: a limit order's own price. */
   limitPrice?: bigint | null;
+  /** At most this many levels are walked, best first; all of them when absent. */
+  maxLevels?: number | null;
   /** The live mark, when a fresh one is known. */
   markPrice?: bigint | null;
   priceDecimals: number;
@@ -104,8 +106,9 @@ function takeForQuote(level: CurveLevel, left: bigint, side: Side): bigint {
 /**
  * The price for `size` on `side`. A buyer walks the asks and a seller the
  * bids, best first, taking from each level until the size is covered or the
- * levels (at or better than `limitPrice`) run out. Null when nothing fills:
- * a size of zero or less, or no level to take from.
+ * levels (at or better than `limitPrice`, at most `maxLevels` of them) run
+ * out. Null when nothing fills: a size of zero or less, or no level to take
+ * from.
  */
 export function priceForSize(input: PriceForSizeInput): PriceForSize | null {
   const { curve, side, size, limitPrice, markPrice, priceDecimals, quoteDecimals } = input;
@@ -116,7 +119,8 @@ export function priceForSize(input: PriceForSizeInput): PriceForSize | null {
   let spent = 0n;
   let worstPrice: bigint | null = null;
   let covered = false;
-  for (const level of levelsFor(curve, side, limitPrice)) {
+  const walked = levelsFor(curve, side, limitPrice).slice(0, input.maxLevels ?? undefined);
+  for (const level of walked) {
     const take =
       size.unit === "base"
         ? minBigInt(level.size, target - filledBase)

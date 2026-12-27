@@ -59,12 +59,24 @@ import {
   estimateTicketLiquidation,
   LEVERAGE_STEP,
   leverageLabel,
+  liquidationCollateral,
   maxAmount,
   maxSpotSellAmount,
   parseAmount,
   positionRoom,
   sizeFromAmount,
+  type LiquidationBacking,
 } from "@/lib/trading/ticketSizing";
+import {
+  backingAvailableText,
+  backingConfirmText,
+  backingLeftLabel,
+  backingOverAmountText,
+  backingShortfallText,
+  backingUnknownText,
+  orderBacking,
+} from "@/lib/trading/orderBacking";
+import { ALL_CROSS, marginLookup } from "@/lib/trading/positionRisk";
 import {
   CLOSING_WHILE_PAUSED_NOTE,
   MARKET_ORDERS_PAUSED_REASON,
@@ -105,7 +117,15 @@ import type { TriggerApplyResult, TriggerStep } from "@/components/hooks/usePosi
 import { ConfirmOrderDialog, RealMoneyDialog, type FrozenOrder } from "@/components/OrderDialogs";
 import { MaxLossLine, TicketExits } from "@/components/TicketExits";
 import { TicketExitList } from "@/components/TicketExitList";
-import { useUpgradePaused } from "@/components/UpgradePause";
+import { useNextLayout, useUpgradePaused } from "@/components/UpgradePause";
+import { FillLimitNotice } from "@/components/FillLimitNotice";
+import {
+  fillableSize,
+  fillLimitRest,
+  MAKERS_PER_ORDER,
+  restPrefill,
+  type RestPrefill,
+} from "@/lib/trading/fillLimit";
 import { MOVING_PAUSED } from "@/lib/rollup/layout";
 import {
   addExitRow,
@@ -263,7 +283,7 @@ export function OrderEntry({
   limits,
   limitsState = "ready",
   exposureUnreadable = false,
-  otherOpenPositions = false,
+  otherCrossPositions = false,
   tradingPaused = false,
   viewOnly = false,
   onLimitLineChange,
@@ -367,8 +387,8 @@ export function OrderEntry({
   limitsState?: LimitsState;
   /** The account holds exposure in a market this terminal cannot read: orders that could add risk are off. */
   exposureUnreadable?: boolean;
-  /** The account holds an open position in another market: its liquidation price depends on that position too. */
-  otherOpenPositions?: boolean;
+  /** The account holds a cross position in another market: a cross order's liquidation price depends on that position too. Isolated positions never touch it. */
+  otherCrossPositions?: boolean;
   /** The market maker has no quotes up: only an order that can rest is accepted, and the ticket says so. Null when trading is not known to be paused. */
   tradingPaused?: boolean;
   /** The market is listed and charted here but cannot be traded through this terminal: no order is sent, and the ticket says so. */
@@ -377,6 +397,7 @@ export function OrderEntry({
   const mainnet = isMainnetBuild();
   const testCopy = mainnet ? null : TEST_ONLY_COPY;
   const upgradePaused = useUpgradePaused();
+  const nextLayout = useNextLayout();
   const isPerp = market?.kind === "perp";
   const [side, setSide] = useState<Side>("buy");
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
@@ -413,6 +434,10 @@ export function OrderEntry({
   const [frozenExits, setFrozenExits] = useState<Record<TriggerKind, string | null> | null>(null);
   const [frozenCarried, setFrozenCarried] = useState<SendableExit[] | null>(null);
   const [exitNotes, setExitNotes] = useState<string[]>([]);
+  const [restToSend, setRestToSend] = useState<{
+    ended: { filled: string; rest: string };
+    prefill: RestPrefill;
+  } | null>(null);
   const submittingRef = useRef(false);
   const amountInputRef = useRef<HTMLInputElement>(null);
   const priceInputRef = useRef<HTMLInputElement>(null);
@@ -559,6 +584,28 @@ export function OrderEntry({
     };
   }, [market, position, openOrders]);
 
+  // An order on an isolated market draws on that market's own margin, never
+  // on the account's shared available figure; a cross order the reverse.
+  const { backing, flatCash } = useMemo(() => {
+    const perpMarket = isPerp ? market : undefined;
+    const ownCash = perpMarket ? (margin.marketMargin(perpMarket.id)?.bucketMargin ?? null) : null;
+    const marginOf = perpMarket ? marginLookup(margin, () => perpMarket) : ALL_CROSS;
+    return {
+      flatCash: ownCash,
+      backing: orderBacking({
+        margin: marginOf(perpMarket?.id ?? ""),
+        flatCash: ownCash,
+        exposure,
+        mark: freshMarkPrice(mark, now),
+        imBps: limits?.imBps,
+        maxLeverage: market?.maxLeverage ?? 0,
+        account: { available: availableQuote, unknown: availableUnknown },
+      }),
+    };
+  }, [isPerp, market, margin, exposure, mark, now, limits, availableQuote, availableUnknown]);
+  const ownMarginBacks = backing.source === "ownMargin";
+  const backingAvailable = backing.available;
+
   const sizeRoom =
     exposure && limits && !reduceOnly
       ? positionRoom({
@@ -574,7 +621,7 @@ export function OrderEntry({
     if (!market || !referencePrice) return "0.00";
     if (isSpotSell) return maxSpotSellAmount(availableBase, referencePrice);
     return maxAmount({
-      available: availableQuote,
+      available: backingAvailable,
       leverage: effectiveLeverage,
       // The venue's margin requirement is always the market's fixed ratio
       // (maxLeverage); the slider only sizes the position, see `orderFunds`.
@@ -590,7 +637,7 @@ export function OrderEntry({
     referencePrice,
     isSpotSell,
     availableBase,
-    availableQuote,
+    backingAvailable,
     effectiveLeverage,
     priceText,
     limits,
@@ -660,7 +707,7 @@ export function OrderEntry({
         price: priceText,
         markPrice,
         maxLeverage: market.maxLeverage,
-        availableQuote,
+        availableQuote: backingAvailable,
         availableBase,
         exposure,
         reduceOnly: isPerp && reduceOnly,
@@ -676,7 +723,7 @@ export function OrderEntry({
     markPrice,
     quantityText,
     side,
-    availableQuote,
+    backingAvailable,
     availableBase,
     exposure,
     isPerp,
@@ -734,7 +781,7 @@ export function OrderEntry({
 
   const leftAvailable =
     funds && !funds.shortfall && !isSpotSell
-      ? fromFixedPoint(toFixedPoint(availableQuote) - funds.requiredQuote, 2)
+      ? fromFixedPoint(toFixedPoint(backingAvailable) - funds.requiredQuote, 2)
       : null;
 
   const priceNumber = Number(priceText);
@@ -774,21 +821,26 @@ export function OrderEntry({
             ]
           : []),
         ...(leftAvailable !== null
-          ? [{ label: "Left available", value: money(leftAvailable) }]
+          ? [{ label: backingLeftLabel(backing), value: money(leftAvailable) }]
           : []),
       ]
     : null;
 
   const noOtherPosition = !position || Number(position.size) === 0;
-  const accountHoldsOthers = otherOpenPositions || exposureUnreadable;
+  const liquidationBacking: LiquidationBacking = ownMarginBacks
+    ? { kind: "ownMargin", cash: flatCash }
+    : {
+        kind: "account",
+        collateral: collateral ? collateral.total : availableQuote,
+        otherCrossPositions: otherCrossPositions || exposureUnreadable,
+      };
   const liquidation =
-    isPerp && noOtherPosition && !reduceOnly && !availableUnknown && quantityText.trim()
+    isPerp && noOtherPosition && !reduceOnly && !backing.unknown && quantityText.trim()
       ? estimateTicketLiquidation({
-          otherOpenPositions: accountHoldsOthers,
+          backing: liquidationBacking,
           side,
           quantity: quantityText,
           entryPrice: referencePrice,
-          collateral: collateral ? collateral.total : availableQuote,
           priceDecimals: shownDecimals,
           takerFeeBps: limits?.takerFeeBps,
           maintenanceBps: limits?.mmBps,
@@ -798,8 +850,7 @@ export function OrderEntry({
   const exitsOffered = !!market && isPerp && !!applyExits && !reduceOnly && noOtherPosition;
   const exitListMode = allowsExitList(exitCapability);
   const exitsEntry = referencePrice.trim() ? referencePrice : null;
-  const exitsCollateral =
-    availableUnknown || accountHoldsOthers ? null : collateral ? collateral.total : availableQuote;
+  const exitsCollateral = backing.unknown ? null : liquidationCollateral(liquidationBacking);
   const exitsView =
     market && exitsOffered && !exitListMode
       ? ticketExitsView({
@@ -862,7 +913,8 @@ export function OrderEntry({
     quantityOverride === null &&
     amountValue !== null &&
     !perpFundsCovered &&
-    amountValue > (isSpotSell ? fixedPointOrZero(maxAmountText) : fixedPointOrZero(availableQuote));
+    amountValue >
+      (isSpotSell ? fixedPointOrZero(maxAmountText) : fixedPointOrZero(backingAvailable));
   const amountTooSmall =
     quantityOverride === null && amountValue !== null && derivedQuantity === "";
   const minimumSizeText =
@@ -908,7 +960,7 @@ export function OrderEntry({
         })
       : null;
   const availableBlocks = unknownCollateralBlocks({
-    availableUnknown,
+    availableUnknown: backing.unknown,
     isPerp,
     reduceOnly,
     reduceOnlyGrows: funds?.reduceOnlyGrows,
@@ -925,14 +977,19 @@ export function OrderEntry({
         markPrice: freshMarkPrice(mark, now),
         priceDecimals: shownDecimals,
         quoteDecimals: QUOTE_DISPLAY_DECIMALS,
+        makersPerOrder: nextLayout ? MAKERS_PER_ORDER : null,
       });
+  const fillable =
+    sizePrice && market ? fillableSize(sizePrice, fixedPointOrZero(market.lotSize)) : null;
   const accountUnknown = hasWallet && (!!accountError || !accountLoaded);
+  const ownMarginFunded = ownMarginBacks && fixedPointOrZero(backingAvailable) > 0n;
   const noFunds =
     hasWallet &&
     !accountUnknown &&
     !availableUnknown &&
     Number(availableQuote) <= 0 &&
     !(isSpotSell && Number(availableBase) > 0) &&
+    !ownMarginFunded &&
     !closesOpenPosition;
   const depositOffered = noFunds && !testCopy && onRequestDeposit !== null;
 
@@ -987,6 +1044,7 @@ export function OrderEntry({
     if (limitsBlock) return limitsGateText(limitsBlock);
     if (pausedBlock) return pausedReason;
     if (availableBlocks) {
+      if (ownMarginBacks) return backingUnknownText;
       return exposureUnreadable
         ? UNREADABLE_EXPOSURE_ORDERS_NOTICE
         : "Available collateral is unavailable until the price updates.";
@@ -1000,8 +1058,8 @@ export function OrderEntry({
     if (exitError) return EXIT_ERROR_REASON;
     if (staleBlock) return "Market data is too old. Wait for a fresh mark.";
     if (closingOnlyBlock) return CLOSING_ONLY_NOTICE;
-    if (amountOverAvailable) return "Your amount is more than your available balance.";
-    if (unaffordable) return "Your available balance no longer covers this order.";
+    if (amountOverAvailable) return backingConfirmText(backing.source, "over");
+    if (unaffordable) return backingConfirmText(backing.source, "short");
     if (placeOrderPending) return "An order is still being checked with the venue.";
     return canSubmit ? null : "This order cannot be placed right now.";
   })();
@@ -1021,6 +1079,7 @@ export function OrderEntry({
     }
     if (pausedBlock) return { text: pausedReason, tone: "warning", code: "paused" };
     if (availableBlocks) {
+      if (ownMarginBacks) return { text: backingUnknownText, tone: "warning", code: null };
       return exposureUnreadable
         ? { text: UNREADABLE_EXPOSURE_ORDERS_NOTICE, tone: "warning", code: "exposure_unreadable" }
         : null;
@@ -1068,7 +1127,7 @@ export function OrderEntry({
       return {
         text: isSpotSell
           ? `You hold ${formatDecimal(availableBase, sizeDecimals)} ${baseName}`
-          : `More than your available ${money(availableQuote)}`,
+          : backingOverAmountText(backing, money),
         tone: "error",
         code: "over_available",
       };
@@ -1098,7 +1157,13 @@ export function OrderEntry({
         text:
           shortfall.asset === "base"
             ? `You hold ${formatDecimal(shortfall.available, sizeDecimals)} ${baseName}; this sells ${formatDecimal(shortfall.needed, sizeDecimals)}`
-            : `Needs up to ${money(shortfall.needed)} for margin and fees, you have ${money(shortfall.available)}. Lower the amount or leverage`,
+            : backingShortfallText({
+                needed: shortfall.needed,
+                available: shortfall.available,
+                source: backing.source,
+                holdsPosition: holdsOpenPosition,
+                money,
+              }),
         tone: "error",
         code: "short_of_funds",
       };
@@ -1372,7 +1437,9 @@ export function OrderEntry({
       limitsForOrder(order.draft.size, order.draft.reduceOnly),
     );
     const marginExpired = unknownCollateralBlocks({
-      availableUnknown: isPerp && isAvailableUnknown(collateral, clockNow(now)),
+      availableUnknown: ownMarginBacks
+        ? backing.unknown
+        : isPerp && isAvailableUnknown(collateral, clockNow(now)),
       isPerp,
       reduceOnly: order.draft.reduceOnly === true,
       reduceOnlyGrows: funds?.reduceOnlyGrows,
@@ -1390,6 +1457,7 @@ export function OrderEntry({
     submittingRef.current = true;
     setSubmitting(true);
     setSubmitError(null);
+    setRestToSend(null);
     const { draft: submitted, descriptor } = order;
     try {
       track("order_submitted", { type: submitted.type });
@@ -1400,6 +1468,10 @@ export function OrderEntry({
       );
       track("order_result", { result: outcome.result.status });
       onOrderPlaced(outcome, descriptor);
+      void settledPlaceResult(outcome.result).then((settled) => {
+        const ended = fillLimitRest(settled);
+        setRestToSend(ended && { ended, prefill: restPrefill(submitted, ended.rest) });
+      });
       if (outcome.result.status !== "rejected") {
         setAmountText("");
         setQuantityOverride(null);
@@ -1424,6 +1496,16 @@ export function OrderEntry({
       submittingRef.current = false;
       setSubmitting(false);
     }
+  }
+
+  function fillInRest(prefill: RestPrefill) {
+    setOrderType(prefill.type);
+    setSide(prefill.side);
+    setQuantityOverride(prefill.size);
+    setAmountText("");
+    setPriceOverride(prefill.price);
+    setReduceOnly(prefill.reduceOnly);
+    setRestToSend(null);
   }
 
   function focusFirstInvalid() {
@@ -1611,17 +1693,19 @@ export function OrderEntry({
     primaryClass = btnGhost;
   }
 
-  const fundsMissing = noFunds || availableUnknown || accountUnknown || !hasWallet;
+  const fundsMissing = noFunds || backing.unknown || accountUnknown || !hasWallet;
   const percentDisabled = fundsMissing || fixedPointOrZero(maxAmountText) <= 0n;
   const availableText = isSpotSell
     ? `Available ${formatDecimal(availableBase, sizeDecimals)} ${baseName}`
-    : availableUnknown && collateral
-      ? availableLabel(collateral, money, now)
-      : confirmingFund && collateral !== undefined && Number(availableQuote) <= 0
-        ? "Confirming on chain…"
-        : grantAlreadyUsed
-          ? `Grant used · ${money(availableQuote)} available`
-          : `Available ${money(availableQuote)}`;
+    : ownMarginBacks
+      ? backingAvailableText(backing, money)
+      : availableUnknown && collateral
+        ? availableLabel(collateral, money, now)
+        : confirmingFund && collateral !== undefined && Number(availableQuote) <= 0
+          ? "Confirming on chain…"
+          : grantAlreadyUsed
+            ? `Grant used · ${money(availableQuote)} available`
+            : `Available ${money(availableQuote)}`;
 
   return (
     <div
@@ -1981,6 +2065,15 @@ export function OrderEntry({
               sizeDecimals={sizeDecimals}
               detailsOpen={sizePriceDetailsOpen}
               onDetailsOpenChange={setSizePriceDetailsOpen}
+              fillableSize={fillable}
+              onUseFillable={
+                fillable === null
+                  ? undefined
+                  : () => {
+                      setQuantityOverride(fromFixedPoint(fillable, sizeDecimals));
+                      setAmountText("");
+                    }
+              }
             />
           )
         }
@@ -2022,6 +2115,14 @@ export function OrderEntry({
             {note}
           </p>
         ))}
+        {restToSend && (
+          <FillLimitNotice
+            ended={restToSend.ended}
+            baseName={baseName}
+            sizeDecimals={sizeDecimals}
+            onSendRest={() => fillInRest(restToSend.prefill)}
+          />
+        )}
         {submitError && (
           <p role="alert" className="text-danger text-center text-[13px]">
             {submitError}

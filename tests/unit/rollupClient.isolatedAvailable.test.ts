@@ -1,8 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { View } from "@/lib/rollup/sdk";
+import { NEXT_GATE } from "@/lib/rollup/sdkNext";
 import type { MarketInfo } from "@/lib/market-data/types";
-import { NEXT_WALLET, nextRead, nextSetup } from "./support/nextLayoutFixtures";
+import { chainMarginAdapter } from "@/lib/trading/chainAdapters";
+import { crossPositions, marginLookup } from "@/lib/trading/positionRisk";
+import { ALL_GATES, NEXT_WALLET, nextRead, nextSetup } from "./support/nextLayoutFixtures";
 import { deploymentMarket, PERP_MARKET, USDC } from "./support/rollupFixtures";
+
+const NO_CALLS = {
+  setMarginMode: async () => ({ ok: true as const }),
+  moveIsolatedMargin: async () => ({ ok: true as const }),
+};
 
 const ETH_MARKET: MarketInfo = { ...PERP_MARKET, id: "NETH-PERP", base: "ETH" };
 
@@ -36,8 +44,8 @@ function seatView(): View {
   } as unknown as View;
 }
 
-/** The collateral as the account reads it with SOL and ETH at these marks, ETH held in isolated margin with 400 of its own unless `isolatedMask` says otherwise. */
-async function collateralAt(sol: string, eth: string, isolatedMask = 0b10) {
+/** The account as it reads with SOL and ETH at these marks, ETH held in isolated margin with 400 of its own unless `isolatedMask` says otherwise. */
+async function accountAt(sol: string, eth: string, isolatedMask = 0b10, gates = ALL_GATES) {
   const view = seatView();
   const markedAt = Date.now();
   const settings: Record<string, MarketInfo> = {
@@ -46,6 +54,7 @@ async function collateralAt(sol: string, eth: string, isolatedMask = 0b10) {
   };
   const { rollup, session } = nextSetup({
     view: () => view,
+    gates,
     marketSettings: (id) => settings[id],
     next: {
       readView: async () =>
@@ -66,7 +75,13 @@ async function collateralAt(sol: string, eth: string, isolatedMask = 0b10) {
     [0, 500],
     [1, 500],
   ]);
-  return (await rollup.fetchState(NEXT_WALLET)).collateral;
+  const state = await rollup.fetchState(NEXT_WALLET);
+  const chain = await rollup.chainMarkets(NEXT_WALLET);
+  return { state, chain, settings };
+}
+
+async function collateralAt(sol: string, eth: string, isolatedMask = 0b10) {
+  return (await accountAt(sol, eth, isolatedMask)).state.collateral;
 }
 
 describe("the collateral available beside an isolated position", () => {
@@ -95,6 +110,18 @@ describe("the collateral available beside an isolated position", () => {
       available: "190.000000",
       transferable: "190.000000",
     });
+  });
+
+  it("leaves out exactly the positions the cards show isolated, with the switch on or off", async () => {
+    for (const gates of [ALL_GATES, ALL_GATES & ~NEXT_GATE.isolatedMargin]) {
+      const { state, chain, settings } = await accountAt("110", "2200", 0b10, gates);
+      expect(state.collateral?.available).toBe("190.000000");
+      const adapter = chainMarginAdapter(chain, state, NO_CALLS);
+      const marginOf = marginLookup(adapter, (id) => settings[id]);
+      const cross = crossPositions(Object.values(state.positions), marginOf);
+      expect(cross.map((position) => position.market)).toEqual([PERP_MARKET.id]);
+      expect(marginOf(ETH_MARKET.id).mode).toBe("isolated");
+    }
   });
 
   it("counts both positions while both are cross", async () => {

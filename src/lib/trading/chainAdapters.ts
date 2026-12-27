@@ -31,8 +31,10 @@ export interface MarginCalls {
 
 /**
  * Margin modes and funding from what the account and the exchange's markets
- * were last read as. Funding shows wherever a market states it; margin modes
- * only where the exchange has them switched on.
+ * were last read as. Funding shows wherever a market states it. A market the
+ * seat holds isolated always shows as isolated, since the program and the
+ * available figure both count it so; a cross market offers the switch only
+ * where the exchange has margin modes switched on.
  */
 export function chainMarginAdapter(
   chain: ChainMarkets | null,
@@ -42,9 +44,15 @@ export function chainMarginAdapter(
   >,
   calls: MarginCalls,
 ): MarginAdapter {
-  if (!chain) return MARGIN_NOT_AVAILABLE;
-  const modeOf = (market: string) =>
-    chain.isolatedMargin ? (state.marginModes?.[market] ?? null) : null;
+  const switchable = chain?.isolatedMargin ?? false;
+  const modeOf = (market: string) => {
+    const read = state.marginModes?.[market] ?? null;
+    return read && (switchable || read.mode === "isolated") ? read : null;
+  };
+  const anyIsolated = Object.values(state.marginModes ?? {}).some(
+    (read) => read.mode === "isolated",
+  );
+  if (!chain && !anyIsolated) return MARGIN_NOT_AVAILABLE;
   return {
     marketMargin: (market) => {
       const read = modeOf(market);
@@ -55,6 +63,7 @@ export function chainMarginAdapter(
         hasRestingOrder: state.openOrders.some((order) => order.market === market),
         hasExit: (state.exitsHeld?.[market] ?? 0) > 0,
         freeDirectSlots: state.freeDirectSlots ?? 0,
+        bucketMargin: read.bucketMargin,
       };
     },
     position: (market) => {
@@ -71,7 +80,7 @@ export function chainMarginAdapter(
         maintenanceBps: position.maintenanceMarginBps,
       };
     },
-    funding: (market) => chain.markets[market]?.funding ?? null,
+    funding: (market) => chain?.markets[market]?.funding ?? null,
     setMarginMode: (market, mode) => calls.setMarginMode(market, mode),
     addMargin: (market, amount) => calls.moveIsolatedMargin(market, amount),
     removeMargin: (market, amount) => calls.moveIsolatedMargin(market, `-${amount}`),

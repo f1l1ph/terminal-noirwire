@@ -1,4 +1,7 @@
+import type { PriceCurve } from "@/lib/market-data/curve";
 import type { MarketInfo } from "@/lib/market-data/types";
+import { toFixedPoint } from "@/lib/trading/decimal";
+import { FILL_LIMIT_REASON } from "@/lib/trading/fillLimit";
 import type {
   AdapterResult,
   IsolatedPositionState,
@@ -7,22 +10,31 @@ import type {
   MarketMarginState,
 } from "@/lib/trading/marginAdapter";
 import type { MarketSessionState, SessionAdapter } from "@/lib/trading/sessionAdapter";
-import type { Balance, MarketLimits, OpenOrder, Position } from "@/lib/trading/types";
+import type {
+  Balance,
+  MarketLimits,
+  OpenOrder,
+  PlaceOrderResult,
+  Position,
+} from "@/lib/trading/types";
 
 export type NextScenario =
   | "closed"
   | "isolated"
+  | "besideIsolated"
   | "exits"
   | "edit"
   | "moving"
   | "upgraded"
   | "empty"
   | "refusals"
-  | "ticket";
+  | "ticket"
+  | "fillLimit";
 
 export const NEXT_SCENARIOS: readonly NextScenario[] = [
   "closed",
   "isolated",
+  "besideIsolated",
   "exits",
   "edit",
   "moving",
@@ -30,6 +42,7 @@ export const NEXT_SCENARIOS: readonly NextScenario[] = [
   "empty",
   "refusals",
   "ticket",
+  "fillLimit",
 ];
 
 /** Saturday 2026-12-26, 14:00 UTC: crypto trades, stocks, the index and the metals are shut for the weekend. */
@@ -298,6 +311,10 @@ export interface ScenarioData {
   isolated: Record<string, IsolatedPositionState>;
   /** Orders still resting, none unless named. */
   openOrders?: OpenOrder[];
+  /** The market maker's shown prices on the selected market, none unless named. */
+  priceCurve?: PriceCurve;
+  /** What an order sent from the ticket comes to; the ticket sends nothing unless named. */
+  placed?: PlaceOrderResult;
 }
 
 const FREE_CROSS: MarketMarginState = {
@@ -342,6 +359,46 @@ const SOL_ISOLATED = held("NSOL-PERP", "40.000", "187.00", 500);
 const ETH_ISOLATED = held("NETH-PERP", "-1.50000", "3450.00", 500);
 const SOL_WITH_EXITS = held("NSOL-PERP", "3.000", "180.20", 500);
 
+const isolatedHolding = (hasExit = false): MarketMarginState => ({
+  ...crossHolding(hasExit),
+  mode: "isolated",
+  freeDirectSlots: 1,
+});
+
+/** HYPE in isolated margin with 250 of its own and no position yet: an order there draws on those 250 alone. */
+const HYPE_ISOLATED_FLAT: MarketMarginState = {
+  ...FREE_CROSS,
+  mode: "isolated",
+  freeDirectSlots: 1,
+  bucketMargin: "250",
+};
+
+/** Ten asks of one SOL each, from 183.20 up by 0.10, and ten bids below: more than one order fills against. */
+const TEN_DEEP: PriceCurve = {
+  sequence: 1,
+  referencePrice: toFixedPoint("183.10"),
+  reason: null,
+  asks: Array.from({ length: 10 }, (_, index) => ({
+    price: toFixedPoint((183.2 + index / 10).toFixed(2)),
+    size: toFixedPoint("1"),
+  })),
+  bids: Array.from({ length: 10 }, (_, index) => ({
+    price: toFixedPoint((183.0 - index / 10).toFixed(2)),
+    size: toFixedPoint("1"),
+  })),
+};
+
+/** An order that stopped at the most resting orders one order fills against. */
+const ENDED_AT_FILL_LIMIT: PlaceOrderResult = {
+  orderId: "",
+  tag: "",
+  status: "partiallyFilled",
+  filledSize: "8.000",
+  remainingSize: "2.500",
+  reason: FILL_LIMIT_REASON,
+  endedAtFillLimit: true,
+};
+
 const SCENARIOS: Record<NextScenario, ScenarioData> = {
   closed: {
     selected: "NNVDA-PERP",
@@ -355,7 +412,22 @@ const SCENARIOS: Record<NextScenario, ScenarioData> = {
     positions: [SOL_ISOLATED, ETH_ISOLATED, BTC_SMALL, HYPE_LONG],
     collateral: funded("54000.00", BESIDE_ISOLATED_AVAILABLE),
     marginStates: {
-      "NSOL-PERP": { ...crossHolding(true), mode: "isolated", freeDirectSlots: 1 },
+      "NSOL-PERP": isolatedHolding(true),
+      "NETH-PERP": isolatedHolding(),
+    },
+    isolated: {
+      "NSOL-PERP": isolatedOf(SOL_ISOLATED, "540"),
+      "NETH-PERP": isolatedOf(ETH_ISOLATED, "900"),
+    },
+  },
+  besideIsolated: {
+    selected: "NBTC-PERP",
+    positions: [SOL_ISOLATED, ETH_ISOLATED],
+    collateral: funded("54000.00", "54000.00"),
+    marginStates: {
+      "NSOL-PERP": isolatedHolding(),
+      "NETH-PERP": isolatedHolding(),
+      "NHYPE-PERP": HYPE_ISOLATED_FLAT,
     },
     isolated: {
       "NSOL-PERP": isolatedOf(SOL_ISOLATED, "540"),
@@ -424,6 +496,15 @@ const SCENARIOS: Record<NextScenario, ScenarioData> = {
     collateral: funded("2400.00", "2400.00"),
     marginStates: {},
     isolated: {},
+  },
+  fillLimit: {
+    selected: "NSOL-PERP",
+    positions: [],
+    collateral: funded("2400.00", "2400.00"),
+    marginStates: {},
+    isolated: {},
+    priceCurve: TEN_DEEP,
+    placed: ENDED_AT_FILL_LIMIT,
   },
 };
 

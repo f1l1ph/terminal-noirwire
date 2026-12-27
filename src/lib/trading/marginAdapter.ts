@@ -20,6 +20,8 @@ export interface MarketMarginState {
   hasExit: boolean;
   /** How many of the account's four direct slots are free; an isolated market needs one. */
   freeDirectSlots: number;
+  /** Margin set aside for this market alone while it is isolated, in quote units. Null or absent while not read. */
+  bucketMargin?: string | null;
 }
 
 /** One position's margin as the account holds it. */

@@ -21,6 +21,11 @@ export function useUpgradePaused(): boolean {
   return useContext(LayoutContext) === "moving";
 }
 
+/** True while the exchange runs the next layout, whose own trading rules then apply. */
+export function useNextLayout(): boolean {
+  return useContext(LayoutContext) === "next";
+}
+
 /** The one line a panel shows while its controls are off for the upgrade; nothing otherwise. */
 export function UpgradePausedLine({ className = "" }: { className?: string }) {
   if (!useUpgradePaused()) return null;

@@ -1,4 +1,5 @@
 import { formatDuration } from "../format";
+import { FILL_LIMIT_NOTHING_REASON, FILL_LIMIT_REASON } from "../trading/fillLimit";
 import type {
   CancelResult,
   OrderStatus,
@@ -182,7 +183,19 @@ function ranToResult(
     reason: [reason, landedLateNote].filter(Boolean).join(" ") || null,
     sentAtMs: timing.sentAt,
     resultAtMs: timing.resultAt,
+    ...(endedAtFillLimit(result, market) ? { endedAtFillLimit: true } : {}),
   };
+}
+
+function endedAtFillLimit(result: OrderResult, market: RefusalContext): boolean {
+  return (
+    market.makerLimit === true && result.status === RESULT_STATUS_CODE.remainderCancelledStepLimit
+  );
+}
+
+function stepLimitReason(filledAny: boolean, market: RefusalContext): string {
+  if (market.makerLimit) return filledAny ? FILL_LIMIT_REASON : FILL_LIMIT_NOTHING_REASON;
+  return `${nothingFilledLead(filledAny)}The remainder was cancelled: this order crossed the venue's per-order fill limit.`;
 }
 
 /**
@@ -358,7 +371,7 @@ function describeStatus(
     case RESULT_STATUS_CODE.remainderCancelledStepLimit:
       return {
         status: filledAny ? "partiallyFilled" : "cancelled",
-        reason: `${nothingFilledLead(filledAny)}The remainder was cancelled: this order crossed the venue's per-order fill limit.`,
+        reason: stepLimitReason(filledAny, market),
       };
     case RESULT_STATUS_CODE.remainderCancelledBookFull:
       return {

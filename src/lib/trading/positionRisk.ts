@@ -61,6 +61,15 @@ export function crossPositions(positions: Position[], marginOf: MarginLookup): P
   );
 }
 
+/** Whether a cross position on another market than `market` shares the account's collateral. */
+export function otherCrossPositionsBeside(
+  market: string,
+  positions: Position[],
+  marginOf: MarginLookup,
+): boolean {
+  return crossPositions(positions, marginOf).some((position) => position.market !== market);
+}
+
 function markOrNull(price: string | null): bigint | null {
   if (price === null) return null;
   try {

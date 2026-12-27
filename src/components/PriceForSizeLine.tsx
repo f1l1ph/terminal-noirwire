@@ -3,6 +3,7 @@
 import { useId } from "react";
 import { formatFixedPoint, formatMoney } from "@/lib/format";
 import { fromFixedPoint } from "@/lib/trading/decimal";
+import { FILL_LIMIT_LINE } from "@/lib/trading/fillLimit";
 import {
   QUOTE_DISPLAY_DECIMALS,
   bpsAsPercent,
@@ -59,6 +60,9 @@ function headline(result: TicketSizePrice, side: Side, quantity: bigint, units: 
       ? `At the shown prices only ${of(estimate.filledBase)} would fill now.`
       : `At the shown prices it would fill now in full, at about ${priceText(estimate.averagePrice, units)} per ${units.baseName}.`;
   }
+  if (result.cutByFillLimit) {
+    return `Only ${of(estimate.filledBase)} can fill in one order at the shown prices.`;
+  }
   if (result.fill === "partial") {
     return result.cutByPrice
       ? `Only ${of(estimate.filledBase)} fits inside your worst price at the shown prices.`
@@ -70,6 +74,7 @@ function headline(result: TicketSizePrice, side: Side, quantity: bigint, units: 
 }
 
 function uncoveredLabel(result: TicketSizePrice): string {
+  if (result.cutByFillLimit) return "Not filling in this order";
   if (result.orderType === "limit") return "Not filling now";
   return result.cutByPrice ? "Outside your worst price" : "Without a shown price";
 }
@@ -140,6 +145,8 @@ export function PriceForSizeLine({
   sizeDecimals,
   detailsOpen: open,
   onDetailsOpenChange,
+  fillableSize = null,
+  onUseFillable,
 }: {
   result: TicketSizePrice;
   side: Side;
@@ -147,6 +154,10 @@ export function PriceForSizeLine({
   quantity: bigint;
   detailsOpen: boolean;
   onDetailsOpenChange: (open: boolean) => void;
+  /** The size one order can fill, in base units, where the limit on resting orders cut the ticket's size (`fillableSize`). */
+  fillableSize?: bigint | null;
+  /** Puts that size in the ticket; no tap is offered without it. */
+  onUseFillable?: () => void;
 } & Units) {
   const detailsId = useId();
   const units = { baseName, quoteUnit, priceDecimals, sizeDecimals };
@@ -154,6 +165,20 @@ export function PriceForSizeLine({
   return (
     <div className="flex flex-col gap-1" aria-label="Price for your size" role="group">
       <p className="tnum text-ink text-[13px]">{headline(result, side, quantity, units)}</p>
+      {result.cutByFillLimit && (
+        <div className="flex items-baseline justify-between gap-2">
+          <p className="text-warning text-[12px]">{FILL_LIMIT_LINE}</p>
+          {fillableSize !== null && onUseFillable && (
+            <button
+              type="button"
+              className="text-ink hover:text-ink-strong tnum shrink-0 text-[12px] underline"
+              onClick={onUseFillable}
+            >
+              {`Use ${sizeText(fillableSize, units)} ${baseName}`}
+            </button>
+          )}
+        </div>
+      )}
       <div className="flex items-baseline justify-between gap-2">
         <p className="text-faint text-[11px]">{SHOWN_PRICES_SOURCE}</p>
         {estimate && (

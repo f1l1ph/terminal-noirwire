@@ -95,11 +95,25 @@ describe("the account's margin as the next layout's view states it", () => {
     expect(state.exposureUnreadable).toBe(true);
   });
 
-  it("names no margin mode while the program has margin modes switched off", async () => {
-    const { rollup } = nextSetup({
-      view: () => nextView(2_000n),
-      gates: ALL_GATES & ~NEXT_GATE.isolatedMargin,
+  it("names each market's mode by the stored byte while the program has margin modes switched off", async () => {
+    const view = nextView(2_000n);
+    const switchedOff = ALL_GATES & ~NEXT_GATE.isolatedMargin;
+    const cross = nextSetup({ view: () => view, gates: switchedOff });
+    expect((await cross.rollup.fetchState(NEXT_WALLET)).marginModes?.["NSOL-PERP"]).toEqual({
+      mode: "cross",
+      bucketMargin: null,
     });
-    expect((await rollup.fetchState(NEXT_WALLET)).marginModes).toBeUndefined();
+    const isolated = nextSetup({
+      view: () => view,
+      gates: switchedOff,
+      next: {
+        readView: async () =>
+          nextRead(view, { isolatedMask: 1, bucketCash: { marketId: 0, cash: 25n * USDC } }),
+      },
+    });
+    expect((await isolated.rollup.fetchState(NEXT_WALLET)).marginModes?.["NSOL-PERP"]).toEqual({
+      mode: "isolated",
+      bucketMargin: "25.000000",
+    });
   });
 });

@@ -16,6 +16,8 @@ export interface TicketSizePrice {
   fill: "full" | "partial" | "none";
   /** True when shown prices beyond the order's own price were left out and the size is not all covered: what does not fit stops at that price, not at the end of the shown prices. */
   cutByPrice: boolean;
+  /** True when the walk stopped at the most resting orders one order fills against while more shown prices were inside the order's own price: what does not fit would not fill in this order. */
+  cutByFillLimit: boolean;
   /** Null when no shown price is inside the order's own price. */
   estimate: PriceForSize | null;
 }
@@ -36,6 +38,8 @@ export function ticketSizePrice(input: {
   markPrice?: bigint | null;
   priceDecimals: number;
   quoteDecimals: number;
+  /** The most resting orders one order fills against, where the exchange has such a limit; each shown price is counted as one. */
+  makersPerOrder?: number | null;
 }): TicketSizePrice | null {
   const { curve, side, orderType, quantity, limitPrice, markPrice } = input;
   if (!curve || quantity === null || quantity <= 0n) return null;
@@ -43,22 +47,29 @@ export function ticketSizePrice(input: {
   if (shown.length === 0) return null;
   const limit = limitPrice !== null && limitPrice > 0n ? limitPrice : null;
   if (orderType === "limit" && limit === null) return null;
-  const leftOut = levelsFor(curve, side, limit).length < shown.length;
+  const inside = levelsFor(curve, side, limit).length;
+  const leftOut = inside < shown.length;
+  const makers = input.makersPerOrder ?? null;
+  const capped = makers !== null && inside > makers;
   const estimate = priceForSize({
     curve,
     side,
     size: { unit: "base", amount: quantity },
     limitPrice: limit,
+    maxLevels: makers,
     markPrice,
     priceDecimals: input.priceDecimals,
     quoteDecimals: input.quoteDecimals,
   });
-  if (!estimate) return { orderType, fill: "none", cutByPrice: leftOut, estimate: null };
+  if (!estimate) {
+    return { orderType, fill: "none", cutByPrice: leftOut, cutByFillLimit: false, estimate: null };
+  }
   const partial = estimate.uncovered > 0n;
   return {
     orderType,
     fill: partial ? "partial" : "full",
-    cutByPrice: partial && leftOut,
+    cutByPrice: partial && leftOut && !capped,
+    cutByFillLimit: partial && capped,
     estimate,
   };
 }

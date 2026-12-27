@@ -103,8 +103,34 @@ describe("the session adapter over the exchange's own markets", () => {
 });
 
 describe("the margin adapter over the account and the exchange's markets", () => {
-  it("is not available until the markets are read", () => {
-    expect(chainMarginAdapter(null, state(), NO_CALLS)).toBe(MARGIN_NOT_AVAILABLE);
+  it("is not available until the markets are read, while every market is cross", () => {
+    const cross = state({ marginModes: { "NSOL-PERP": { mode: "cross", bucketMargin: null } } });
+    expect(chainMarginAdapter(null, cross, NO_CALLS)).toBe(MARGIN_NOT_AVAILABLE);
+  });
+
+  it("names a market held isolated before the markets are read, as the available figure counts it", () => {
+    const adapter = chainMarginAdapter(null, state(), NO_CALLS);
+    expect(adapter.marketMargin("NSOL-PERP")?.mode).toBe("isolated");
+    expect(adapter.position("NSOL-PERP")?.bucketMargin).toBe("25.000000");
+    expect(adapter.funding("NSOL-PERP")).toBeNull();
+  });
+
+  it("names a market held isolated while the exchange has margin modes switched off, and offers no switch on a cross one", () => {
+    const off = { ...chain(), isolatedMargin: false };
+    const adapter = chainMarginAdapter(off, state(), NO_CALLS);
+    expect(adapter.marketMargin("NSOL-PERP")?.mode).toBe("isolated");
+    expect(adapter.position("NSOL-PERP")?.mode).toBe("isolated");
+    const cross = state({ marginModes: { "NSOL-PERP": { mode: "cross", bucketMargin: null } } });
+    expect(chainMarginAdapter(off, cross, NO_CALLS).marketMargin("NSOL-PERP")).toBeNull();
+  });
+
+  it("gives a flat isolated market's own margin cash with its mode", () => {
+    const flat = state({ positions: {} });
+    expect(chainMarginAdapter(chain(), flat, NO_CALLS).marketMargin("NSOL-PERP")).toMatchObject({
+      mode: "isolated",
+      holdsPosition: false,
+      bucketMargin: "25.000000",
+    });
   });
 
   it("gives the market's funding from its extension", () => {
@@ -126,6 +152,7 @@ describe("the margin adapter over the account and the exchange's markets", () =>
       hasRestingOrder: true,
       hasExit: false,
       freeDirectSlots: 3,
+      bucketMargin: "25.000000",
     });
   });
 

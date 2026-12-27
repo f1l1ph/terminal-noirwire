@@ -154,6 +154,8 @@ export interface PlaceOrderResult {
   pending?: PendingSettlement<PlaceOrderResult>;
   /** What came of the exits the order carried. Absent when it carried none, was refused, or its outcome is not yet certain. */
   exits?: OrderExitsOutcome;
+  /** True when the order stopped at the most resting orders one order fills against, and the rest (`remainingSize`) was cancelled. */
+  endedAtFillLimit?: boolean;
 }
 
 export interface CancelResult {

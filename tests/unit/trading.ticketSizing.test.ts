@@ -5,14 +5,21 @@ import {
   estimateLiquidation,
   estimateTicketLiquidation,
   leverageLabel,
+  liquidationCollateral,
   maxAmount,
   maxSpotSellAmount,
   parseAmount,
   positionRoom,
   sizeFromAmount,
 } from "@/lib/trading/ticketSizing";
+import {
+  otherCrossPositionsBeside,
+  type MarginLookup,
+  type PositionMargin,
+} from "@/lib/trading/positionRisk";
 import { estimateOrderCost } from "@/lib/trading/risk";
 import { orderFunds } from "@/lib/trading/sizing";
+import type { Position } from "@/lib/trading/types";
 
 describe("sizeFromAmount", () => {
   it("is amount x leverage over price, rounded down to the lot step", () => {
@@ -228,22 +235,79 @@ describe("the ticket's liquidation estimate on a cross margin account", () => {
     collateral: "100",
     priceDecimals: 2,
   } as const;
+  const { collateral, ...order } = params;
+  const cross = (otherCrossPositions: boolean) => ({
+    kind: "account" as const,
+    collateral,
+    otherCrossPositions,
+  });
 
   it("is the order's own estimate when the account holds nothing else", () => {
-    expect(estimateTicketLiquidation({ ...params, otherOpenPositions: false })).toEqual(
+    expect(estimateTicketLiquidation({ ...order, backing: cross(false) })).toEqual(
       estimateLiquidation(params),
     );
   });
 
-  it("says it depends on the other positions instead of assuming there are none", () => {
-    expect(estimateTicketLiquidation({ ...params, otherOpenPositions: true })).toEqual({
+  it("says it depends on the other positions while another cross position shares the collateral", () => {
+    expect(estimateTicketLiquidation({ ...order, backing: cross(true) })).toEqual({
       kind: "otherPositions",
     });
   });
 
   it("says nothing without a size", () => {
+    expect(estimateTicketLiquidation({ ...order, quantity: "", backing: cross(true) })).toBeNull();
+  });
+});
+
+const POSITIONS: Position[] = [
+  { market: "NBTC-PERP", size: "0.05", entryPrice: "100000" },
+  { market: "NETH-PERP", size: "-1.5", entryPrice: "3450" },
+  { market: "NHYPE-PERP", size: "0", entryPrice: "0" },
+];
+const ISOLATED_MARGIN: PositionMargin = { mode: "isolated", own: null, tick: null };
+const ALL_ISOLATED: MarginLookup = () => ISOLATED_MARGIN;
+const BTC_CROSS_ONLY: MarginLookup = (market) =>
+  market === "NBTC-PERP" ? { mode: "cross" } : ISOLATED_MARGIN;
+
+describe("whether the ticket's liquidation estimate depends on other positions", () => {
+  const order = { side: "buy", quantity: "5", entryPrice: "100", priceDecimals: 2 } as const;
+
+  it("does for a cross order only beside another cross position", () => {
+    expect(otherCrossPositionsBeside("NSOL-PERP", POSITIONS, BTC_CROSS_ONLY)).toBe(true);
+    expect(otherCrossPositionsBeside("NSOL-PERP", POSITIONS, ALL_ISOLATED)).toBe(false);
+    expect(otherCrossPositionsBeside("NBTC-PERP", POSITIONS, BTC_CROSS_ONLY)).toBe(false);
+  });
+
+  it("shows a cross order's price when every other open position is isolated", () => {
+    const beside = otherCrossPositionsBeside("NSOL-PERP", POSITIONS, ALL_ISOLATED);
+    const estimate = estimateTicketLiquidation({
+      ...order,
+      backing: { kind: "account", collateral: "100", otherCrossPositions: beside },
+    });
+    expect(estimate).toEqual({ kind: "price", price: "84.27" });
+  });
+
+  it("shows an isolated order's price from its own margin, whatever else is open", () => {
+    const estimate = estimateTicketLiquidation({
+      ...order,
+      backing: { kind: "ownMargin", cash: "100" },
+    });
+    expect(estimate).toEqual(estimateLiquidation({ ...order, collateral: "100" }));
+  });
+
+  it("shows nothing for an isolated order while its own margin is unknown", () => {
     expect(
-      estimateTicketLiquidation({ ...params, quantity: "", otherOpenPositions: true }),
+      estimateTicketLiquidation({ ...order, backing: { kind: "ownMargin", cash: null } }),
+    ).toBeNull();
+  });
+
+  it("gives the exits the same money the estimate uses, or none when it depends on others", () => {
+    expect(liquidationCollateral({ kind: "ownMargin", cash: "40" })).toBe("40");
+    expect(
+      liquidationCollateral({ kind: "account", collateral: "100", otherCrossPositions: false }),
+    ).toBe("100");
+    expect(
+      liquidationCollateral({ kind: "account", collateral: "100", otherCrossPositions: true }),
     ).toBeNull();
   });
 });

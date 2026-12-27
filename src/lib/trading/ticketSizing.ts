@@ -216,15 +216,37 @@ export function estimateLiquidation(params: {
 export type TicketLiquidation = LiquidationEstimate | { kind: "otherPositions" };
 
 /**
- * The estimate the ticket shows. It holds only where the order would be the
- * account's one position; with any other open position the liquidation price
- * depends on their margin and results, which the ticket does not carry.
+ * The money that would back the order's position. On a cross market that is
+ * the account's collateral, shared with every other cross position (isolated
+ * ones never touch it); on an isolated market it is the market's own margin
+ * cash alone, null while not read.
+ */
+export type LiquidationBacking =
+  | { kind: "account"; collateral: string; otherCrossPositions: boolean }
+  | { kind: "ownMargin"; cash: string | null };
+
+/** The money the estimate works from; null where the answer depends on other positions or the money is not known. */
+export function liquidationCollateral(backing: LiquidationBacking): string | null {
+  if (backing.kind === "ownMargin") return backing.cash;
+  return backing.otherCrossPositions ? null : backing.collateral;
+}
+
+/**
+ * The estimate the ticket shows. It holds wherever the order's position would
+ * stand on its money alone: always on an isolated market, and on a cross
+ * market while no other cross position shares the collateral. Beside another
+ * cross position the price depends on that position's margin and results,
+ * which the ticket does not carry.
  */
 export function estimateTicketLiquidation(
-  params: Parameters<typeof estimateLiquidation>[0] & { otherOpenPositions: boolean },
+  params: Omit<Parameters<typeof estimateLiquidation>[0], "collateral"> & {
+    backing: LiquidationBacking;
+  },
 ): TicketLiquidation | null {
-  const { otherOpenPositions, ...own } = params;
-  if (!otherOpenPositions) return estimateLiquidation(own);
-  const quantity = parseAmount(own.quantity);
-  return quantity === null ? null : { kind: "otherPositions" };
+  const { backing, ...order } = params;
+  if (backing.kind === "account" && backing.otherCrossPositions) {
+    return parseAmount(order.quantity) === null ? null : { kind: "otherPositions" };
+  }
+  const collateral = liquidationCollateral(backing);
+  return collateral === null ? null : estimateLiquidation({ ...order, collateral });
 }

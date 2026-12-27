@@ -35,7 +35,8 @@ function abs(value: bigint): bigint {
   return value < 0n ? -value : value;
 }
 
-function worstCaseLots(base: bigint, bids: bigint, asks: bigint): bigint {
+/** The larger of the position plus every resting buy and the position minus every resting sell, in absolute terms, fixed-point. */
+export function worstCaseLots(base: bigint, bids: bigint, asks: bigint): bigint {
   const up = abs(base + bids);
   const down = abs(base - asks);
   return up > down ? up : down;

@@ -17,6 +17,8 @@ export interface RefusalContext {
   positionCap?: string;
   /** The most resting orders the market lets one seat have. */
   maxOpenOrders?: number;
+  /** Whether one order fills against a fixed most resting orders (`MAKERS_PER_ORDER`), as on the next layout, so an order that stopped there says so. */
+  makerLimit?: boolean;
 }
 
 /**

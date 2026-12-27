@@ -20,6 +20,7 @@ import {
 } from "@/lib/rollup/nextRefusals";
 import { exitListNotice, exitRowReports, splitExitRows } from "@/lib/trading/exitList";
 import { EXIT_COVERS_NO_LOT, exitCapabilityFor } from "@/lib/trading/orderExits";
+import { marginLookup, otherCrossPositionsBeside } from "@/lib/trading/positionRisk";
 import { earlierExitKept } from "@/lib/trading/rollupClient";
 import {
   exitsAfterUpgrade,
@@ -203,6 +204,7 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
   const [selected, setSelected] = useState(data.selected);
   const [tab, setTab] = useState<Tab>("positions");
   const margin = useMemo(() => marginAdapterOf(data), [data]);
+  const marginOf = useMemo(() => marginLookup(margin, marketById), [margin]);
   const controls = useMemo(() => triggerControlsOf(scenario), [scenario]);
   const market = marketById(selected);
   const mark = MARKS[selected] ?? null;
@@ -234,7 +236,8 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
       noFaucet
       quoteSymbol="USDC"
       placeOrder={async () => {
-        throw new Error("The fixture places no orders.");
+        if (!data.placed) throw new Error("The fixture places no orders.");
+        return { result: data.placed, clientDurationMs: 0 };
       }}
       onOrderPlaced={() => {}}
       onTransferToSpot={null}
@@ -245,7 +248,8 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
       makersListed={false}
       limits={LIMITS.get(selected)}
       compact={!desktop}
-      otherOpenPositions={data.positions.some((held) => held.market !== selected)}
+      otherCrossPositions={otherCrossPositionsBeside(selected, data.positions, marginOf)}
+      priceCurve={selected === data.selected ? (data.priceCurve ?? null) : null}
       onRequestDeposit={empty ? () => {} : null}
       applyExits={async () => ({ done: [], failure: null })}
       announceExits={() => {}}

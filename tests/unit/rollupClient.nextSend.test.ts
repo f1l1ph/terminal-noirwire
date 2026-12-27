@@ -16,6 +16,7 @@ import {
   type Placed,
 } from "@/lib/rollup/sdk";
 import type { TraderClientLike } from "@/lib/rollup/session";
+import { FILL_LIMIT_REASON } from "@/lib/trading/fillLimit";
 import type { NewOrderInput } from "@/lib/trading/types";
 import {
   ALL_GATES,
@@ -138,6 +139,17 @@ describe("an order sent with exits on the next layout", () => {
     const { rollup } = placing([exitResult({ orderSeq: 0n }), exitResult({ orderSeq: 11n })]);
     const result = await rollup.placeOrder(NEXT_WALLET, ORDER);
     expect(result.exits?.refusals.sl).toMatch(/covers no whole lot of this order/);
+  });
+
+  it("marks an order that stopped at the most resting orders one order fills against", async () => {
+    const { rollup } = placing([], {
+      status: RESULT_STATUS_CODE.remainderCancelledStepLimit,
+      filled: 400n,
+      cancelled: 600n,
+    });
+    const result = await rollup.placeOrder(NEXT_WALLET, { ...ORDER, exits: undefined });
+    expect(result).toMatchObject({ status: "partiallyFilled", endedAtFillLimit: true });
+    expect(result.reason).toBe(FILL_LIMIT_REASON);
   });
 
   it("reads an order refused for its exits as refused, with no exit set", async () => {

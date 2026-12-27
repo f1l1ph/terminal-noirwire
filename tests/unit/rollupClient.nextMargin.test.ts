@@ -65,6 +65,20 @@ describe("a margin mode change on the next layout", () => {
     expect(sent).toEqual([]);
   });
 
+  it("still returns a market to cross and takes margin out while margin modes are switched off", async () => {
+    const { rollup, sent } = sending(
+      async () => nextResult(),
+      ALL_GATES & ~NEXT_GATE.isolatedMargin,
+    );
+    expect(await rollup.setMarginMode(NEXT_WALLET, "NSOL-PERP", "cross")).toEqual({ ok: true });
+    expect(await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "-5")).toEqual({ ok: true });
+    expect((await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "5")).ok).toBe(false);
+    expect(sent.map((call) => call.kind)).toEqual([
+      NEXT_RESULT_KIND.marginMode,
+      NEXT_RESULT_KIND.moveIsolated,
+    ]);
+  });
+
   it("does not call a change done while its outcome is not known", async () => {
     const { rollup } = sending(async () => {
       throw new OutcomeUnknown(1n, new Promise(() => {}));
