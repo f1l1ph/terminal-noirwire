@@ -251,7 +251,7 @@ export interface OpenOrder {
 
 export interface TraderState {
   trader: string;
-  /** Free balance plus unrealised perp PnL and pending funding; can differ from `balances`. Null when a perp mark is missing (rollup mode). */
+  /** Free balance plus unrealised perp PnL and pending funding; can differ from `balances`. Rollup mode: the collateral plus the cross positions' PnL, leaving out isolated positions, and null when a cross position's mark is missing. */
   equity: string | null;
   /** Spot wallet balances: dev mode's only balance. */
   balances: Record<string, Balance>;

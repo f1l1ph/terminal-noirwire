@@ -334,6 +334,10 @@ const BTC_BIG = held("NBTC-PERP", "2.483519", "98410", 500);
 const BTC_SMALL = held("NBTC-PERP", "0.050000", "101200", 500);
 const NVDA_LONG = held("NNVDA-PERP", "12.5000", "176.84", 1000);
 const GOLD_SHORT = held("NXAU-PERP", "-0.120000", "4510.50", 1000);
+const HYPE_LONG = held("NHYPE-PERP", "120.000", "33.10", 500);
+
+/** The isolated scenario's available collateral: 54,000 plus the cross BTC profit of 151.50, less the cross HYPE loss of 219.12 and the initial margin of those two alone (521.15 and 375.29). The isolated SOL and ETH positions take nothing from it. */
+const BESIDE_ISOLATED_AVAILABLE = "53035.94";
 const SOL_ISOLATED = held("NSOL-PERP", "40.000", "187.00", 500);
 const ETH_ISOLATED = held("NETH-PERP", "-1.50000", "3450.00", 500);
 const SOL_WITH_EXITS = held("NSOL-PERP", "3.000", "180.20", 500);
@@ -348,8 +352,8 @@ const SCENARIOS: Record<NextScenario, ScenarioData> = {
   },
   isolated: {
     selected: "NSOL-PERP",
-    positions: [SOL_ISOLATED, ETH_ISOLATED, BTC_SMALL],
-    collateral: funded("54000.00", "8210.40"),
+    positions: [SOL_ISOLATED, ETH_ISOLATED, BTC_SMALL, HYPE_LONG],
+    collateral: funded("54000.00", BESIDE_ISOLATED_AVAILABLE),
     marginStates: {
       "NSOL-PERP": { ...crossHolding(true), mode: "isolated", freeDirectSlots: 1 },
     },

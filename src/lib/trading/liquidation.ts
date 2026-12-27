@@ -96,12 +96,15 @@ export function estimateLiquidation(
 }
 
 /**
- * The account's equity in quote atoms, `collateral + sum(base * mark + quote)`,
- * or null when any open position has no fresh mark.
+ * The equity the cross positions share in quote atoms, `collateral +
+ * sum(base * mark + quote)` over the cross positions given, or null when any
+ * open one has no fresh mark. An isolated position is backed by its own
+ * margin alone and never belongs in `positions`: its profit adds nothing
+ * here, and its loss takes nothing.
  */
-export function accountEquityAtoms(
+export function crossEquityAtoms(
   collateralAtoms: bigint,
-  positions: RiskPosition[],
+  positions: Pick<RiskPosition, "size" | "quoteAtoms" | "mark">[],
 ): bigint | null {
   let equity = collateralAtoms;
   for (const position of positions) {

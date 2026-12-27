@@ -8,8 +8,10 @@ import { positionEntryEstimate } from "@/lib/trading/entryEstimate";
 import {
   accountLeverage,
   accountRoom,
+  crossPositions,
   formatLeverage,
   leverageRatio,
+  marginLookup,
   marketRoomCosts,
   positionRisks,
   positionSafeCut,
@@ -259,19 +261,6 @@ function freshMarkLookup(
   };
 }
 
-function isIsolated(margin: MarginAdapter, market: string): boolean {
-  return (
-    margin.position(market)?.mode === "isolated" || margin.marketMargin(market)?.mode === "isolated"
-  );
-}
-
-/** The open positions that share the account's collateral; an isolated one risks only its own margin. */
-function crossPositionsOf(positions: Position[], margin: MarginAdapter): Position[] {
-  return positions.filter(
-    (position) => Number(position.size) !== 0 && !isIsolated(margin, position.market),
-  );
-}
-
 /**
  * The cross account's room before liquidation where the dock shows the
  * program's own figures (null elsewhere), unknown while the account holds
@@ -298,11 +287,16 @@ function roomOf(
   );
 }
 
+const ISOLATED_LIQUIDATION_BASIS =
+  "Estimate from this position's own margin and this market's maintenance margin, computed on this device. Not confirmed by the exchange.";
+
 function liquidationCell(
   risk: PositionRisk | undefined,
   priceDecimals: number,
 ): { value: string; title: string } {
-  const basis = `Estimate from your collateral, all your positions and this market's own maintenance margin, computed on this device. ${FUNDING_NOTE}`;
+  const basis = risk?.isolated
+    ? ISOLATED_LIQUIDATION_BASIS
+    : `Estimate from your collateral, every position that is not isolated and this market's own maintenance margin, computed on this device. ${FUNDING_NOTE}`;
   const estimate = risk?.liquidation;
   if (!estimate || estimate.kind === "unknown") {
     return {
@@ -316,7 +310,7 @@ function liquidationCell(
   if (estimate.kind === "now") {
     return {
       value: "At risk now",
-      title: `Your account is below its maintenance margin at the current price. ${basis}`,
+      title: `${risk?.isolated ? "This position" : "Your account"} is below its maintenance margin at the current price. ${basis}`,
     };
   }
   return {
@@ -325,8 +319,8 @@ function liquidationCell(
   };
 }
 
-const LEVERAGE_BASIS = `Position value at the current mark divided by your account equity (collateral plus every position's P&L at its mark). It moves with the price. ${FUNDING_NOTE}`;
-const LEVERAGE_UNAVAILABLE = `Not available: it needs a fresh mark for every open position and positive account equity. ${LEVERAGE_BASIS}`;
+const LEVERAGE_BASIS = `Value at the current mark divided by your account equity: your collateral plus the P&L at the mark of every position that is not isolated. An isolated position is backed by its own margin alone, so it is left out. It moves with the price. ${FUNDING_NOTE}`;
+const LEVERAGE_UNAVAILABLE = `Not available: it needs a fresh mark for every position that is not isolated, and positive account equity. ${LEVERAGE_BASIS}`;
 const ISOLATED_LEVERAGE_BASIS = `Position value at the current mark divided by this position's own margin plus its P&L. It moves with the price. ${FUNDING_NOTE}`;
 const ISOLATED_LEVERAGE_UNAVAILABLE = `Not available: it needs a fresh mark and margin left on this position. ${ISOLATED_LEVERAGE_BASIS}`;
 
@@ -390,10 +384,11 @@ function PositionsTable({
     );
   }
   const markOf = freshMarkLookup(marksByMarket, now);
+  const marginOf = marginLookup(margin, marketSettings);
   const risks = exposureUnreadable
     ? unknownPositionRisks(open)
-    : positionRisks(open, collateral?.total ?? null, markOf);
-  const crossOpen = crossPositionsOf(open, margin);
+    : positionRisks(open, collateral?.total ?? null, markOf, marginOf);
+  const crossOpen = crossPositions(open, marginOf);
   const room = roomOf(
     risks,
     exposureUnreadable,
@@ -462,6 +457,7 @@ function PositionsTable({
                   percent,
                   limits.get(position.market),
                   settings,
+                  marginOf,
                 );
           const unrealised = risks
             ? risk?.pnlAtoms == null
@@ -509,8 +505,7 @@ function PositionsTable({
           const liquidationLine = isolatedTarget
             ? {
                 value: liquidationWords(positionLiquidation(isolatedTarget, 0n), priceDecimals, ""),
-                title:
-                  "Estimate from this position's own margin and this market's maintenance margin, computed on this device. Not confirmed by the exchange.",
+                title: ISOLATED_LIQUIDATION_BASIS,
               }
             : liquidationShown;
           const fundingState = settings?.kind === "perp" ? margin.funding(position.market) : null;
@@ -531,7 +526,7 @@ function PositionsTable({
                 ? leverageRatio(risk.notionalAtoms, risk.equityAtoms)
                 : null,
             settings?.kind === "perp" ? settings.maxLeverage : null,
-            ownRisk !== null,
+            ownRisk !== null || risk?.isolated === true,
           );
 
           return (
@@ -624,7 +619,7 @@ function PositionsTable({
               {isolatedTarget && <IsolatedMarginLine target={isolatedTarget} adapter={margin} />}
               {fundingLine && <p className="text-dim tnum mt-2 text-[12px]">{fundingLine}</p>}
               {ownRisk && <IsolatedLiquidationHelp move={ownRisk.move} level={ownRisk.level} />}
-              {risk && !ownRisk && (
+              {risk && !ownRisk && !risk.isolated && (
                 <PositionLiquidationHelp
                   move={risk.move}
                   level={room?.kind === "known" ? room.level : null}
@@ -947,9 +942,10 @@ function MarginTable({
   margin: MarginAdapter;
 }) {
   const markOf = freshMarkLookup(marksByMarket, now);
+  const marginOf = marginLookup(margin, marketSettings);
   const risks = exposureUnreadable
     ? unknownPositionRisks(positions)
-    : positionRisks(positions, collateral?.total ?? null, markOf);
+    : positionRisks(positions, collateral?.total ?? null, markOf, marginOf);
   const perpPositions = positions.filter((position) => {
     const settings = marketSettings(position.market);
     return Number(position.size) !== 0 && settings?.kind === "perp";
@@ -964,7 +960,7 @@ function MarginTable({
     );
   }
   const accountLeverageShown = leverageCell(risks ? accountLeverage(risks) : null, null, false);
-  const crossOpen = crossPositionsOf(positions, margin);
+  const crossOpen = crossPositions(positions, marginOf);
   const room = roomOf(
     risks,
     exposureUnreadable,
@@ -986,7 +982,9 @@ function MarginTable({
             room={room}
             quoteSymbol={quoteSymbol}
             withNote
-            isolatedLeftOut={perpPositions.some((position) => isIsolated(margin, position.market))}
+            isolatedLeftOut={perpPositions.some(
+              (position) => marginOf(position.market).mode === "isolated",
+            )}
           />
         </div>
       )}
@@ -1032,7 +1030,7 @@ function MarginTable({
           })}
         </tbody>
       </table>
-      {risks && (
+      {risks && crossOpen.length > 0 && (
         <p className="text-dim tnum mt-2 text-[13px]" title={accountLeverageShown.title}>
           Account leverage{" "}
           <span className="text-ink underline decoration-dotted">{accountLeverageShown.value}</span>
@@ -1041,7 +1039,7 @@ function MarginTable({
       <p className={`${sectionLabel} mt-2`}>Estimate, not a guarantee</p>
       <p className="text-faint mt-1 text-[11px] leading-relaxed">
         {risks
-          ? `Liquidation prices use your collateral, all your open positions and each market's own maintenance margin, worked out on this device. ${FUNDING_NOTE} Margin at max leverage assumes a ${noteFee} trading fee. The exchange decides the real threshold.`
+          ? `Liquidation prices use your collateral, every position that is not isolated and each market's own maintenance margin; an isolated position's uses its own margin alone. They are worked out on this device. ${FUNDING_NOTE} Margin at max leverage assumes a ${noteFee} trading fee. The exchange decides the real threshold.`
           : `These figures are worked out on this device from your entry price. They assume a ${noteMaintenance} maintenance margin as the liquidation threshold and a ${noteFee} trading fee. The exchange decides the real threshold.`}
       </p>
     </>

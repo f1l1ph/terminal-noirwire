@@ -31,6 +31,15 @@ interface BoundMarket {
   sizeDecimals: number;
 }
 
+/** Whether the seat holds market `marketId` in isolated margin, by the view's isolated byte as last read; cross while nothing has been read. */
+export function heldIsolated(
+  read: Pick<NextAccountRead, "isolatedMask"> | undefined,
+  seat: View["snapshot"]["seat"],
+  marketId: number,
+): boolean {
+  return read !== undefined && slotIsolated(positionOn(seat, marketId).slot, read.isolatedMask);
+}
+
 /** Each traded perpetual's margin mode on the seat, how many direct slots are free, and how many exits this device holds a handle of, by market. */
 export function nextAccountFigures(
   read: NextAccountRead,
@@ -46,7 +55,7 @@ export function nextAccountFigures(
       calls.exitHandles(market.numericId, "stopLoss").length;
     if (held > 0) exitsHeld[market.marketId] = held;
     if (!market.isPerp) continue;
-    const isolated = slotIsolated(positionOn(seat, market.numericId).slot, read.isolatedMask);
+    const isolated = heldIsolated(read, seat, market.numericId);
     const cash = read.bucketCash.get(market.numericId);
     marginModes[market.marketId] = {
       mode: isolated ? "isolated" : "cross",

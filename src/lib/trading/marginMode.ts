@@ -82,6 +82,29 @@ export function initialMarginRequirement(size: bigint, mark: bigint): bigint {
   return ceilDiv(abs(size) * mark * ISOLATED_INITIAL_MARGIN_BPS, FIXED_POINT_SCALE * BPS_SCALE);
 }
 
+interface IsolatedEquity {
+  size: bigint;
+  /** The position's own margin plus `size * mark + quote`, in fixed-point quote units. */
+  equity: bigint;
+}
+
+/**
+ * An isolated position's own equity at `mark`: its bucket's margin plus its
+ * P&L, `size * mark + quote`, rounded down. Neither the collateral nor any
+ * other position counts, and the figure goes below zero once a loss runs past
+ * the margin. Null when a figure cannot be read.
+ */
+export function isolatedEquity(
+  position: IsolatedPositionState,
+  mark: bigint,
+): IsolatedEquity | null {
+  const margin = parseFixed(position.bucketMargin);
+  const size = parseFixed(position.size);
+  const quote = parseFixed(position.quote);
+  if (margin === null || size === null || quote === null) return null;
+  return { size, equity: margin + floorDiv(size * mark, FIXED_POINT_SCALE) + quote };
+}
+
 /**
  * The most margin that can be taken out of an isolated position: what leaves
  * its bucket's equity at the initial requirement, never more than was put in,
@@ -89,12 +112,10 @@ export function initialMarginRequirement(size: bigint, mark: bigint): bigint {
  */
 export function maxRemovableMargin(position: IsolatedPositionState, mark: string): bigint | null {
   const margin = parseFixed(position.bucketMargin);
-  const size = parseFixed(position.size);
-  const quote = parseFixed(position.quote);
   const markPrice = parseFixed(mark);
-  if (margin === null || size === null || quote === null || markPrice === null) return null;
-  const equity = margin + floorDiv(size * markPrice, FIXED_POINT_SCALE) + quote;
-  const spare = equity - initialMarginRequirement(size, markPrice);
+  const own = markPrice === null ? null : isolatedEquity(position, markPrice);
+  if (margin === null || markPrice === null || own === null) return null;
+  const spare = own.equity - initialMarginRequirement(own.size, markPrice);
   const removable = spare < margin ? spare : margin;
   return removable > 0n ? floorToTick(removable, CENT) : 0n;
 }
@@ -201,14 +222,12 @@ interface IsolatedFigures {
 }
 
 function isolatedFigures(position: IsolatedPositionState, mark: bigint): IsolatedFigures | null {
-  const margin = parseFixed(position.bucketMargin);
-  const size = parseFixed(position.size);
-  const quote = parseFixed(position.quote);
-  if (margin === null || size === null || quote === null || size === 0n) return null;
-  const notional = floorDiv(abs(size) * mark, FIXED_POINT_SCALE);
+  const own = isolatedEquity(position, mark);
+  if (own === null || own.size === 0n) return null;
+  const notional = floorDiv(abs(own.size) * mark, FIXED_POINT_SCALE);
   return {
     notional,
-    equity: margin + floorDiv(size * mark, FIXED_POINT_SCALE) + quote,
+    equity: own.equity,
     maintenance: ceilDiv(notional * BigInt(position.maintenanceBps), BPS_SCALE),
   };
 }

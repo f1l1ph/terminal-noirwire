@@ -76,7 +76,12 @@ import {
   type NextLayoutCalls,
 } from "../rollup/sdkNext";
 import { splitExitRows, type SplitExits } from "./exitList";
-import { chainMarketsOf, nextAccountFigures, type NextAccountRead } from "./nextLayoutState";
+import {
+  chainMarketsOf,
+  heldIsolated,
+  nextAccountFigures,
+  type NextAccountRead,
+} from "./nextLayoutState";
 import {
   EXIT_COVERS_NO_LOT,
   exitsOutcomeOf,
@@ -2740,6 +2745,7 @@ export class RollupTradingClient implements TradingClient {
     const positions: Record<string, Position> = {};
     const exposures: PerpExposure[] = [];
     const now = this.now();
+    const nextRead = this.nextReads.get(address);
     let marksFreshUntilMs: number | null = null;
     let exposureUnreadable = false;
     for (const market of session.deployment.markets) {
@@ -2748,6 +2754,7 @@ export class RollupTradingClient implements TradingClient {
       const openBidLots = slot.openBidLots;
       const openAskLots = slot.openAskLots;
       const hasExposure = slot.base !== 0n || openBidLots !== 0n || openAskLots !== 0n;
+      const isolated = heldIsolated(nextRead, seat, market.marketId);
       const binding = bindings.get(market.symbol);
       if (!binding) {
         // A slot that cannot be bound cannot be priced: with a position or
@@ -2763,7 +2770,12 @@ export class RollupTradingClient implements TradingClient {
         settings?.markPrice != null && !isStale(settings.markPriceUpdatedAtMs, now, STALE_MARK_MS)
           ? settings.markPrice
           : null;
-      if (hasExposure && freshMark !== null && settings?.markPriceUpdatedAtMs != null) {
+      if (
+        hasExposure &&
+        !isolated &&
+        freshMark !== null &&
+        settings?.markPriceUpdatedAtMs != null
+      ) {
         const staleAtMs = settings.markPriceUpdatedAtMs + STALE_MARK_MS;
         marksFreshUntilMs =
           marksFreshUntilMs === null ? staleAtMs : Math.min(marksFreshUntilMs, staleAtMs);
@@ -2777,6 +2789,7 @@ export class RollupTradingClient implements TradingClient {
         mark: freshMark,
         maxLeverage: settings?.maxLeverage ?? 0,
         imBps: session.limits?.get(market.marketId)?.imBps,
+        isolated,
       });
       if (slot.base === 0n) continue;
       const entryPrice =
@@ -2808,7 +2821,7 @@ export class RollupTradingClient implements TradingClient {
       exposureUnreadable = true;
     }
     // Positions the seat keeps beyond its own slots are not in the view at all.
-    if ((this.nextReads.get(address)?.pooledPositions ?? 0) > 0) {
+    if ((nextRead?.pooledPositions ?? 0) > 0) {
       exposures.push(unreadableExposure(0n, 0n, 0n, 0n));
       exposureUnreadable = true;
     }

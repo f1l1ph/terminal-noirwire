@@ -3,7 +3,7 @@ import { keypairOwnerSigner } from "@/lib/wallet/ownerSigner";
 import { RollupTradingClient } from "@/lib/trading/rollupClient";
 import type { NextLayoutSession, RollupSession, TraderClientLike } from "@/lib/rollup/session";
 import type { NextMarket } from "@/lib/rollup/nextMarkets";
-import type { WalletIdentity } from "@/lib/trading/types";
+import type { MarketSettingsLookup, WalletIdentity } from "@/lib/trading/types";
 import { watchLayout } from "@/lib/rollup/layout";
 import {
   LAYOUT_WORD,
@@ -143,6 +143,7 @@ export function nextSetup(
     view?: () => View;
     word?: number;
     gates?: number;
+    marketSettings?: MarketSettingsLookup;
   } = {},
 ) {
   const unused = async () => {
@@ -204,7 +205,8 @@ export function nextSetup(
   const storage = memoryStore();
   const rollup = new RollupTradingClient({
     simUrl: "http://sim.test",
-    marketSettingsLookup: (id) => (id === PERP_MARKET.id ? PERP_MARKET : undefined),
+    marketSettingsLookup:
+      options.marketSettings ?? ((id) => (id === PERP_MARKET.id ? PERP_MARKET : undefined)),
     storage,
     buildSession: async () => session,
   });

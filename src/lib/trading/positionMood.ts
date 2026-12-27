@@ -1,6 +1,6 @@
 import { isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
 import { fromFixedPoint, parseFixed } from "./decimal";
-import { positionRisks, unknownPositionRisks } from "./positionRisk";
+import { positionRisks, unknownPositionRisks, type MarginLookup } from "./positionRisk";
 import type { Position, TriggerKind } from "./types";
 
 /**
@@ -108,6 +108,8 @@ export interface MoodInput {
    * compute a liquidation from, so the tint follows the number on screen.
    */
   entryLiquidation: (position: Position) => string | null;
+  /** Each market's margin mode, so a liquidation is the one its position card shows; every position cross when absent. */
+  marginOf?: MarginLookup;
 }
 
 export function clamp01(value: number): number {
@@ -188,7 +190,7 @@ function readPositions(input: MoodInput): {
   let unknown: RawMood["unknown"] = input.exposureUnreadable ? "accountUnreadable" : null;
   const risks = input.exposureUnreadable
     ? unknownPositionRisks(open)
-    : positionRisks(open, input.collateral, markOf);
+    : positionRisks(open, input.collateral, markOf, input.marginOf);
 
   const readings: PositionReading[] = [];
 

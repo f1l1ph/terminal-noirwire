@@ -28,6 +28,8 @@ interface Source {
   triggers: PositionTriggerControls | null;
   /** Keep this identity stable between renders; a new one recomputes the mood. */
   entryLiquidation: MoodInput["entryLiquidation"];
+  /** Each market's margin mode. Keep this identity stable between renders too. */
+  marginOf: MoodInput["marginOf"];
 }
 
 function readingFrom(
@@ -64,6 +66,7 @@ export function usePositionMood(source: Source): PositionMoodReading {
     now,
     triggers,
     entryLiquidation,
+    marginOf,
   } = source;
   const moodInput = useMemo<MoodInput | null>(
     () =>
@@ -76,9 +79,20 @@ export function usePositionMood(source: Source): PositionMoodReading {
             now,
             trigger: (market, kind) => readingFrom(triggers, market, kind),
             entryLiquidation,
+            marginOf,
           }
         : null,
-    [enabled, positions, collateral, exposureUnreadable, marks, now, triggers, entryLiquidation],
+    [
+      enabled,
+      positions,
+      collateral,
+      exposureUnreadable,
+      marks,
+      now,
+      triggers,
+      entryLiquidation,
+      marginOf,
+    ],
   );
   const raw = useMemo(() => (moodInput ? rawMood(moodInput) : null), [moodInput]);
   const [shown, setShown] = useState({ owner, mood: CALM_MOOD });

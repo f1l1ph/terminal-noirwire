@@ -1,9 +1,9 @@
 import { sizeDecimalsOf } from "@/lib/market-data/precision";
 import type { MarketInfo } from "@/lib/market-data/types";
-import { fromFixedPoint, parseFixed, toFixedPoint } from "./decimal";
+import { floorDiv, fromFixedPoint, parseFixed, toFixedPoint } from "./decimal";
 import {
-  accountEquityAtoms,
   breakEvenPrice,
+  crossEquityAtoms,
   estimateLiquidation,
   positionNotionalAtoms,
   positionPnlAtoms,
@@ -18,11 +18,47 @@ import {
   type LiquidationRoom,
   type RoomPosition,
 } from "./liquidationRoom";
+import type { IsolatedPositionState, MarginAdapter } from "./marginAdapter";
+import { isolatedEquity, isolatedLiquidation, isolatedMove } from "./marginMode";
 import type { MarketLimits, MarketSettingsLookup, Position } from "./types";
+
+/** Fixed-point quote units (9 decimals) per quote atom (6 decimals). */
+const ATOM = 1_000n;
 
 /** Quote atoms (6 decimals) from a decimal quote amount. */
 function quoteToAtoms(amount: string): bigint {
-  return toFixedPoint(amount) / 1_000n;
+  return toFixedPoint(amount) / ATOM;
+}
+
+/** How one market's position is margined, as the account last read it. */
+export type PositionMargin =
+  | { mode: "cross" }
+  /** Backed by its own margin alone: `own` is null until that margin has been read, and `tick` is the market's tick its liquidation price is rounded to. */
+  | { mode: "isolated"; own: IsolatedPositionState | null; tick: bigint | null };
+
+export type MarginLookup = (market: string) => PositionMargin;
+
+const CROSS: PositionMargin = { mode: "cross" };
+
+/** Every position on the shared collateral, as where margin modes are not available. */
+export const ALL_CROSS: MarginLookup = () => CROSS;
+
+/** Each market's margin mode as the adapter reads it. A market reads isolated from its mode alone before its own margin has been read. */
+export function marginLookup(adapter: MarginAdapter, settings: MarketSettingsLookup): MarginLookup {
+  return (market) => {
+    const read = adapter.position(market);
+    const own = read?.mode === "isolated" ? read : null;
+    if (own === null && adapter.marketMargin(market)?.mode !== "isolated") return CROSS;
+    const tickSize = settings(market)?.tickSize;
+    return { mode: "isolated", own, tick: tickSize === undefined ? null : parseFixed(tickSize) };
+  };
+}
+
+/** The open positions that share the account's collateral. */
+export function crossPositions(positions: Position[], marginOf: MarginLookup): Position[] {
+  return positions.filter(
+    (position) => Number(position.size) !== 0 && marginOf(position.market).mode === "cross",
+  );
 }
 
 function markOrNull(price: string | null): bigint | null {
@@ -41,11 +77,18 @@ export interface PositionRisk {
   /** Fixed-point price where the position's own cash flow nets to zero; null when it already has. */
   breakEven: bigint | null;
   liquidation: LiquidationEstimate;
-  /** How far this market's mark can move against the position, every other mark held, before the account reaches its maintenance margin. */
+  /** How far this market's mark can move against the position, every other mark held, before the account (an isolated position: its own margin) reaches its maintenance margin. */
   move: LiquidationMove;
   /** `|base| * mark` in quote atoms; null without a fresh mark. */
   notionalAtoms: bigint | null;
-  /** The whole account's equity in quote atoms; null while any open position lacks a fresh mark. */
+  /** Held in isolated margin: its liquidation, move and equity come from its own margin, never the collateral. */
+  isolated: boolean;
+  /**
+   * The equity behind the position in quote atoms: for a cross position the
+   * cross equity (collateral plus every cross position's P&L), null while a
+   * cross position lacks a fresh mark; for an isolated one its own margin
+   * plus its P&L, null until both are read.
+   */
   equityAtoms: bigint | null;
 }
 
@@ -59,11 +102,12 @@ export function leverageRatio(
   return Number.isFinite(ratio) ? ratio : null;
 }
 
-/** Leverage of the whole account: every position's notional over the shared equity. */
+/** Leverage of the cross account: every cross position's notional over the equity they share. Isolated positions are left out; null without a cross position. */
 export function accountLeverage(risks: Map<string, PositionRisk>): number | null {
   let notional = 0n;
   let equity: bigint | null = null;
   for (const risk of risks.values()) {
+    if (risk.isolated) continue;
     if (risk.notionalAtoms === null) return null;
     notional += risk.notionalAtoms;
     equity = risk.equityAtoms;
@@ -100,38 +144,84 @@ export function unknownPositionRisks(positions: Position[]): Map<string, Positio
       liquidation: { kind: "unknown" },
       move: { kind: "unknown" },
       notionalAtoms: null,
+      isolated: false,
       equityAtoms: null,
     });
   }
   return risks;
 }
 
-interface RiskInputs {
-  collateralAtoms: bigint;
-  /** The open positions, in the order of `inputs`. */
-  open: Position[];
-  inputs: RiskPosition[];
+interface IsolatedInput {
+  market: string;
+  input: RiskPosition;
+  own: IsolatedPositionState | null;
+  tick: bigint | null;
 }
 
-/** The open positions in the program's terms, or null when the account does not carry the cash flow, maintenance ratio and collateral they need. */
+interface RiskInputs {
+  collateralAtoms: bigint;
+  /** The open cross positions, in the order of `inputs`: the collateral backs these alone. */
+  open: Position[];
+  inputs: RiskPosition[];
+  /** The open isolated positions, each backed by its own margin alone. */
+  isolated: IsolatedInput[];
+}
+
+/** The open positions in the program's terms, split by what backs them, or null when the account does not carry the cash flow, maintenance ratio and collateral they need. */
 function riskInputs(
   positions: Position[],
   collateral: string | null,
   markOf: (market: string) => string | null,
+  marginOf: MarginLookup,
 ): RiskInputs | null {
   if (collateral === null) return null;
-  const open = positions.filter((position) => Number(position.size) !== 0);
+  const open: Position[] = [];
   const inputs: RiskPosition[] = [];
-  for (const position of open) {
+  const isolated: IsolatedInput[] = [];
+  for (const position of positions) {
+    if (Number(position.size) === 0) continue;
     if (position.quote === undefined || position.maintenanceMarginBps === undefined) return null;
-    inputs.push({
+    const input: RiskPosition = {
       size: toFixedPoint(position.size),
       quoteAtoms: quoteToAtoms(position.quote),
       mark: markOrNull(markOf(position.market)),
       maintenanceBps: position.maintenanceMarginBps,
-    });
+    };
+    const margin = marginOf(position.market);
+    if (margin.mode === "isolated") {
+      isolated.push({ market: position.market, input, own: margin.own, tick: margin.tick });
+    } else {
+      open.push(position);
+      inputs.push(input);
+    }
   }
-  return { collateralAtoms: quoteToAtoms(collateral), open, inputs };
+  return { collateralAtoms: quoteToAtoms(collateral), open, inputs, isolated };
+}
+
+/** What a position's figures are whatever backs it: its P&L, break-even and value at the mark. */
+function ownFigures(
+  input: RiskPosition,
+): Pick<PositionRisk, "pnlAtoms" | "breakEven" | "notionalAtoms"> {
+  return {
+    pnlAtoms:
+      input.mark === null ? null : positionPnlAtoms(input.size, input.quoteAtoms, input.mark),
+    breakEven: breakEvenPrice(input.size, input.quoteAtoms),
+    notionalAtoms: input.mark === null ? null : positionNotionalAtoms(input.size, input.mark),
+  };
+}
+
+/** An isolated position's figures from its own margin alone, the same the position's own margin line works out. */
+function ownMarginRisk({ input, own, tick }: IsolatedInput): PositionRisk {
+  const { mark } = input;
+  const equity = own === null || mark === null ? null : isolatedEquity(own, mark);
+  const line = own !== null && tick !== null ? { position: own, mark, tick } : null;
+  return {
+    ...ownFigures(input),
+    isolated: true,
+    equityAtoms: equity === null ? null : floorDiv(equity.equity, ATOM),
+    liquidation: line ? isolatedLiquidation({ ...line, extraMargin: 0n }) : { kind: "unknown" },
+    move: line ? isolatedMove(line) : { kind: "unknown" },
+  };
 }
 
 /**
@@ -139,29 +229,31 @@ function riskInputs(
  * account, or null when the account does not carry what they need (the
  * program's cash flow per position, each market's maintenance margin, the
  * collateral). `markOf` gives a market's fresh mark as a decimal, or null.
+ * A cross position's figures come from the collateral and the cross
+ * positions alone; an isolated position's from its own margin alone.
  */
 export function positionRisks(
   positions: Position[],
   collateral: string | null,
   markOf: (market: string) => string | null,
+  marginOf: MarginLookup = ALL_CROSS,
 ): Map<string, PositionRisk> | null {
-  const read = riskInputs(positions, collateral, markOf);
+  const read = riskInputs(positions, collateral, markOf, marginOf);
   if (read === null) return null;
   const { collateralAtoms, open, inputs } = read;
-  const equityAtoms = accountEquityAtoms(collateralAtoms, inputs);
+  const equityAtoms = crossEquityAtoms(collateralAtoms, inputs);
   const risks = new Map<string, PositionRisk>();
   open.forEach((position, index) => {
     const input = inputs[index]!;
     risks.set(position.market, {
-      notionalAtoms: input.mark === null ? null : positionNotionalAtoms(input.size, input.mark),
+      ...ownFigures(input),
+      isolated: false,
       equityAtoms,
-      pnlAtoms:
-        input.mark === null ? null : positionPnlAtoms(input.size, input.quoteAtoms, input.mark),
-      breakEven: breakEvenPrice(input.size, input.quoteAtoms),
       liquidation: estimateLiquidation(collateralAtoms, inputs, index),
       move: moveToLiquidation(collateralAtoms, inputs, index),
     });
   });
+  for (const isolated of read.isolated) risks.set(isolated.market, ownMarginRisk(isolated));
   return risks;
 }
 
@@ -191,14 +283,14 @@ export function marketRoomCosts(
   };
 }
 
-/** How much the account can lose before liquidation, from the same inputs as `positionRisks` and each market's costs. */
+/** How much the account can lose before liquidation, from the same inputs as `positionRisks` and each market's costs. Give it the cross positions: the collateral backs no other. */
 export function accountRoom(
   positions: Position[],
   collateral: string | null,
   markOf: (market: string) => string | null,
   costsOf: (position: Position) => RoomCosts | null,
 ): LiquidationRoom {
-  const read = riskInputs(positions, collateral, markOf);
+  const read = riskInputs(positions, collateral, markOf, ALL_CROSS);
   if (read === null) return { kind: "unknown" };
   const withCosts: RoomPosition[] = [];
   for (const [index, position] of read.open.entries()) {
@@ -222,10 +314,11 @@ function plainSize(size: bigint): string {
 }
 
 /**
- * The reduce-only order that leaves `market`'s position at the largest size
- * surviving a move of `movePercent` against it, cut in whole lots of the
- * market's listed lot (the lot the order form checks), with the taker fee
- * the market's account states.
+ * The reduce-only order that leaves `market`'s cross position at the largest
+ * size the cross equity survives a move of `movePercent` against it with, cut
+ * in whole lots of the market's listed lot (the lot the order form checks),
+ * with the taker fee the market's account states. Unknown for an isolated
+ * position, which the rest of the account does not back.
  */
 export function positionSafeCut(
   positions: Position[],
@@ -235,8 +328,9 @@ export function positionSafeCut(
   movePercent: number,
   limit: MarketLimits | undefined,
   settings: Pick<MarketInfo, "lotSize"> | undefined,
+  marginOf: MarginLookup = ALL_CROSS,
 ): SafeCut {
-  const read = riskInputs(positions, collateral, markOf);
+  const read = riskInputs(positions, collateral, markOf, marginOf);
   const index = read ? read.open.findIndex((position) => position.market === market) : -1;
   const lot = settings ? parseFixed(settings.lotSize) : null;
   if (read === null || index < 0 || !limit || lot === null) return { kind: "unknown" };

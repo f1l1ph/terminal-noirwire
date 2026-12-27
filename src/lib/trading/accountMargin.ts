@@ -1,5 +1,9 @@
-import { BPS_SCALE, FIXED_POINT_SCALE, abs, ceilDiv, floorDiv, toFixedPoint } from "./decimal";
+import { BPS_SCALE, FIXED_POINT_SCALE, abs, ceilDiv, toFixedPoint } from "./decimal";
+import { crossEquityAtoms, type RiskPosition } from "./liquidation";
 import { impliedInitialMarginBps } from "./risk";
+
+/** A sim-scale (1e6) size times this is a fixed-point (1e9) size. */
+const SIM_TO_FIXED = FIXED_POINT_SCALE / 1_000_000n;
 
 /** One perp market the account has a position or resting orders in, in quote atoms and lots. */
 export interface PerpExposure {
@@ -16,6 +20,8 @@ export interface PerpExposure {
   maxLeverage: number;
   /** The market account's own initial margin ratio, in basis points; the ratio implied by `maxLeverage` stands in until it is known. */
   imBps?: number;
+  /** Held in isolated margin: its own bucket backs it and its orders, so it neither adds to nor draws on the shared collateral. */
+  isolated?: boolean;
 }
 
 export type MarginSummary =
@@ -32,34 +38,33 @@ function markAsFixedPoint(mark: string | null): bigint | null {
 }
 
 /**
- * Equity is collateral plus unrealised P&L at the mark; reserved is the
- * initial margin on the worst position the resting orders could build;
- * available is what is left, never below zero. Every figure rounds against
- * the trader. The initial margin ratio is the market account's own once
- * known, and implied by its advertised max leverage until then. A mark that is
- * missing for any exposed market makes the whole summary unknown, because
- * collateral alone would overstate the headroom.
+ * Equity is the cross equity: collateral plus the cross positions' P&L at
+ * the mark. Reserved is the initial margin on the worst position the resting
+ * orders of each cross market could build; available is what is left, never
+ * below zero. An isolated market counts in none of them, since its own bucket
+ * backs it and its orders. Every figure rounds against the trader. The
+ * initial margin ratio is the market account's own once known, and implied
+ * by its advertised max leverage until then. A mark that is missing for any
+ * exposed cross market makes the whole summary unknown, because collateral
+ * alone would overstate the headroom.
  */
 export function summarizeMargin(collateral: bigint, exposures: PerpExposure[]): MarginSummary {
-  let unrealised = 0n;
+  const positions: Pick<RiskPosition, "size" | "quoteAtoms" | "mark">[] = [];
   let reserved = 0n;
   for (const exposure of exposures) {
     const hasExposure =
       exposure.baseLots !== 0n || exposure.openBidLots !== 0n || exposure.openAskLots !== 0n;
-    if (!hasExposure) continue;
+    if (!hasExposure || exposure.isolated) continue;
     const mark = markAsFixedPoint(exposure.mark);
     const imBps = exposure.imBps ?? impliedInitialMarginBps(exposure.maxLeverage);
     if (mark === null || imBps === null) return { kind: "unknown" };
 
-    // Signed base value plus the signed net quote cash flow, counted only
-    // while a position is open. Flooring the signed value lowers equity for a
-    // long and a short alike.
     if (exposure.baseLots !== 0n) {
-      const markedValue = floorDiv(
-        exposure.baseLots * exposure.sizePerLot * mark,
-        FIXED_POINT_SCALE,
-      );
-      unrealised += markedValue + exposure.quoteAtoms;
+      positions.push({
+        size: exposure.baseLots * exposure.sizePerLot * SIM_TO_FIXED,
+        quoteAtoms: exposure.quoteAtoms,
+        mark,
+      });
     }
 
     const worstLots = [
@@ -71,7 +76,8 @@ export function summarizeMargin(collateral: bigint, exposures: PerpExposure[]): 
       FIXED_POINT_SCALE * BPS_SCALE,
     );
   }
-  const equity = collateral + unrealised;
+  const equity = crossEquityAtoms(collateral, positions);
+  if (equity === null) return { kind: "unknown" };
   const free = equity - reserved;
   return { kind: "known", equity, reserved, available: free > 0n ? free : 0n };
 }
