@@ -11,7 +11,8 @@ import { OrderEntry } from "@/components/OrderEntry";
 import { OrderNotice } from "@/components/OrderNotice";
 import { panel, sectionLabel } from "@/components/ui/styles";
 import type { OrderDescriptor } from "@/components/WitnessRail";
-import { LAYOUT_CHANGED_REASON, MOVING_REASON } from "@/lib/rollup/layout";
+import { ExchangeLayoutProvider } from "@/components/UpgradePause";
+import { LAYOUT_CHANGED_REASON, MOVING_REASON, type ExchangeLayout } from "@/lib/rollup/layout";
 import {
   describeNextLayoutError,
   NEXT_PROGRAM_ERROR,
@@ -20,7 +21,11 @@ import {
 import { exitListNotice, exitRowReports, splitExitRows } from "@/lib/trading/exitList";
 import { EXIT_COVERS_NO_LOT, exitCapabilityFor } from "@/lib/trading/orderExits";
 import { earlierExitKept } from "@/lib/trading/rollupClient";
-import type { LocalTriggers } from "@/lib/trading/triggerStore";
+import {
+  exitsAfterUpgrade,
+  type LocalTrigger,
+  type LocalTriggers,
+} from "@/lib/trading/triggerStore";
 import type { TriggerStatuses } from "@/lib/trading/types";
 import {
   LIMITS,
@@ -37,21 +42,34 @@ import {
 const EXIT_LIMIT = 8;
 const DESKTOP_QUERY = "(min-width: 900px)";
 
-const remembered = (price: string, long: boolean) => ({
+const remembered = (price: string, long: boolean, layout?: ExchangeLayout): LocalTrigger => ({
   price,
   size: null,
   slippageBps: 100,
   long,
   setAtMs: NOW - 20 * 60_000,
+  ...(layout ? { layout } : {}),
 });
 
 const LOCAL: Record<string, LocalTriggers> = {
   "NSOL-PERP": {
+    takeProfit: remembered("196.00", true, "next"),
+    stopLoss: remembered("172.00", true, "next"),
+  },
+  "NNVDA-PERP": { stopLoss: remembered("168.00", true, "next") },
+};
+
+/** Set before the upgrade, except the SOL stop loss, set again on the next layout since. */
+const LOCAL_ACROSS_UPGRADE: Record<string, LocalTriggers> = {
+  "NSOL-PERP": {
     takeProfit: remembered("196.00", true),
-    stopLoss: remembered("172.00", true),
+    stopLoss: remembered("172.00", true, "next"),
   },
   "NNVDA-PERP": { stopLoss: remembered("168.00", true) },
 };
+
+const layoutOf = (scenario: NextScenario): ExchangeLayout =>
+  scenario === "moving" ? "moving" : "next";
 
 const ARMED: TriggerStatuses = {
   takeProfit: { state: "armed" },
@@ -106,9 +124,14 @@ function noticeOf(scenario: NextScenario): PositionTriggerControls["notice"] {
 }
 
 function triggerControlsOf(scenario: NextScenario): PositionTriggerControls {
+  const book = scenario === "upgraded" ? LOCAL_ACROSS_UPGRADE : LOCAL;
+  const after = (id: string) =>
+    exitsAfterUpgrade(book[id] ?? {}, book[id] ? ARMED : NOTHING_SET, layoutOf(scenario));
   return {
-    statusesFor: (id) => (LOCAL[id] ? ARMED : NOTHING_SET),
-    localFor: (id) => LOCAL[id] ?? {},
+    statusesFor: (id) => after(id).statuses,
+    localFor: (id) => after(id).local,
+    clearedFor: (id) => after(id).cleared,
+    forgetCleared: () => {},
     apply: async () => ({ done: [], failure: null }),
     refresh: () => {},
     notice: noticeOf(scenario),
@@ -185,6 +208,7 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
   const mark = MARKS[selected] ?? null;
   const position = data.positions.find((held) => held.market === selected) ?? null;
   const empty = data.positions.length === 0 && data.collateral.total === "0";
+  const paused = scenario === "moving";
 
   const ticket = (
     <OrderEntry
@@ -251,7 +275,7 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
       tab={tab}
       onTabChange={setTab}
       positions={data.positions}
-      openOrders={[]}
+      openOrders={data.openOrders ?? []}
       ownFills={[]}
       balances={[]}
       collateral={data.collateral}
@@ -260,10 +284,10 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
       now={NOW}
       hasWallet
       quoteSymbol="USDC"
-      onTransfer={null}
+      onTransfer={paused ? async () => ({ kind: "ok" }) : null}
       onClosePosition={() => {}}
       onReducePosition={() => {}}
-      onCancelOrder={null}
+      onCancelOrder={paused ? () => {} : null}
       cancellingOrderIds={new Set()}
       limits={LIMITS}
       triggers={controls}
@@ -271,9 +295,9 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
     />
   );
 
-  return (
+  const page = (
     <div className="bg-base flex min-h-dvh flex-col">
-      {scenario === "moving" && <LayoutNotice layout="moving" />}
+      {paused && <LayoutNotice layout="moving" />}
       <main className="flex flex-1 flex-col gap-2 px-3 pt-2 pb-2 sm:px-4">
         {desktop ? (
           <MarketContextBar
@@ -322,4 +346,6 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
       </main>
     </div>
   );
+
+  return <ExchangeLayoutProvider layout={layoutOf(scenario)}>{page}</ExchangeLayoutProvider>;
 }

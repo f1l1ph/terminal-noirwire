@@ -6,6 +6,7 @@ import { UNAVAILABLE } from "@/lib/format";
 import { SAFE_MOVE_PRESETS, type SafeMovePercent } from "@/lib/layout/safeMove";
 import {
   FUNDING_NOTE,
+  ISOLATED_LEFT_OUT,
   ISOLATED_MOVE_BASIS,
   MOVE_BASIS,
   ROOM_BASIS,
@@ -45,18 +46,27 @@ export function RoomLine({
   room,
   quoteSymbol,
   withNote,
+  isolatedLeftOut = false,
 }: {
   room: LiquidationRoom;
   quoteSymbol: string;
   /** Shows the funding note under the line, not only in its tooltip. */
   withNote: boolean;
+  /** The account also holds isolated positions, which the line leaves out. */
+  isolatedLeftOut?: boolean;
 }) {
+  const isolatedNote = isolatedLeftOut && (
+    <p className="text-faint text-[11px]">{ISOLATED_LEFT_OUT}</p>
+  );
   if (room.kind === "unknown") {
     return (
-      <p className="text-dim tnum text-[13px]" title={ROOM_UNAVAILABLE}>
-        Room before liquidation{" "}
-        <span className="text-ink underline decoration-dotted">{UNAVAILABLE}</span>
-      </p>
+      <div className="flex flex-col gap-0.5">
+        <p className="text-dim tnum text-[13px]" title={ROOM_UNAVAILABLE}>
+          Room before liquidation{" "}
+          <span className="text-ink underline decoration-dotted">{UNAVAILABLE}</span>
+        </p>
+        {isolatedNote}
+      </div>
     );
   }
   const advice = roomAdvice(room);
@@ -67,6 +77,7 @@ export function RoomLine({
         <span className="underline decoration-dotted">{roomSentence(room, quoteSymbol)}</span>
       </p>
       {penalty && <p className="text-dim tnum text-[12px]">{penalty}</p>}
+      {isolatedNote}
       {advice && <ShortRoomNote level={room.level} text={advice} />}
       {withNote && <p className="text-faint text-[11px]">{FUNDING_NOTE}</p>}
     </div>

@@ -9,6 +9,7 @@ import {
   transferableAmount,
 } from "@/lib/trading/balanceDisplay";
 import { btnGhost, btnPrimary, input, sectionLabel } from "@/components/ui/styles";
+import { useUpgradePaused } from "@/components/UpgradePause";
 
 /** A local, one-second ticker while this control is awaiting a pending transfer's settlement - self-contained, so a countdown needs no `now` prop threaded through AccountDock/BalancesTable. */
 function useLocalNow(active: boolean): number {
@@ -64,12 +65,14 @@ export function TransferControl({
   const [message, setMessage] = useState<string | null>(null);
   const [pendingExpiresAtMs, setPendingExpiresAtMs] = useState<number | null>(null);
   const now = useLocalNow(pendingExpiresAtMs !== null);
+  const upgradePaused = useUpgradePaused();
 
   if (!open) {
     return (
       <button
         type="button"
         className={`${btnGhost} mt-2 w-full px-3 text-[12px]`}
+        disabled={upgradePaused}
         onClick={() => setOpen(true)}
       >
         Transfer between collateral and spot
@@ -176,6 +179,7 @@ export function TransferControl({
           className={`${btnPrimary} flex-1 text-[12px]`}
           disabled={
             busy ||
+            upgradePaused ||
             !amount.trim() ||
             Number(amount) <= 0 ||
             (direction === "toSpot" &&

@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { syncUntilDone } from "@/lib/trading/fillSync";
 import { userMessageLine } from "@/lib/userMessage";
 import { browserLocalStorage } from "@/lib/wallet/index";
+import type { ExchangeLayout } from "@/lib/rollup/layout";
 import {
   clearLocalTrigger,
+  exitsAfterUpgrade,
   loadTriggerBook,
   setLocalTrigger,
   splitTriggerBook,
@@ -44,6 +46,10 @@ export interface TriggerNoticeState {
 export interface PositionTriggerControls {
   statusesFor(market: string): TriggerStatuses | null;
   localFor(market: string): LocalTriggers;
+  /** The exits the upgrade dropped that this terminal still knew of; each shows as not set. */
+  clearedFor(market: string): TriggerKind[];
+  /** Lets go of the remembered prices of this market's cleared exits, once they have been shown. */
+  forgetCleared(market: string): void;
   apply(market: string, steps: TriggerStep[]): Promise<TriggerApplyResult>;
   /**
    * Ask the exchange for the status of this market's triggers: once per
@@ -67,6 +73,8 @@ interface Source {
   statuses: Record<string, TriggerStatuses> | undefined;
   /** Why changes are off right now (trading is open in another tab), or null. */
   blocked: string | null;
+  /** The exchange's layout as last read: an upgrade drops every exit. */
+  layout: ExchangeLayout;
   setTrigger: (market: string, request: TriggerRequest) => Promise<TriggerResult>;
   cancelTrigger: (market: string, kind: TriggerKind) => Promise<TriggerResult>;
   syncMarket: (market: string) => Promise<boolean>;
@@ -86,7 +94,7 @@ function describeStep(step: TriggerStep, priceText: string | null): string {
 }
 
 export function usePositionTriggers(source: Source): PositionTriggerControls | null {
-  const { owner, live, accountLoaded, positions, statuses, blocked } = source;
+  const { owner, live, accountLoaded, positions, statuses, blocked, layout } = source;
   const { setTrigger, cancelTrigger, syncMarket } = source;
   const [book, setBook] = useState<{
     owner: string | null;
@@ -180,6 +188,7 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
             ? setLocalTrigger(storage, owner, market, step.request.kind, {
                 ...step.remember,
                 setAtMs: sentAtMs,
+                layout,
               })
             : clearLocalTrigger(storage, owner, market, step.kind);
         setBook({ owner, live, entries: next });
@@ -202,16 +211,37 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
       setNotice({ market, lines: done, failure: problems.length > 0 ? problems.join(" ") : null });
       return { done, failure };
     },
-    [owner, live, blocked, setTrigger, cancelTrigger, refresh, positions],
+    [owner, live, blocked, layout, setTrigger, cancelTrigger, refresh, positions],
   );
 
+  const upgraded = useCallback(
+    (market: string, local: LocalTriggers) =>
+      exitsAfterUpgrade(local, stateStatuses[market] ?? null, layout),
+    [stateStatuses, layout],
+  );
   const statusesFor = useCallback(
-    (market: string): TriggerStatuses | null => stateStatuses[market] ?? null,
-    [stateStatuses],
+    (market: string): TriggerStatuses | null =>
+      upgraded(market, entries[market] ?? NO_LOCAL).statuses,
+    [upgraded, entries],
   );
   const localFor = useCallback(
-    (market: string): LocalTriggers => standing[market] ?? NO_LOCAL,
-    [standing],
+    (market: string): LocalTriggers => upgraded(market, standing[market] ?? NO_LOCAL).local,
+    [upgraded, standing],
+  );
+  const clearedFor = useCallback(
+    (market: string): TriggerKind[] => upgraded(market, entries[market] ?? NO_LOCAL).cleared,
+    [upgraded, entries],
+  );
+  const forgetCleared = useCallback(
+    (market: string) => {
+      if (!owner) return;
+      const storage = browserLocalStorage();
+      const stored = loadTriggerBook(storage, owner)[market] ?? NO_LOCAL;
+      for (const kind of clearedFor(market)) {
+        if (stored[kind]) clearLocalTrigger(storage, owner, market, kind);
+      }
+    },
+    [owner, clearedFor],
   );
   const dismissNotice = useCallback(() => setNotice(null), []);
   const announce = useCallback(
@@ -221,5 +251,16 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
   );
 
   if (!live) return null;
-  return { statusesFor, localFor, apply, refresh, notice, announce, dismissNotice, blocked };
+  return {
+    statusesFor,
+    localFor,
+    clearedFor,
+    forgetCleared,
+    apply,
+    refresh,
+    notice,
+    announce,
+    dismissNotice,
+    blocked,
+  };
 }

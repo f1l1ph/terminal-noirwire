@@ -5,7 +5,12 @@ import { SafeCutAction } from "@/components/LiquidationHelp";
 import { reduceOnlyPrefill } from "@/components/OrderEntry";
 import { createPersistedStore } from "@/lib/layout/persistedStore";
 import { DEFAULT_SAFE_MOVE, loadSafeMove, saveSafeMove } from "@/lib/layout/safeMove";
-import { CLOSE_TO_LIQUIDATION, FUNDING_NOTE } from "@/lib/trading/liquidationCopy";
+import {
+  CLOSE_TO_LIQUIDATION,
+  FUNDING_NOTE,
+  ISOLATED_LEFT_OUT,
+} from "@/lib/trading/liquidationCopy";
+import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
 import { positionSafeCut } from "@/lib/trading/positionRisk";
 import type { Balance, MarketLimits, Position } from "@/lib/trading/types";
 import { solPerp } from "./support/marketFixtures";
@@ -131,6 +136,112 @@ describe("room before liquidation", () => {
     expect(html).not.toContain("before liquidation");
     expect(html).not.toContain("against you liquidates");
     expect(html).not.toContain("Reduce to survive");
+  });
+});
+
+describe("room before liquidation beside isolated positions", () => {
+  const ETH = solPerp({
+    id: "NETH-PERP",
+    base: "ETH",
+    maxLeverage: 10,
+    markPrice: "3000.000000",
+    markPriceUpdatedAtMs: NOW,
+  });
+  /** Short 2 ETH sold for 6,000 nUSD, at a mark of 3,000, with 900 nUSD of its own margin. */
+  const ETH_SHORT: Position = {
+    market: ETH.id,
+    size: "-2.000",
+    sizeDecimals: 3,
+    entryPrice: "3000.000000",
+    quote: "6000.000000",
+    maintenanceMarginBps: 500,
+  };
+  const ISOLATED_ETH: MarginAdapter = {
+    ...MARGIN_NOT_AVAILABLE,
+    position: (market) =>
+      market === ETH.id
+        ? {
+            mode: "isolated",
+            bucketMargin: "900",
+            size: ETH_SHORT.size,
+            quote: ETH_SHORT.quote!,
+            maintenanceBps: 500,
+          }
+        : null,
+  };
+
+  const twoMarkets = (positions: Position[], margin: MarginAdapter, tab: Tab = "positions") =>
+    renderToStaticMarkup(
+      <AccountDock
+        tab={tab}
+        onTabChange={() => {}}
+        positions={positions}
+        openOrders={[]}
+        ownFills={[]}
+        balances={[]}
+        collateral={collateralOf("500")}
+        marketSettings={(id) => [SOL, ETH].find((market) => market.id === id)}
+        marksByMarket={{
+          [SOL.id]: { price: "150.000000", time: NOW },
+          [ETH.id]: { price: "3000.000000", time: NOW },
+        }}
+        now={NOW}
+        hasWallet
+        quoteSymbol="nUSD"
+        onTransfer={null}
+        onClosePosition={() => {}}
+        onReducePosition={() => {}}
+        onCancelOrder={null}
+        cancellingOrderIds={new Set()}
+        limits={
+          new Map([
+            [SOL.id, LIMITS],
+            [ETH.id, LIMITS],
+          ])
+        }
+        margin={margin}
+      />,
+    );
+
+  it("counts the ETH short against the account while it is cross", () => {
+    // Maintenance 75 + 300, closing fees 0.75 + 3; penalty up to 30.01 + 120.002.
+    const html = twoMarkets([LONG, ETH_SHORT], MARGIN_NOT_AVAILABLE);
+    expect(html).toContain("You can lose about 121.25 nUSD more before liquidation.");
+    expect(html).toContain("A liquidation also takes a penalty of up to 150.02 nUSD.");
+    expect(html).not.toContain(ISOLATED_LEFT_OUT);
+  });
+
+  it("counts only the cross side, and says the isolated positions are left out, on the list and the Margin tab", () => {
+    for (const tab of ["positions", "margin"] as const) {
+      const html = twoMarkets([LONG, ETH_SHORT], ISOLATED_ETH, tab);
+      expect(html, tab).toContain("You can lose about 424.25 nUSD more before liquidation.");
+      expect(html, tab).toContain("A liquidation also takes a penalty of up to 30.01 nUSD.");
+      expect(count(html, ISOLATED_LEFT_OUT), tab).toBe(1);
+    }
+  });
+
+  it("reads an isolated market from its margin mode alone, before its own margin has been read", () => {
+    const modeOnly: MarginAdapter = {
+      ...MARGIN_NOT_AVAILABLE,
+      marketMargin: (market) => ({
+        mode: market === ETH.id ? "isolated" : "cross",
+        holdsPosition: true,
+        hasRestingOrder: false,
+        hasExit: false,
+        freeDirectSlots: 2,
+      }),
+    };
+    const html = twoMarkets([LONG, ETH_SHORT], modeOnly);
+    expect(html).toContain("You can lose about 424.25 nUSD more before liquidation.");
+    expect(html).toContain(ISOLATED_LEFT_OUT);
+  });
+
+  it("shows no account line when every position is isolated, since each risks only its own margin", () => {
+    for (const tab of ["positions", "margin"] as const) {
+      const html = twoMarkets([ETH_SHORT], ISOLATED_ETH, tab);
+      expect(html, tab).not.toContain("before liquidation");
+      expect(html, tab).not.toContain("A liquidation also takes");
+    }
   });
 });
 

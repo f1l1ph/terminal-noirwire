@@ -27,6 +27,9 @@ export const TRIGGER_SHORT: Record<TriggerKind, string> = {
   stopLoss: "SL",
 };
 
+/** Beside an exit the upgrade dropped, which the terminal still remembered. */
+export const CLEARED_BY_UPGRADE = "Cleared by the upgrade. Set it again.";
+
 export function positionIsLong(signedSize: string): boolean {
   return !signedSize.trim().startsWith("-");
 }

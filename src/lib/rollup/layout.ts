@@ -23,8 +23,10 @@ export function layoutOfSession(session: { next?: unknown }): "current" | "next"
 /** How long one read of the layout is trusted before the next send reads it again. */
 export const LAYOUT_FRESH_MS = 15_000;
 
-export const MOVING_NOTICE =
-  "Trading is paused for an upgrade, and nothing is sent until it ends. Take profits and stop losses already set do not carry over, so set them again once trading reopens.";
+/** The one line a panel shows beside the controls the upgrade turns off. */
+export const MOVING_PAUSED = "Trading is paused for an upgrade, and nothing is sent until it ends.";
+
+export const MOVING_NOTICE = `${MOVING_PAUSED} Take profits and stop losses already set do not carry over, so set them again once trading reopens.`;
 
 export const MOVING_REASON =
   "Trading is paused for an upgrade, so this was not sent. Try again once it ends. Nothing was sent.";

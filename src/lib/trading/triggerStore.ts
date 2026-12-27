@@ -1,3 +1,4 @@
+import type { ExchangeLayout } from "../rollup/layout";
 import { ownerDataKeys, type KeyValueStore } from "../wallet/index";
 import type { TriggerKind, TriggerStatuses } from "./types";
 
@@ -10,12 +11,21 @@ export interface LocalTrigger {
   /** The direction of the position it was set on, so a record never outlives a flip to the other side. */
   long: boolean;
   setAtMs: number;
+  /** The exchange's layout when it was set; absent on a record kept from before the terminal read it. */
+  layout?: ExchangeLayout;
 }
 
 export type LocalTriggers = Partial<Record<TriggerKind, LocalTrigger>>;
 export type LocalTriggerBook = Record<string, LocalTriggers>;
 
 const KINDS: readonly TriggerKind[] = ["takeProfit", "stopLoss"];
+
+const LAYOUTS: ReadonlySet<unknown> = new Set<ExchangeLayout>([
+  "current",
+  "next",
+  "moving",
+  "unknown",
+]);
 
 function isLocalTrigger(value: unknown): value is LocalTrigger {
   if (typeof value !== "object" || value === null) return false;
@@ -25,7 +35,8 @@ function isLocalTrigger(value: unknown): value is LocalTrigger {
     (entry.size === null || typeof entry.size === "string") &&
     typeof entry.slippageBps === "number" &&
     typeof entry.long === "boolean" &&
-    typeof entry.setAtMs === "number"
+    typeof entry.setAtMs === "number" &&
+    (entry.layout === undefined || LAYOUTS.has(entry.layout))
   );
 }
 
@@ -109,6 +120,34 @@ export function staleTriggerKinds(
       statuses.readAtMs > record.setAtMs
     );
   });
+}
+
+/**
+ * One market's exits once the upgrade is counted. The exchange drops every
+ * take profit and stop loss when the move starts, and the next layout starts
+ * with none: while it moves no exit stands, and on the next layout only one
+ * set there does. A status read before the move says nothing of the next
+ * layout, so a cleared kind reads as gone and loses its remembered price.
+ */
+export function exitsAfterUpgrade(
+  local: LocalTriggers,
+  statuses: TriggerStatuses | null,
+  layout: ExchangeLayout,
+): { local: LocalTriggers; statuses: TriggerStatuses | null; cleared: TriggerKind[] } {
+  if (layout !== "moving" && layout !== "next") return { local, statuses, cleared: [] };
+  const cleared = KINDS.filter((kind) => {
+    const record = local[kind];
+    if (record) return layout === "moving" || record.layout !== "next";
+    return statuses !== null && statuses[kind].state !== "gone";
+  });
+  if (cleared.length === 0) return { local, statuses, cleared };
+  const kept: LocalTriggers = { ...local };
+  const masked = statuses && { ...statuses };
+  for (const kind of cleared) {
+    delete kept[kind];
+    if (masked) masked[kind] = { state: "gone" };
+  }
+  return { local: kept, statuses: masked, cleared };
 }
 
 /**

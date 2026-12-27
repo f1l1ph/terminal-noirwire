@@ -60,6 +60,7 @@ import { QuestToggle } from "@/components/QuestPoints";
 import { SettingsMenu } from "@/components/SettingsMenu";
 import { TerminalShell } from "@/components/TerminalShell";
 import { LayoutNotice } from "@/components/LayoutNotice";
+import { ExchangeLayoutProvider } from "@/components/UpgradePause";
 import { TerminalNotices, TRADING_IN_OTHER_TAB_NOTICE } from "@/components/TerminalNotices";
 import { DesktopWorkspace } from "@/components/DesktopWorkspace";
 import { PhoneLayout, type PhoneView } from "@/components/PhoneLayout";
@@ -632,6 +633,7 @@ export function Terminal() {
       : tradingAway
         ? KEYS_ELSEWHERE_NOTICE
         : null,
+    layout: trading.layout,
     setTrigger: trading.setTrigger,
     cancelTrigger: trading.cancelTrigger,
     syncMarket,
@@ -1200,7 +1202,7 @@ export function Terminal() {
         </>
       }
     >
-      {content}
+      <ExchangeLayoutProvider layout={trading.layout}>{content}</ExchangeLayoutProvider>
     </TerminalShell>
   );
 }

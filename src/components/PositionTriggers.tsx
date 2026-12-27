@@ -8,6 +8,7 @@ import type { MarketInfo } from "@/lib/market-data/types";
 import { fromFixedPoint, withoutSign } from "@/lib/trading/decimal";
 import {
   bpsFromMark,
+  CLEARED_BY_UPGRADE,
   DEFAULT_TRIGGER_SLIPPAGE_BPS,
   describeSaveScope,
   describeTriggerError,
@@ -38,6 +39,7 @@ import type {
 } from "@/components/hooks/usePositionTriggers";
 import { Dialog } from "@/components/ui/Dialog";
 import { btnGhost, btnPrimary, input } from "@/components/ui/styles";
+import { UpgradePausedLine, useUpgradePaused } from "@/components/UpgradePause";
 
 const TONE_CLASS: Record<TriggerTone, string> = {
   ok: "text-safe",
@@ -75,6 +77,7 @@ export function TriggerRow({
   onEdit: () => void;
 }) {
   const { refresh } = controls;
+  const upgradePaused = useUpgradePaused();
   useEffect(() => {
     refresh(position.market, position.size);
   }, [refresh, position.market, position.size]);
@@ -98,6 +101,12 @@ export function TriggerRow({
         });
         return line ? [line] : [];
       });
+  const cleared = unreadWhileBlocked ? [] : controls.clearedFor(position.market);
+  const clearedKey = cleared.join(" ");
+  const { forgetCleared } = controls;
+  useEffect(() => {
+    if (clearedKey) forgetCleared(position.market);
+  }, [clearedKey, forgetCleared, position.market]);
   const hasTrigger = lines.length > 0;
   useEffect(() => {
     if (!hasTrigger) return;
@@ -109,7 +118,7 @@ export function TriggerRow({
   }, [hasTrigger, refresh, position.market, position.size]);
   return (
     <div className="border-line-subtle mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t pt-3">
-      {lines.length === 0 ? (
+      {lines.length === 0 && cleared.length === 0 ? (
         <p className="text-faint min-w-0 flex-1 basis-40 text-[12px]">
           {unreadWhileBlocked
             ? blockedNotice
@@ -150,6 +159,16 @@ export function TriggerRow({
               )}
             </li>
           ))}
+          {cleared.map((kind) => (
+            <li key={kind} className="flex flex-wrap items-baseline gap-x-2 text-[12px]">
+              <span className="text-faint" aria-hidden="true">
+                {TRIGGER_SHORT[kind]}
+              </span>
+              <span className="sr-only">{TRIGGER_NAME[kind]}</span>
+              <span className="text-faint">Not set</span>
+              <span className="text-faint basis-full text-[12px]">{CLEARED_BY_UPGRADE}</span>
+            </li>
+          ))}
         </ul>
       )}
       {!unreadWhileBlocked && (
@@ -157,6 +176,7 @@ export function TriggerRow({
           type="button"
           className={`${btnGhost} shrink-0 text-[12px]`}
           aria-haspopup="dialog"
+          disabled={upgradePaused}
           onClick={onEdit}
         >
           {lines.length === 0 ? "Add TP/SL" : "Edit TP/SL"}
@@ -249,6 +269,7 @@ export function TriggerEditor({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const titleId = useId();
   const fieldId = useId();
+  const upgradePaused = useUpgradePaused();
   const { refresh } = controls;
   const positionSize = position.size;
   const positionMarket = position.market;
@@ -303,7 +324,7 @@ export function TriggerEditor({
   }
 
   async function save() {
-    if (busy || hasErrors || changes.length === 0 || slippageBps === null) return;
+    if (busy || upgradePaused || hasErrors || changes.length === 0 || slippageBps === null) return;
     const steps: TriggerStep[] = [];
     for (const change of changes) {
       if (change.op === "cancel") {
@@ -628,6 +649,7 @@ export function TriggerEditor({
               ))}
             </div>
           )}
+          <UpgradePausedLine />
 
           <div className="flex gap-3">
             <button
@@ -641,7 +663,7 @@ export function TriggerEditor({
             <button
               type="submit"
               className={`${btnPrimary} h-11 flex-1`}
-              disabled={busy || hasErrors || changes.length === 0}
+              disabled={busy || upgradePaused || hasErrors || changes.length === 0}
             >
               {busy ? "Saving" : "Save"}
             </button>

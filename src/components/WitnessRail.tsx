@@ -4,6 +4,7 @@ import { isMainnetBuild } from "@/lib/network";
 import type { OwnFillRecord } from "@/lib/trading/tags";
 import type { OpenOrder, Side } from "@/lib/trading/types";
 import { btnGhost, panel, sectionLabel } from "@/components/ui/styles";
+import { UpgradePausedLine, useUpgradePaused } from "@/components/UpgradePause";
 
 export type RailStepType =
   | "submitted"
@@ -148,6 +149,7 @@ export function WitnessRail({
   // network's own number is not mistaken for anything else, so it gets no
   // prefix word at all.
   const networkWord = isLocalNetwork(network) ? "local " : "";
+  const upgradePaused = useUpgradePaused();
   const title = isMainnetBuild() ? "Your private orders" : "Witness rail";
   // A reused wallet that already has funds or a position before this
   // session's first order is named as such, not narrated as the result of
@@ -282,7 +284,7 @@ export function WitnessRail({
           <button
             type="button"
             className={`${btnGhost} h-8 w-full px-3 text-[12px]`}
-            disabled={cancelling}
+            disabled={cancelling || upgradePaused}
             onClick={onCancelOrder ?? onCancelAll}
           >
             {cancelling
@@ -291,6 +293,7 @@ export function WitnessRail({
                 ? `Cancel order ${openOrder.orderId}`
                 : `Cancel all ${marketDisplayName(order.market)} orders`}
           </button>
+          <UpgradePausedLine className="mt-1" />
           {cancelPending && (
             <p className="text-faint mt-1 text-[12px]">
               Checking with the venue. Do not resend yet. About{" "}

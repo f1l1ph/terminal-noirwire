@@ -54,6 +54,7 @@ import { btnGhost, sectionLabel } from "@/components/ui/styles";
 import type { PositionTriggerControls } from "@/components/hooks/usePositionTriggers";
 import { TriggerEditor, TriggerNotice, TriggerRow } from "@/components/PositionTriggers";
 import { TransferControl, type TransferFn } from "@/components/TransferControl";
+import { UpgradePausedLine, useUpgradePaused } from "@/components/UpgradePause";
 import { isMainnetBuild } from "@/lib/network";
 import { walletlessDockText } from "@/lib/trading/uiRules";
 import { ACCOUNT_NOT_SHOWN_AWAY } from "@/lib/trading/openCopy";
@@ -240,6 +241,7 @@ export function AccountDock({
             quoteSymbol={quoteSymbol}
             limits={limits}
             exposureUnreadable={exposureUnreadable}
+            margin={margin}
           />
         )}
       </div>
@@ -257,11 +259,29 @@ function freshMarkLookup(
   };
 }
 
-/** The account's room before liquidation where the dock shows the program's own figures (null elsewhere), unknown while the account holds exposure this terminal cannot read. */
+function isIsolated(margin: MarginAdapter, market: string): boolean {
+  return (
+    margin.position(market)?.mode === "isolated" || margin.marketMargin(market)?.mode === "isolated"
+  );
+}
+
+/** The open positions that share the account's collateral; an isolated one risks only its own margin. */
+function crossPositionsOf(positions: Position[], margin: MarginAdapter): Position[] {
+  return positions.filter(
+    (position) => Number(position.size) !== 0 && !isIsolated(margin, position.market),
+  );
+}
+
+/**
+ * The cross account's room before liquidation where the dock shows the
+ * program's own figures (null elsewhere), unknown while the account holds
+ * exposure this terminal cannot read. Collateral covers only the cross
+ * positions, so with none of them there is no account line.
+ */
 function roomOf(
   risks: Map<string, PositionRisk> | null,
   exposureUnreadable: boolean,
-  positions: Position[],
+  crossPositions: Position[],
   collateral: Balance | null,
   markOf: (market: string) => string | null,
   limits: ReadonlyMap<string, MarketLimits>,
@@ -269,8 +289,9 @@ function roomOf(
 ): LiquidationRoom | null {
   if (risks === null) return null;
   if (exposureUnreadable) return { kind: "unknown" };
+  if (crossPositions.length === 0) return null;
   return accountRoom(
-    positions,
+    crossPositions,
     collateral?.total ?? null,
     markOf,
     marketRoomCosts(limits, marketSettings),
@@ -356,6 +377,7 @@ function PositionsTable({
 }) {
   const [editingMarket, setEditingMarket] = useState<string | null>(null);
   const tripwireMood = useTripwireMood();
+  const upgradePaused = useUpgradePaused();
   const open = positions.filter((position) => Number(position.size) !== 0);
   const editing = triggers ? open.find((position) => position.market === editingMarket) : undefined;
   const editingSettings = editing ? marketSettings(editing.market) : undefined;
@@ -371,13 +393,28 @@ function PositionsTable({
   const risks = exposureUnreadable
     ? unknownPositionRisks(open)
     : positionRisks(open, collateral?.total ?? null, markOf);
-  const room = roomOf(risks, exposureUnreadable, open, collateral, markOf, limits, marketSettings);
+  const crossOpen = crossPositionsOf(open, margin);
+  const room = roomOf(
+    risks,
+    exposureUnreadable,
+    crossOpen,
+    collateral,
+    markOf,
+    limits,
+    marketSettings,
+  );
   return (
     <>
+      <UpgradePausedLine className="mb-2" />
       {exposureUnreadable && <UnreadableExposureNote />}
       {room && (
         <div className="mb-2">
-          <RoomLine room={room} quoteSymbol={quoteSymbol} withNote={false} />
+          <RoomLine
+            room={room}
+            quoteSymbol={quoteSymbol}
+            withNote={false}
+            isolatedLeftOut={crossOpen.length < open.length}
+          />
         </div>
       )}
       {triggers && <TriggerNotice controls={triggers} />}
@@ -617,6 +654,7 @@ function PositionsTable({
                 <button
                   type="button"
                   className={`${btnGhost} flex-1 text-[12px]`}
+                  disabled={upgradePaused}
                   onClick={() => onReduce(position)}
                 >
                   Reduce
@@ -624,6 +662,7 @@ function PositionsTable({
                 <button
                   type="button"
                   className={`${btnGhost} flex-1 text-[12px]`}
+                  disabled={upgradePaused}
                   onClick={() => onClose(position)}
                 >
                   Close position
@@ -683,6 +722,7 @@ function OpenOrdersTable({
   onCancel: ((market: string, orderId: string) => void) | null;
   cancellingOrderIds: ReadonlySet<string>;
 }) {
+  const upgradePaused = useUpgradePaused();
   if (openOrders.length === 0) {
     return (
       <EmptyState
@@ -692,67 +732,72 @@ function OpenOrdersTable({
     );
   }
   return (
-    <table className="tnum w-full text-left text-[13px]">
-      <thead className="text-faint text-[11px] uppercase">
-        <tr>
-          <th className="font-normal">Market</th>
-          <th className="font-normal">Side</th>
-          <th className="font-normal">Type</th>
-          <th className="font-normal">Price</th>
-          <th className="font-normal">Remaining</th>
-          <th className="font-normal">Expires</th>
-          <th className="font-normal"></th>
-        </tr>
-      </thead>
-      <tbody>
-        {openOrders.map((order) => {
-          const settings = marketSettings(order.market);
-          return (
-            <tr key={order.orderId} className="border-line-subtle border-t">
-              <td className="py-1.5">{marketDisplayName(order.market)}</td>
-              <td className={order.side === "buy" ? "text-safe" : "text-danger"}>
-                {order.side === "buy" ? "buy" : "sell"}
-              </td>
-              <td className="text-dim">{order.type}</td>
-              <td>
-                {order.price
-                  ? formatDecimal(order.price, settings ? shownPriceDecimals(settings) : 2)
-                  : UNAVAILABLE}
-              </td>
-              <td>{formatDecimal(order.remainingSize, settings ? sizeDecimalsOf(settings) : 4)}</td>
-              <td
-                className={isExpired(order, now) ? "text-warning" : "text-faint"}
-                title={
-                  isExpired(order, now)
-                    ? "This order has expired. It still holds its margin until it is cancelled."
-                    : "When the order's own expiry passes"
-                }
-              >
-                {order.expiresAtMs === undefined
-                  ? UNAVAILABLE
-                  : order.expiresAtMs === null
-                    ? "Never"
-                    : formatTimeLeft(order.expiresAtMs, now)}
-              </td>
-              <td className="py-1.5 text-right">
-                {onCancel && (
-                  <button
-                    type="button"
-                    className={`${btnGhost} px-2 text-[11px]`}
-                    disabled={cancellingOrderIds.has(order.orderId)}
-                    onClick={() => onCancel(order.market, order.orderId)}
-                  >
-                    {cancellingOrderIds.has(order.orderId)
-                      ? "Cancelling…"
-                      : `Cancel #${order.orderId}`}
-                  </button>
-                )}
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <>
+      {onCancel && <UpgradePausedLine className="mb-2" />}
+      <table className="tnum w-full text-left text-[13px]">
+        <thead className="text-faint text-[11px] uppercase">
+          <tr>
+            <th className="font-normal">Market</th>
+            <th className="font-normal">Side</th>
+            <th className="font-normal">Type</th>
+            <th className="font-normal">Price</th>
+            <th className="font-normal">Remaining</th>
+            <th className="font-normal">Expires</th>
+            <th className="font-normal"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {openOrders.map((order) => {
+            const settings = marketSettings(order.market);
+            return (
+              <tr key={order.orderId} className="border-line-subtle border-t">
+                <td className="py-1.5">{marketDisplayName(order.market)}</td>
+                <td className={order.side === "buy" ? "text-safe" : "text-danger"}>
+                  {order.side === "buy" ? "buy" : "sell"}
+                </td>
+                <td className="text-dim">{order.type}</td>
+                <td>
+                  {order.price
+                    ? formatDecimal(order.price, settings ? shownPriceDecimals(settings) : 2)
+                    : UNAVAILABLE}
+                </td>
+                <td>
+                  {formatDecimal(order.remainingSize, settings ? sizeDecimalsOf(settings) : 4)}
+                </td>
+                <td
+                  className={isExpired(order, now) ? "text-warning" : "text-faint"}
+                  title={
+                    isExpired(order, now)
+                      ? "This order has expired. It still holds its margin until it is cancelled."
+                      : "When the order's own expiry passes"
+                  }
+                >
+                  {order.expiresAtMs === undefined
+                    ? UNAVAILABLE
+                    : order.expiresAtMs === null
+                      ? "Never"
+                      : formatTimeLeft(order.expiresAtMs, now)}
+                </td>
+                <td className="py-1.5 text-right">
+                  {onCancel && (
+                    <button
+                      type="button"
+                      className={`${btnGhost} px-2 text-[11px]`}
+                      disabled={upgradePaused || cancellingOrderIds.has(order.orderId)}
+                      onClick={() => onCancel(order.market, order.orderId)}
+                    >
+                      {cancellingOrderIds.has(order.orderId)
+                        ? "Cancelling…"
+                        : `Cancel #${order.orderId}`}
+                    </button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </>
   );
 }
 
@@ -867,6 +912,7 @@ function BalancesTable({
           ))}
         </tbody>
       </table>
+      {onTransfer && collateral && <UpgradePausedLine className="mt-2" />}
       {onTransfer && collateral && (
         <TransferControl
           onTransfer={onTransfer}
@@ -888,6 +934,7 @@ function MarginTable({
   quoteSymbol,
   limits,
   exposureUnreadable,
+  margin,
 }: {
   positions: Position[];
   collateral: Balance | null;
@@ -897,6 +944,7 @@ function MarginTable({
   quoteSymbol: string;
   limits: ReadonlyMap<string, MarketLimits>;
   exposureUnreadable: boolean;
+  margin: MarginAdapter;
 }) {
   const markOf = freshMarkLookup(marksByMarket, now);
   const risks = exposureUnreadable
@@ -916,10 +964,11 @@ function MarginTable({
     );
   }
   const accountLeverageShown = leverageCell(risks ? accountLeverage(risks) : null, null, false);
+  const crossOpen = crossPositionsOf(positions, margin);
   const room = roomOf(
     risks,
     exposureUnreadable,
-    positions,
+    crossOpen,
     collateral,
     markOf,
     limits,
@@ -933,7 +982,12 @@ function MarginTable({
       {exposureUnreadable && <UnreadableExposureNote />}
       {room && (
         <div className="mb-3">
-          <RoomLine room={room} quoteSymbol={quoteSymbol} withNote />
+          <RoomLine
+            room={room}
+            quoteSymbol={quoteSymbol}
+            withNote
+            isolatedLeftOut={perpPositions.some((position) => isIsolated(margin, position.market))}
+          />
         </div>
       )}
       <table className="tnum w-full text-left text-[13px]">

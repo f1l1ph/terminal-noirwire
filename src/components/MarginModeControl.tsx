@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { useUpgradePaused } from "@/components/UpgradePause";
 import type { MarginAdapter, MarginMode, MarketMarginState } from "@/lib/trading/marginAdapter";
 import {
   isolatedUnavailable,
@@ -28,6 +29,7 @@ export function MarginModeControl({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const noteId = useId();
+  const upgradePaused = useUpgradePaused();
   if (!state) return null;
 
   const change = modeChange(state);
@@ -62,7 +64,7 @@ export function MarginModeControl({
               key={mode}
               type="button"
               aria-pressed={state.mode === mode}
-              disabled={blocked || busy}
+              disabled={blocked || busy || upgradePaused}
               onClick={() => choose(mode)}
               className={`h-8 flex-1 rounded-full text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 max-[899px]:h-11 ${
                 state.mode === mode

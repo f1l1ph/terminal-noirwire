@@ -105,6 +105,8 @@ import type { TriggerApplyResult, TriggerStep } from "@/components/hooks/usePosi
 import { ConfirmOrderDialog, RealMoneyDialog, type FrozenOrder } from "@/components/OrderDialogs";
 import { MaxLossLine, TicketExits } from "@/components/TicketExits";
 import { TicketExitList } from "@/components/TicketExitList";
+import { useUpgradePaused } from "@/components/UpgradePause";
+import { MOVING_PAUSED } from "@/lib/rollup/layout";
 import {
   addExitRow,
   allowsExitList,
@@ -374,6 +376,7 @@ export function OrderEntry({
 }) {
   const mainnet = isMainnetBuild();
   const testCopy = mainnet ? null : TEST_ONLY_COPY;
+  const upgradePaused = useUpgradePaused();
   const isPerp = market?.kind === "perp";
   const [side, setSide] = useState<Side>("buy");
   const [orderType, setOrderType] = useState<"market" | "limit">("market");
@@ -953,6 +956,7 @@ export function OrderEntry({
 
   const canSubmit =
     hasWallet &&
+    !upgradePaused &&
     !marketBlock &&
     !sessionBlock &&
     !gate &&
@@ -974,6 +978,7 @@ export function OrderEntry({
 
   const confirmBlocker = (() => {
     if (!market) return null;
+    if (upgradePaused) return MOVING_PAUSED;
     if (marketBlock) return marketBlock;
     if (sessionBlock) return sessionBlock;
     if (gate) return tradeGateLabel(gate);
@@ -1004,6 +1009,7 @@ export function OrderEntry({
   /** The one line that says why the order button is off, only while the form itself is what is missing. */
   const reason: { text: string; tone: ReasonTone; code: OrderBlockReason | null } | null = (() => {
     if (!market || !validation) return null;
+    if (upgradePaused && hasWallet) return { text: MOVING_PAUSED, tone: "warning", code: null };
     if (marketBlock || !hasWallet || gate || accountUnknown) return null;
     if (sessionRule) return { text: sessionRule, tone: "warning", code: null };
     if (limitsBlock) {
@@ -1538,6 +1544,9 @@ export function OrderEntry({
     primaryLabel = action.label;
     primaryClass = action.disabled ? btnGhost : btnPrimary;
     primaryDisabled = action.disabled;
+  } else if (upgradePaused) {
+    primaryClass = btnGhost;
+    primaryDisabled = true;
   } else if (marketBlock) {
     primaryLabel = viewOnly ? "View only" : "Market closed";
     primaryClass = btnGhost;

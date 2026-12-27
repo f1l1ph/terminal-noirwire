@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 import { Dialog } from "@/components/ui/Dialog";
+import { UpgradePausedLine, useUpgradePaused } from "@/components/UpgradePause";
 import { btnGhost, btnPrimary, input } from "@/components/ui/styles";
 import { formatFixedPoint, UNAVAILABLE } from "@/lib/format";
 import { fromFixedPoint, parseFixed } from "@/lib/trading/decimal";
@@ -118,6 +119,7 @@ export function MarginDialogBody({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const upgradePaused = useUpgradePaused();
   const { position, quoteSymbol } = target;
 
   const maxRemovable = target.mark === null ? null : maxRemovableMargin(position, target.mark);
@@ -129,7 +131,7 @@ export function MarginDialogBody({
   const after = positionLiquidation(target, extra);
 
   const confirm = () => {
-    if (checked.kind !== "ok" || busy) return;
+    if (checked.kind !== "ok" || busy || upgradePaused) return;
     setBusy(true);
     setFailure(null);
     const amount = fromFixedPoint(checked.amount, 9);
@@ -218,6 +220,7 @@ export function MarginDialogBody({
           {failure}
         </p>
       )}
+      <UpgradePausedLine />
       <div className="flex gap-2">
         <button type="button" className={`${btnGhost} flex-1 text-[12px]`} onClick={onDone}>
           Cancel
@@ -225,7 +228,7 @@ export function MarginDialogBody({
         <button
           type="button"
           className={`${btnPrimary} flex-1 text-[12px]`}
-          disabled={checked.kind !== "ok" || busy}
+          disabled={checked.kind !== "ok" || busy || upgradePaused}
           onClick={confirm}
         >
           {busy ? "Working…" : direction === "add" ? "Add margin" : "Remove margin"}
@@ -248,6 +251,7 @@ export function IsolatedMarginLine({
 }) {
   const [open, setOpen] = useState(false);
   const titleId = useId();
+  const upgradePaused = useUpgradePaused();
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
       <span className="bg-surface border-line rounded-tile text-dim border px-2 py-0.5">
@@ -259,7 +263,8 @@ export function IsolatedMarginLine({
       <button
         type="button"
         aria-label={`Add or remove margin on ${target.name}`}
-        className="border-line text-ink hover:bg-surface-raised rounded-tile ml-auto min-h-8 border px-2.5 text-[12px] max-[899px]:min-h-11"
+        className="border-line text-ink hover:bg-surface-raised rounded-tile ml-auto min-h-8 border px-2.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-40 max-[899px]:min-h-11"
+        disabled={upgradePaused}
         onClick={() => setOpen(true)}
       >
         Add or remove margin

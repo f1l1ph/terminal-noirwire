@@ -7,10 +7,18 @@ import type {
   MarketMarginState,
 } from "@/lib/trading/marginAdapter";
 import type { MarketSessionState, SessionAdapter } from "@/lib/trading/sessionAdapter";
-import type { Balance, MarketLimits, Position } from "@/lib/trading/types";
+import type { Balance, MarketLimits, OpenOrder, Position } from "@/lib/trading/types";
 
 export type NextScenario =
-  "closed" | "isolated" | "exits" | "edit" | "moving" | "empty" | "refusals" | "ticket";
+  | "closed"
+  | "isolated"
+  | "exits"
+  | "edit"
+  | "moving"
+  | "upgraded"
+  | "empty"
+  | "refusals"
+  | "ticket";
 
 export const NEXT_SCENARIOS: readonly NextScenario[] = [
   "closed",
@@ -18,6 +26,7 @@ export const NEXT_SCENARIOS: readonly NextScenario[] = [
   "exits",
   "edit",
   "moving",
+  "upgraded",
   "empty",
   "refusals",
   "ticket",
@@ -287,6 +296,8 @@ export interface ScenarioData {
   marginStates: Record<string, MarketMarginState>;
   /** Positions held in isolated margin, by market. */
   isolated: Record<string, IsolatedPositionState>;
+  /** Orders still resting, none unless named. */
+  openOrders?: OpenOrder[];
 }
 
 const FREE_CROSS: MarketMarginState = {
@@ -366,6 +377,27 @@ const SCENARIOS: Record<NextScenario, ScenarioData> = {
     positions: [SOL_WITH_EXITS],
     collateral: funded("2400.00", "1860.00"),
     marginStates: { "NSOL-PERP": crossHolding(true) },
+    isolated: {},
+    openOrders: [
+      {
+        orderId: "41",
+        tag: "",
+        market: "NSOL-PERP",
+        side: "buy",
+        type: "limit",
+        price: "176.00",
+        size: "1.000",
+        remainingSize: "1.000",
+        reduceOnly: false,
+        expiresAtMs: null,
+      },
+    ],
+  },
+  upgraded: {
+    selected: "NSOL-PERP",
+    positions: [SOL_WITH_EXITS, NVDA_LONG],
+    collateral: funded("4800.00", "2210.00"),
+    marginStates: { "NSOL-PERP": crossHolding(true), "NNVDA-PERP": crossHolding(true) },
     isolated: {},
   },
   empty: {

@@ -99,6 +99,8 @@ const STATUSES: Record<string, TriggerStatuses> = {
 const CONTROLS: PositionTriggerControls = {
   statusesFor: (id) => STATUSES[id] ?? null,
   localFor: (id) => LOCAL[id] ?? {},
+  clearedFor: () => [],
+  forgetCleared: () => {},
   apply: async () => ({
     done: [],
     failure: "The exchange did not accept this. Nothing was changed. Try again in a moment.",
