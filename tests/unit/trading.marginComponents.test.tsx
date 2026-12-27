@@ -172,7 +172,7 @@ describe("position row", () => {
     const html = dock(adapterWith({ position: () => ISOLATED, funding: () => FUNDING }));
     expect(html).toContain("Add or remove margin");
     expect(html).toContain("126.32");
-    expect(html).toContain("Longs pay shorts. You pay about 0.19 nUSD per hour");
+    expect(html).toContain("Longs pay shorts. At the last rate, you pay about 0.19 nUSD per hour");
   });
 
   it("shows the funding a short receives, and a closed session's pause", () => {
@@ -199,7 +199,9 @@ describe("position row", () => {
         margin={adapterWith({ funding: () => FUNDING })}
       />,
     );
-    expect(receiving).toContain("Longs pay shorts. You receive about 0.18 nUSD per hour");
+    expect(receiving).toContain(
+      "Longs pay shorts. At the last rate, you receive about 0.18 nUSD per hour",
+    );
     expect(receiving).not.toContain("Add or remove margin");
     const closed = dock(adapterWith({ funding: () => ({ ...FUNDING, sessionOpen: false }) }));
     expect(closed).toContain("Funding is paused while this market is closed");

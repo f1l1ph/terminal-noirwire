@@ -35,9 +35,9 @@ export interface IsolatedPositionState {
   maintenanceBps: number;
 }
 
-/** A market's funding right now. */
+/** A market's funding as the last step charged it, and when the next step comes. */
 export interface MarketFundingState {
-  /** The funding rate per hour in parts per million of a position's value; positive means longs pay shorts. */
+  /** The rate the last funding step charged, per hour in parts per million of a position's value; positive means longs pay shorts. The next step may charge another. */
   ratePerHourPpm: number;
   /** When funding is next settled, in milliseconds since the epoch. */
   nextStepAtMs: number;

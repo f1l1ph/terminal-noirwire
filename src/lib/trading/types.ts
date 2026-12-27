@@ -223,11 +223,14 @@ export interface TriggerRequest {
   price: string;
   worstPrice: string;
   size: string | null;
+  /** The position already shows an exit of this kind, which this one takes the place of. */
+  replaces?: boolean;
 }
 
 /** What setting or removing a trigger came to; never a bare success the caller has to guess at. */
 export type TriggerResult =
-  | { kind: "ok" }
+  /** `warning` says what went through but did not finish, such as an earlier exit that could not be removed. */
+  | { kind: "ok"; warning?: string }
   | { kind: "refused"; reason: string }
   /** Set only while the outcome is not yet certain; see `PendingSettlement`. */
   | { kind: "pending"; pending: PendingSettlement<TriggerResult> };

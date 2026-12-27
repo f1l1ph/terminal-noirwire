@@ -77,7 +77,7 @@ describe("adding rows", () => {
     expect(rows).toHaveLength(MAX_EXITS_PER_POSITION);
   });
 
-  it("starts a row empty and for the whole position", () => {
+  it("starts a row empty and for the whole order", () => {
     const [row] = addExitRow([], "stopLoss", WIDE, "x");
     expect(row).toEqual({ id: "x", kind: "stopLoss", input: null, size: { mode: "whole" } });
   });
@@ -113,12 +113,10 @@ describe("one row", () => {
     expect(view([tp("a", "160.005")]).rows[0]?.message).toContain("steps of 0.01");
   });
 
-  it("refuses an amount of zero, off the lot, or above the position", () => {
+  it("refuses an amount of zero, off the lot, or above the order", () => {
     expect(view([tp("a", "160", amount("0"))]).rows[0]?.message).toContain("Enter an amount");
     expect(view([tp("a", "160", amount("0.0005"))]).rows[0]?.message).toContain("increments");
-    expect(view([tp("a", "160", amount("4"))]).rows[0]?.message).toContain(
-      "more than your position",
-    );
+    expect(view([tp("a", "160", amount("4"))]).rows[0]?.message).toContain("more than this order");
   });
 
   it("leaves a row with nothing entered alone: not an error, not sent", () => {
@@ -148,7 +146,9 @@ describe("across rows", () => {
   });
 
   it("refuses rows past 8 in total", () => {
-    const rows = Array.from({ length: 9 }, (_, index) => tp(`r${index}`, String(160 + index)));
+    const rows = Array.from({ length: 9 }, (_, index) =>
+      tp(`r${index}`, String(160 + index), amount("0.3")),
+    );
     const result = view(rows, { capability: { takeProfits: 9, stopLosses: 1 } });
     expect(result.rows[8]?.message).toContain("at most 8");
     expect(result.rows[7]?.message).toBeNull();
@@ -160,6 +160,40 @@ describe("across rows", () => {
   });
 });
 
+describe("what an exit sent with an order covers", () => {
+  it("names the order, never the position, in what each exit closes", () => {
+    const whole = view([tp("a", "160"), tp("b", "170")]);
+    expect(whole.rows[0]?.summary).toBe("Closes all of this order at 160.00");
+    expect(whole.rows[0]?.summary).not.toContain("position");
+    expect(whole.rows[1]?.message).not.toContain("position");
+    const part = view([tp("a", "160", amount("1.5"))]);
+    expect(part.rows[0]?.summary).toBe("Closes 50% of this order at 160.00");
+    expect(view([tp("a", "160", amount("4"))]).rows[0]?.message).toBe(
+      "That is more than this order.",
+    );
+  });
+});
+
+describe("take profits that together would close more than the order", () => {
+  it("refuses a take profit that closes nothing, so the order is never sent with it", () => {
+    const result = view([tp("a", "160"), tp("b", "170")]);
+    expect(result.hasError).toBe(true);
+    expect(result.rows[1]?.message).toContain("closes nothing");
+    expect(result.sendable.map((exit) => exit.id)).toEqual(["a"]);
+  });
+
+  it("sends what each take profit closes, not what was typed", () => {
+    const result = view([tp("a", "160", amount("2")), tp("b", "170", amount("2"))]);
+    expect(result.hasError).toBe(false);
+    expect(result.sendable.map((exit) => exit.size)).toEqual(["2", "1"]);
+  });
+
+  it("sends no size for an exit that closes all of the order", () => {
+    const result = view([tp("a", "160", amount("3")), sl("b", "140")]);
+    expect(result.sendable.map((exit) => exit.size)).toEqual([null, null]);
+  });
+});
+
 describe("the ladder out", () => {
   it("summarises each step as the share it closes", () => {
     const result = view([
@@ -168,36 +202,36 @@ describe("the ladder out", () => {
       tp("c", "180", amount("1")),
     ]);
     expect(result.rows.map((row) => row.summary)).toEqual([
-      "Closes 33.3% at 160.00",
-      "Closes 33.3% at 170.00",
-      "Closes 33.3% at 180.00",
+      "Closes 33.3% of this order at 160.00",
+      "Closes 33.3% of this order at 170.00",
+      "Closes 33.3% of this order at 180.00",
     ]);
   });
 
-  it("closes only what is left when sizes add up to more than the position", () => {
+  it("closes only what is left when sizes add up to more than the order", () => {
     const result = view([tp("a", "160", amount("2")), tp("b", "170", amount("2"))]);
-    expect(result.rows[0]?.summary).toBe("Closes 66.6% at 160.00");
-    expect(result.rows[1]?.summary).toBe("Closes 33.3% at 170.00");
+    expect(result.rows[0]?.summary).toBe("Closes 66.6% of this order at 160.00");
+    expect(result.rows[1]?.summary).toBe("Closes 33.3% of this order at 170.00");
   });
 
   it("shows a whole percent without a decimal and never rounds a share up", () => {
     const result = view([tp("a", "160", amount("1.5"))]);
-    expect(result.rows[0]?.summary).toBe("Closes 50% at 160.00");
+    expect(result.rows[0]?.summary).toBe("Closes 50% of this order at 160.00");
     const sixth = view([tp("a", "160", amount("0.5"))]);
-    expect(sixth.rows[0]?.summary).toBe("Closes 16.6% at 160.00");
+    expect(sixth.rows[0]?.summary).toBe("Closes 16.6% of this order at 160.00");
   });
 
   it("works through take profits from the nearest price, whatever order the rows are in", () => {
     const result = view([tp("far", "170", amount("2")), tp("near", "160", amount("2"))]);
-    expect(result.rows[0]?.summary).toBe("Closes 33.3% at 170.00");
-    expect(result.rows[1]?.summary).toBe("Closes 66.6% at 160.00");
+    expect(result.rows[0]?.summary).toBe("Closes 33.3% of this order at 170.00");
+    expect(result.rows[1]?.summary).toBe("Closes 66.6% of this order at 160.00");
   });
 
   it("says when earlier take profits already close everything", () => {
     const result = view([tp("a", "160"), tp("b", "170")]);
-    expect(result.rows[0]?.summary).toBe("Closes 100% at 160.00");
-    expect(result.rows[1]?.summary).toBe(
-      "Closes nothing: earlier take profits already close the whole position",
+    expect(result.rows[0]?.summary).toBe("Closes all of this order at 160.00");
+    expect(result.rows[1]?.message).toBe(
+      "This take profit closes nothing: earlier take profits already close all of this order. Remove it or lower their amounts.",
     );
   });
 

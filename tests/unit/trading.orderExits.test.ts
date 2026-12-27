@@ -15,6 +15,8 @@ import {
 } from "@/lib/rollup/exitHandleStore";
 import { memoryStore } from "./support/rollupFixtures";
 
+const PROGRAM = "exchange-program";
+
 const exit = (id: string, kind: OrderExit["kind"], price: string): OrderExit => ({
   id,
   kind,
@@ -117,23 +119,45 @@ describe("how many exits a position may hold", () => {
 describe("the exits this device set, kept for the owner", () => {
   it("keeps each handle by market and kind, oldest first, and forgets one", () => {
     const storage = memoryStore();
-    rememberExitHandle(storage, "owner", 0, "takeProfit", 11n);
-    rememberExitHandle(storage, "owner", 0, "takeProfit", 12n);
-    rememberExitHandle(storage, "owner", 0, "stopLoss", 13n);
-    rememberExitHandle(storage, "owner", 0, "takeProfit", 11n);
-    expect(loadExitHandles(storage, "owner")).toEqual([
-      { marketId: 0, kind: "takeProfit", handle: 11n },
-      { marketId: 0, kind: "takeProfit", handle: 12n },
-      { marketId: 0, kind: "stopLoss", handle: 13n },
+    rememberExitHandle(storage, "owner", PROGRAM, 0, "takeProfit", 11n);
+    rememberExitHandle(storage, "owner", PROGRAM, 0, "takeProfit", 12n);
+    rememberExitHandle(storage, "owner", PROGRAM, 0, "stopLoss", 13n, "order");
+    rememberExitHandle(storage, "owner", PROGRAM, 0, "takeProfit", 11n);
+    expect(loadExitHandles(storage, "owner", PROGRAM)).toEqual([
+      { marketId: 0, kind: "takeProfit", handle: 11n, source: "position" },
+      { marketId: 0, kind: "takeProfit", handle: 12n, source: "position" },
+      { marketId: 0, kind: "stopLoss", handle: 13n, source: "order" },
     ]);
-    forgetExitHandle(storage, "owner", 0, "takeProfit", 11n);
-    expect(loadExitHandles(storage, "owner").map((kept) => kept.handle)).toEqual([12n, 13n]);
-    expect(loadExitHandles(storage, "other")).toEqual([]);
+    forgetExitHandle(storage, "owner", PROGRAM, 0, "takeProfit", 11n);
+    expect(loadExitHandles(storage, "owner", PROGRAM).map((kept) => kept.handle)).toEqual([
+      12n,
+      13n,
+    ]);
+    expect(loadExitHandles(storage, "other", PROGRAM)).toEqual([]);
+  });
+
+  it("keeps every handle however many there are, so a live exit can always be removed", () => {
+    const storage = memoryStore();
+    for (let handle = 1n; handle <= 100n; handle += 1n) {
+      rememberExitHandle(storage, "owner", PROGRAM, 0, "stopLoss", handle);
+    }
+    const kept = loadExitHandles(storage, "owner", PROGRAM);
+    expect(kept).toHaveLength(100);
+    expect(kept[0]?.handle).toBe(1n);
+  });
+
+  it("keeps the handles of each exchange program apart", () => {
+    const storage = memoryStore();
+    rememberExitHandle(storage, "owner", PROGRAM, 0, "stopLoss", 21n);
+    rememberExitHandle(storage, "owner", "another-program", 0, "stopLoss", 31n);
+    expect(loadExitHandles(storage, "owner", PROGRAM).map((kept) => kept.handle)).toEqual([21n]);
+    forgetExitHandle(storage, "owner", PROGRAM, 0, "stopLoss", 21n);
+    expect(loadExitHandles(storage, "owner", "another-program")).toHaveLength(1);
   });
 
   it("reads nothing from a record that is not what it wrote", () => {
     const storage = memoryStore();
     storage.setItem("noirwire-terminal-exit-handles:owner", "{not json");
-    expect(loadExitHandles(storage, "owner")).toEqual([]);
+    expect(loadExitHandles(storage, "owner", PROGRAM)).toEqual([]);
   });
 });

@@ -6,7 +6,10 @@ import {
   Transaction,
   TransactionInstruction,
 } from "@solana/web3.js";
+import { InstructionsV4 } from "@noirwire/orderbook";
 import { RollupTradingClient } from "@/lib/trading/rollupClient";
+import { MOVING_REASON, watchLayout } from "@/lib/rollup/layout";
+import { LAYOUT_WORD } from "@/lib/rollup/sdkNext";
 import { json, memoryStore } from "./support/rollupFixtures";
 import { keypairOwnerSigner, type OwnerSigner } from "@/lib/wallet/ownerSigner";
 import { MAINNET_PINS } from "@/lib/rollup/pins";
@@ -57,12 +60,15 @@ const DEPLOYMENT: PublicDeployment = {
 };
 
 /** What `/v1/open/prepare` sends: `open_trader` with the gate paying and already signed as the gate. */
-function preparedBase64(shape: { feePayer?: PublicKey; extra?: boolean } = {}): string {
+function preparedBase64(
+  shape: { feePayer?: PublicKey; extra?: boolean; next?: boolean } = {},
+): string {
+  const builder = shape.next ? new InstructionsV4(PROGRAM) : programInstructions(PROGRAM);
   const transaction = new Transaction({
     feePayer: shape.feePayer ?? GATE.publicKey,
     blockhash: Keypair.generate().publicKey.toBase58(),
     lastValidBlockHeight: 100,
-  }).add(programInstructions(PROGRAM).openTrader(GATE.publicKey, OWNER.publicKey, ORDER_KEYS));
+  }).add(builder.openTrader(GATE.publicKey, OWNER.publicKey, ORDER_KEYS));
   if (shape.extra) {
     transaction.add(
       SystemProgram.transfer({
@@ -93,6 +99,8 @@ function harness(options: {
   prepare?: () => Response;
   submit?: () => Response;
   signer?: (real: OwnerSigner) => OwnerSigner;
+  /** The exchange account's layout word, read fresh by the session. */
+  layoutWord?: number;
 }): Harness {
   const events: string[] = [];
   let open = options.open ?? false;
@@ -142,6 +150,9 @@ function harness(options: {
     tokenIndexBySymbol: new Map(),
     collateralToken: { mint: Keypair.generate().publicKey, custodyNonce: 0n },
     gate: GATE.publicKey,
+    ...(options.layoutWord === undefined
+      ? {}
+      : { layout: watchLayout(async () => options.layoutWord ?? null) }),
     tokenExpiresAtMs: Number.MAX_SAFE_INTEGER,
     saveKeyCheckpoint: () => {},
     close: () => {},
@@ -171,6 +182,25 @@ function harness(options: {
     },
   };
 }
+
+describe("opening an account on an exchange that runs the next layout", () => {
+  const nextPrepared = () =>
+    json(200, { transaction: preparedBase64({ next: true }), expiresAtMs: NOW + 45_000 });
+
+  it("signs the next layout's opening", async () => {
+    const h = harness({ layoutWord: LAYOUT_WORD.next, prepare: nextPrepared });
+    const outcome = await h.client.openAccount(h.wallet, "invite-code");
+    expect(outcome).toEqual({ kind: "opened", reference: "sig-open" });
+    expect(h.signer.signTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("signs nothing while the exchange is moving between layouts", async () => {
+    const h = harness({ layoutWord: LAYOUT_WORD.moving, prepare: nextPrepared });
+    const outcome = await h.client.openAccount(h.wallet, "invite-code");
+    expect(outcome).toEqual({ kind: "notSent", reason: MOVING_REASON });
+    expect(h.signer.signTransaction).not.toHaveBeenCalled();
+  });
+});
 
 describe("opening an account on mainnet", () => {
   it("rebuilds the transaction, has the wallet sign it once, submits it and reports the reference", async () => {

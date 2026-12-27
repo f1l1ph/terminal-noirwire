@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, Transaction, type Connection } from "@solana/web3.js";
 import nacl from "tweetnacl";
-import { ownerActionSpecEnvelope } from "@noirwire/orderbook";
+import { InstructionsV4, ownerActionSpecEnvelope } from "@noirwire/orderbook";
 import {
   installOrderKeysSigned,
   messageDeclined,
@@ -205,6 +205,28 @@ describe("installOrderKeysSigned", () => {
     expect(transaction.signatures.map((entry) => entry.publicKey.toBase58())).toEqual([
       transaction.feePayer?.toBase58(),
     ]);
+  });
+
+  it("sends the next layout's signed replacement when the exchange runs the next layout", async () => {
+    const w = wallet();
+    const r = rollup([null]);
+    views.push(theirs, ours);
+    await installOrderKeysSigned(r.connection, w.signer, KEYS, PACKAGE_PROGRAM_ID, {
+      ...timing,
+      next: true,
+    });
+    const [proof, replace] = Transaction.from(r.sent[0]).instructions;
+    const wanted = new InstructionsV4(PACKAGE_PROGRAM_ID).setOrderKeysSigned(
+      OWNER.publicKey,
+      KEYS.publicKeys,
+      3,
+      BigInt(CLOCK + 100),
+    );
+    expect(Buffer.from(replace.data)).toEqual(Buffer.from(wanted.data));
+    expect(replace.keys.map((key) => key.pubkey.toBase58())).toEqual(
+      wanted.keys.map((key) => key.pubkey.toBase58()),
+    );
+    expect(proof.programId.toBase58()).toBe("Ed25519SigVerify111111111111111111111111111");
   });
 
   it("sends nothing when the view already holds these keys", async () => {

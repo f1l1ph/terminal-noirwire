@@ -6,6 +6,7 @@ import {
   Transaction,
   type TransactionInstruction,
 } from "@solana/web3.js";
+import { InstructionsV4 } from "@noirwire/orderbook";
 import { openAndFund } from "@/lib/rollup/fundingClient";
 import { keypairOwnerSigner } from "@/lib/wallet/ownerSigner";
 import { PACKAGE_PROGRAM_ID, programInstructions, type CustodyToken } from "@/lib/rollup/sdk";
@@ -39,6 +40,25 @@ interface Shape {
   /** Marks the owner writable in `open_trader`, which lets the transaction spend from it. */
   ownerWritable?: boolean;
   extra?: Parameters<Transaction["add"]>[number];
+  /** Built with the next layout's `open_trader_v4` and `deposit_v4`, naming the principal sidecar when set. */
+  next?: { principal: boolean };
+}
+
+/** The next layout's open and deposit, as the service builds them there. */
+function nextPair(owner: Keypair, orderKeys: PublicKey[], principal: boolean) {
+  const v4 = new InstructionsV4(PACKAGE_PROGRAM_ID);
+  return [
+    v4.openTrader(GATE.publicKey, owner.publicKey, orderKeys),
+    v4.deposit(
+      FAUCET.publicKey,
+      FAUCET_TOKENS,
+      CUSTODY,
+      owner.publicKey,
+      { collateral: true },
+      GRANT_ATOMS,
+      principal,
+    ),
+  ];
 }
 
 /**
@@ -72,7 +92,7 @@ function preparedTransactionBase64(owner: Keypair, orderKeys: PublicKey[], shape
     feePayer: shape.feePayer ?? GATE.publicKey,
     blockhash: Keypair.generate().publicKey.toBase58(), // any 32-byte base58 value serializes fine as a stand-in
     lastValidBlockHeight: 0,
-  }).add(open, deposit);
+  }).add(...(shape.next ? nextPair(owner, orderKeys, shape.next.principal) : [open, deposit]));
   if (shape.extra) transaction.add(shape.extra);
   return transaction
     .serialize({ requireAllSignatures: false, verifySignatures: false })
@@ -87,7 +107,12 @@ function orderKeys(count = 4): PublicKey[] {
   return Array.from({ length: count }, () => Keypair.generate().publicKey);
 }
 
-async function signedByOwner(owner: Keypair, keys: PublicKey[], shape: Shape) {
+async function signedByOwner(
+  owner: Keypair,
+  keys: PublicKey[],
+  shape: Shape,
+  next?: { principal: boolean },
+) {
   let submitted: string | null = null;
   const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input).endsWith("/v1/fund/prepare")) {
@@ -106,9 +131,54 @@ async function signedByOwner(owner: Keypair, keys: PublicKey[], shape: Shape) {
     keys.map((key) => key.toBase58()),
     CUSTODY,
     fetchFn,
+    PACKAGE_PROGRAM_ID,
+    next,
   );
   return { outcome, submitted };
 }
+
+describe("openAndFund on an exchange that runs the next layout", () => {
+  it("signs the next layout's open and deposit, the deposit naming what was paid in", async () => {
+    const owner = Keypair.generate();
+    const keys = orderKeys();
+    const { outcome, submitted } = await signedByOwner(
+      owner,
+      keys,
+      { next: { principal: true } },
+      { principal: true },
+    );
+    expect(outcome.kind).toBe("granted");
+    expect(submitted).not.toBeNull();
+  });
+
+  it("signs nothing for the current layout's pair, which the program no longer runs", async () => {
+    const owner = Keypair.generate();
+    const { outcome, submitted } = await signedByOwner(owner, orderKeys(), {}, { principal: true });
+    expect(outcome.kind).toBe("error");
+    expect(submitted).toBeNull();
+  });
+
+  it("signs nothing for a deposit that leaves out what was paid in while the exchange tracks it", async () => {
+    const owner = Keypair.generate();
+    const { outcome, submitted } = await signedByOwner(
+      owner,
+      orderKeys(),
+      { next: { principal: false } },
+      { principal: true },
+    );
+    expect(outcome.kind).toBe("error");
+    expect(submitted).toBeNull();
+  });
+
+  it("signs nothing for the next layout's pair while the exchange runs the current one", async () => {
+    const owner = Keypair.generate();
+    const { outcome, submitted } = await signedByOwner(owner, orderKeys(), {
+      next: { principal: false },
+    });
+    expect(outcome.kind).toBe("error");
+    expect(submitted).toBeNull();
+  });
+});
 
 describe("openAndFund: the two-step open-and-fund flow", () => {
   it("prepares, signs with the owner key only, and submits, returning the grant", async () => {

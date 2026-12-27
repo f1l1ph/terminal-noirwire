@@ -34,7 +34,11 @@ function limitFor(capability: ExitCapability, kind: TriggerKind): number {
   return kind === "takeProfit" ? capability.takeProfits : capability.stopLosses;
 }
 
-/** What one exit closes when it fires: the whole position, or a fixed amount of it. */
+/**
+ * What one exit closes when it fires: all of what its order opens, or a fixed
+ * amount of that. An exit sent with an order is bound to the order and never
+ * covers more of the position than the order opened.
+ */
 export type ExitRowSize = { mode: "whole" } | { mode: "amount"; text: string };
 
 export interface ExitRow {
@@ -84,7 +88,7 @@ export interface ExitRowView {
   guaranteed: boolean;
 }
 
-/** One exit ready to send: its price, and the amount it closes (null: the whole position). */
+/** One exit ready to send: its price, and the amount it closes (null: all of what the order opens). */
 export interface SendableExit {
   id: string;
   kind: TriggerKind;
@@ -113,6 +117,9 @@ interface Checked {
   guaranteed: boolean;
 }
 
+const CLOSES_NOTHING =
+  "This take profit closes nothing: earlier take profits already close all of this order. Remove it or lower their amounts.";
+
 function kindName(kind: TriggerKind): string {
   return TRIGGER_NAME[kind].toLowerCase();
 }
@@ -128,8 +135,7 @@ function amountError(
   if (lotValue !== null && lotValue > 0n && amount % lotValue !== 0n) {
     return { error: `Use increments of ${plainNumber(lot)}.` };
   }
-  if (orderSize !== null && amount > orderSize)
-    return { error: "That is more than your position." };
+  if (orderSize !== null && amount > orderSize) return { error: "That is more than this order." };
   return { amount };
 }
 
@@ -208,6 +214,14 @@ export function ticketExitListView(params: {
   });
 
   const closes = closingSizes(checked, long, orderSize);
+  // The exchange refuses the whole order when its take profits add up to more
+  // than it opens, so one that would close nothing is an error here.
+  for (const item of checked) {
+    if (item.row.kind !== "takeProfit" || item.price === null) continue;
+    if ((closes.get(item.row.id) ?? 1n) > 0n) continue;
+    item.message = CLOSES_NOTHING;
+    item.price = null;
+  }
   const outcomeFor = (item: Checked, closing: bigint | null): bigint | null =>
     item.price === null || closing === null || closing <= 0n || entry === null
       ? null
@@ -241,21 +255,12 @@ export function ticketExitListView(params: {
 
   return {
     rows: views,
-    sendable: checked.flatMap((item) =>
-      item.price === null || item.row.input === null
-        ? []
-        : [
-            {
-              id: item.row.id,
-              kind: item.row.kind,
-              price: item.price,
-              size:
-                item.row.size.mode === "whole" || item.size === null
-                  ? null
-                  : plainNumber(fromFixedPoint(item.size, 9)),
-            },
-          ],
-    ),
+    sendable: checked.flatMap((item) => {
+      if (item.price === null || item.row.input === null) return [];
+      const closing = closes.get(item.row.id) ?? null;
+      const size = sentSize(item, closing, orderSize);
+      return [{ id: item.row.id, kind: item.row.kind, price: item.price, size }];
+    }),
     totalProfit,
     maxLoss: nearestStopLoss(checked, closes, { long, entry, takerFeeBps, tick, priceDecimals }),
     hasError: views.some((view) => view.message !== null),
@@ -287,6 +292,17 @@ function closingSizes(
   return closes;
 }
 
+/**
+ * The amount an exit is sent with: what it closes once the take profits nearer
+ * the entry have closed theirs, so the take profits never add up to more than
+ * the order. Null when that is all of the order.
+ */
+function sentSize(item: Checked, closing: bigint | null, orderSize: bigint | null): string | null {
+  const amount = closing ?? (item.row.size.mode === "whole" ? null : item.size);
+  if (amount === null || (orderSize !== null && amount >= orderSize)) return null;
+  return plainNumber(fromFixedPoint(amount, 9));
+}
+
 function closeOf(item: Checked, available: bigint): bigint {
   if (item.row.size.mode === "whole" || item.size === null) return available;
   return item.size < available ? item.size : available;
@@ -299,9 +315,10 @@ function summaryFor(
   priceDecimals: number,
 ): string | null {
   const price = item.price === null ? null : parseFixed(item.price);
-  if (price === null || closing === null || orderSize === null) return null;
-  if (closing <= 0n) return "Closes nothing: earlier take profits already close the whole position";
-  return `Closes ${shareOf(closing, orderSize)} at ${fromFixedPoint(price, priceDecimals)}`;
+  if (price === null || closing === null || orderSize === null || closing <= 0n) return null;
+  const at = fromFixedPoint(price, priceDecimals);
+  if (closing >= orderSize) return `Closes all of this order at ${at}`;
+  return `Closes ${shareOf(closing, orderSize)} of this order at ${at}`;
 }
 
 /** A share as a percent, cut down to one decimal when it is not whole so shares never add up to more than 100%. */

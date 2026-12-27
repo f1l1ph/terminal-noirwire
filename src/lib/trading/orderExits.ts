@@ -30,6 +30,8 @@ export interface OrderExitsOutcome {
 export const EXIT_DID_NOT_FIT = "It did not fit beside the order. Set it on the position.";
 export const EXIT_NOT_REPORTED =
   "The exchange did not report this exit. Check the position before you rely on it.";
+export const EXIT_COVERS_NO_LOT =
+  "It covers no whole lot of this order as it filled, so the exchange set nothing for it.";
 
 /** One exit's result as the exchange wrote it: the handle it was set under, or why it was refused. */
 export interface CarriedExitResult {

@@ -137,9 +137,16 @@ describe("the list of exits", () => {
     expect(html).toContain('aria-label="Take profit 1 price"');
     expect(html).toContain("Take profit 1 percent from your entry");
     expect(html).toContain('aria-label="Take profit 1 size"');
-    expect(html).toContain("Whole position");
+    expect(html).toContain("Whole order");
     expect(html).toContain('aria-label="Remove take profit 1"');
     expect(html).toContain('aria-label="Stop loss 1 price"');
+  });
+
+  it("offers to close the whole order, never the whole position, and says what it covers", () => {
+    const html = list([row("a", "takeProfit", "160")]);
+    expect(html).toContain("Whole order");
+    expect(html).not.toContain("Whole position");
+    expect(html).toContain("These close only what this order opens.");
   });
 
   it("explains why nothing more can be added once the limit is reached", () => {
@@ -159,7 +166,7 @@ describe("the list of exits", () => {
 
   it("shows what each row closes and its result", () => {
     const html = list([row("a", "takeProfit", "160", { mode: "amount", text: "1" })]);
-    expect(html).toContain("Closes 33.3% at 160.00");
+    expect(html).toContain("Closes 33.3% of this order at 160.00");
     expect(html).toContain("Estimated profit +");
     expect(html).toContain("If every take profit fills in order");
   });

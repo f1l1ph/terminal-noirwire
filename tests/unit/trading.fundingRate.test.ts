@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { toFixedPoint } from "@/lib/trading/decimal";
 import {
   FUNDING_CLOSED_NOTE,
+  fundingBarText,
   fundingCountdown,
+  fundingLineFor,
   fundingPayer,
   fundingRateLine,
   fundingRatePercent,
@@ -47,6 +49,22 @@ describe("fundingCountdown", () => {
     expect(fundingCountdown(now + 400, now)).toBe("in 1 second");
     expect(fundingCountdown(now, now)).toBe("now");
     expect(fundingCountdown(now - 5_000, now)).toBe("now");
+  });
+});
+
+describe("the rate the exchange states", () => {
+  const state = { ratePerHourPpm: 125, nextStepAtMs: 1_000 + 12 * 60_000, sessionOpen: true };
+
+  it("is shown as the last step's rate, never as the rate the next step charges", () => {
+    const bar = fundingBarText(state, 1_000);
+    expect(bar.value).toBe("Last 0.0125% per hour, next in 12 minutes");
+    expect(bar.title).toMatch(/next step may charge a different rate/);
+    expect(fundingLineFor(state, "10", "100", "nUSD")).toBe(
+      "Longs pay shorts. At the last rate, you pay about 0.13 nUSD per hour",
+    );
+    expect(fundingLineFor({ ...state, ratePerHourPpm: 0 }, "10", "100", "nUSD")).toBe(
+      "The last funding step charged nothing",
+    );
   });
 });
 

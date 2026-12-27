@@ -4,7 +4,12 @@ import type { FundOutcome } from "../trading/types";
 import type { OwnerSigner } from "../wallet/ownerSigner";
 import { userMessageLine } from "../userMessage";
 import { signChecked } from "./ownerSend";
-import { PACKAGE_PROGRAM_ID, programInstructions, type CustodyToken } from "./sdk";
+import {
+  PACKAGE_PROGRAM_ID,
+  programInstructions,
+  type CustodyToken,
+  type NextAccountLayout,
+} from "./sdk";
 import { amountToQuoteAtoms } from "./units";
 
 const prepareResponseSchema = z.object({
@@ -30,6 +35,18 @@ const UNEXPECTED_TRANSACTION =
  */
 const NO_FAUCET_REASON = /no faucet/i;
 
+/** Where a collateral deposit built by `program` names the depositor's token account. */
+function tokenAccountIndex(
+  program: ReturnType<typeof programInstructions>,
+  collateral: CustodyToken,
+  owner: PublicKey,
+): number {
+  const marker = PublicKey.unique();
+  return program
+    .deposit(owner, marker, collateral, owner, { collateral: true }, 0n)
+    .keys.findIndex((key) => key.pubkey.equals(marker));
+}
+
 function sameInstruction(
   actual: TransactionInstruction,
   expected: TransactionInstruction,
@@ -52,7 +69,8 @@ function sameInstruction(
  * custody of `collateral` (the Exchange's own collateral token, read from
  * the Exchange account), from a depositor that is not the owner and naming
  * the owner nowhere. Only the depositor and its token account are the
- * service's to choose.
+ * service's to choose. On the next layout both are its `_v4` forms, the
+ * deposit naming the seat's principal when `next.principal` says so.
  */
 function isExpectedFunding(
   transaction: Transaction,
@@ -61,18 +79,19 @@ function isExpectedFunding(
   collateral: CustodyToken,
   programId: PublicKey,
   amountAtoms: bigint,
+  next: NextAccountLayout | undefined,
 ): boolean {
   const { feePayer, instructions } = transaction;
   if (!feePayer || feePayer.equals(owner) || instructions.length !== 2) return false;
   const [open, deposit] = instructions;
-  const program = programInstructions(programId);
+  const program = programInstructions(programId, next);
 
   const expectedOpen = program.openTrader(feePayer, owner, [...orderKeys]);
   const ownerKey = open.keys[1];
   if (!sameInstruction(open, expectedOpen) || ownerKey.isWritable) return false;
 
   const depositor = deposit.keys[0]?.pubkey;
-  const from = deposit.keys[6]?.pubkey;
+  const from = deposit.keys[tokenAccountIndex(program, collateral, owner)]?.pubkey;
   if (!depositor || !from) return false;
   const expectedDeposit = program.deposit(
     depositor,
@@ -105,6 +124,7 @@ export async function openAndFund(
   collateral: CustodyToken,
   fetchFn: typeof fetch = fetch,
   programId: PublicKey = PACKAGE_PROGRAM_ID,
+  next?: NextAccountLayout,
 ): Promise<FundOutcome> {
   const ownerAddress = owner.publicKey.toBase58();
   let prepareResponse: Response;
@@ -130,6 +150,7 @@ export async function openAndFund(
       collateral,
       programId,
       amountToQuoteAtoms(prepared.amount),
+      next,
     );
     if (!expected) return { kind: "error", message: UNEXPECTED_TRANSACTION };
   } catch {

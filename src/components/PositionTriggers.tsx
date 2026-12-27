@@ -316,7 +316,13 @@ export function TriggerEditor({
       const size = draft.whole ? null : draft.size.trim();
       steps.push({
         op: "set",
-        request: { kind: change.kind, price, worstPrice: worst, size },
+        request: {
+          kind: change.kind,
+          price,
+          worstPrice: worst,
+          size,
+          replaces: exists[change.kind],
+        },
         remember: { price, size, slippageBps, long },
       });
     }

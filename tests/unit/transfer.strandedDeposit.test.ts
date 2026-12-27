@@ -113,6 +113,17 @@ describe("a deposit refused while the exchange is being upgraded", () => {
     expect(again).toMatchObject({ status: "done" });
     expect(world.solana.sent).toHaveLength(2);
   });
+
+  it("is not stranded when the exchange moved to its next layout after the deposit was built", async () => {
+    const world = makeWorld();
+    world.stagedLanding(ATOMS);
+    world.rollup.script({ fate: "fail", code: 6176 });
+    const outcome = await deposit(world.env, { amount: AMOUNT, intent: { kind: "new" } });
+    expect(outcome).toMatchObject({ status: "refused", reason: "upgrade-under-way" });
+    const record = world.record()!;
+    expect(record.stranded).toBeUndefined();
+    expect(attentionOf(record, null, [record])).toMatchObject({ resumable: true });
+  });
 });
 
 describe("a deposit the program refused once its move into the rollup is final", () => {

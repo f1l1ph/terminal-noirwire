@@ -14,6 +14,8 @@ import {
   VIEW_NOT_READABLE_MESSAGE,
   type SignMessage,
 } from "@/lib/rollup/sdk";
+import { LAYOUT_WORD, NEXT_GATE, NextLayoutCalls } from "@/lib/rollup/sdkNext";
+import type { NextRoot } from "@/lib/rollup/nextLayoutRead";
 import { memoryStore } from "./support/rollupFixtures";
 
 const QUOTE_MINT = Keypair.generate().publicKey.toBase58();
@@ -88,7 +90,18 @@ interface Stage {
   view?: () => Promise<{ orderKeys: PublicKey[] }>;
   /** Trade as a mainnet session does: the network-checked wallet signer, and no wallet secret. */
   mainnetSigner?: boolean;
+  /** The exchange account's layout word; none by default. */
+  layoutWord?: number;
+  /** What the next layout's root record states when read; nothing switched on by default. */
+  root?: () => NextRoot;
+  now?: () => number;
 }
+
+const QUIET_ROOT: NextRoot = {
+  gates: 0,
+  profitWaitSeconds: 0,
+  pages: { riskPages: [0], perps: [0], poolPages: undefined, withExt: [], principal: false },
+};
 
 const memorySeeds = () => {
   const seeds = new Map<string, Uint8Array>();
@@ -105,8 +118,14 @@ const memorySeeds = () => {
 async function build(owner: Keypair, stage: Stage = {}) {
   vi.stubGlobal("window", { localStorage: memoryStore() });
   const installed: string[][] = [];
+  const installedOnNext: boolean[] = [];
   let signer: SignMessage | null = null;
   const view = stage.view ?? (async () => ({ orderKeys: [] as PublicKey[] }));
+
+  vi.doMock("@/lib/rollup/nextLayoutRead", () => ({
+    readNextRoot: async () => stage.root?.() ?? QUIET_ROOT,
+    readNextMarketState: async () => ({ rows: new Map(), exts: new Map() }),
+  }));
 
   vi.doMock("@/lib/rollup/sdk", async (importOriginal) => {
     const real = await importOriginal<typeof import("@/lib/rollup/sdk")>();
@@ -141,10 +160,18 @@ async function build(owner: Keypair, stage: Stage = {}) {
           mint: new PublicKey(mint),
           custodyNonce: COLLATERAL_CUSTODY_NONCE + BigInt(index),
         })),
+        layout: stage.layoutWord,
       }),
       decodeMarketAccount: (data: Uint8Array) => CHAIN.get(data[0]),
-      installOrderKeys: async (_c: unknown, _o: unknown, keys: { publicKeys: PublicKey[] }) => {
+      installOrderKeys: async (
+        _c: unknown,
+        _o: unknown,
+        keys: { publicKeys: PublicKey[] },
+        _programId: unknown,
+        onNext = false,
+      ) => {
         installed.push(keys.publicKeys.map((key) => key.toBase58()));
+        installedOnNext.push(onNext);
       },
       TraderClient: FakeTraderClient,
     };
@@ -173,13 +200,15 @@ async function build(owner: Keypair, stage: Stage = {}) {
     fetchFn,
     overrides: stage.overrides,
     seeds: memorySeeds(),
+    ...(stage.now ? { now: stage.now } : {}),
   });
-  return { session, installed, signer: () => signer };
+  return { session, installed, installedOnNext, signer: () => signer };
 }
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock("@/lib/rollup/sdk");
+  vi.doUnmock("@/lib/rollup/nextLayoutRead");
   vi.resetModules();
 });
 
@@ -319,6 +348,28 @@ describe("buildRealSession: order keys", () => {
     expect(installed).toEqual([fresh]);
   });
 
+  it("replaces keys with the next layout's call while the exchange runs the next layout", async () => {
+    const owner = Keypair.generate();
+    const legacy = freshOrderKeys(deriveLegacyOrderSeed(owner)).publicKeys;
+    const { session, installedOnNext } = await build(owner, {
+      view: async () => ({ orderKeys: legacy }),
+      layoutWord: LAYOUT_WORD.next,
+    });
+    await session;
+    expect(installedOnNext).toEqual([true]);
+  });
+
+  it("replaces keys with the current layout's call while the exchange runs the current layout", async () => {
+    const owner = Keypair.generate();
+    const legacy = freshOrderKeys(deriveLegacyOrderSeed(owner)).publicKeys;
+    const { session, installedOnNext } = await build(owner, {
+      view: async () => ({ orderKeys: legacy }),
+      layoutWord: LAYOUT_WORD.current,
+    });
+    await session;
+    expect(installedOnNext).toEqual([false]);
+  });
+
   it("keeps the account's own keys from the new seed, installing nothing", async () => {
     const owner = Keypair.generate();
     const inView = [5, 1, 2, 7].map(
@@ -351,5 +402,68 @@ describe("buildRealSession: order keys", () => {
     });
     await expect(session).rejects.toThrow("fetch failed");
     expect(installed).toEqual([]);
+  });
+});
+
+describe("buildRealSession: the next layout's settings", () => {
+  it("reads the root record again as it ages, so the next order names pages opened since", async () => {
+    const owner = Keypair.generate();
+    let clock = Date.now();
+    let root = QUIET_ROOT;
+    const { session } = await build(owner, {
+      layoutWord: LAYOUT_WORD.next,
+      root: () => root,
+      now: () => clock,
+    });
+    const built = await session;
+    const next = built.next;
+    if (!next) throw new Error("the session runs the next layout");
+    expect(built.triggersLive).toBe(false);
+
+    const opened: NextRoot = {
+      gates: NEXT_GATE.attachedExits | NEXT_GATE.profitWait,
+      profitWaitSeconds: 3_600,
+      pages: {
+        riskPages: [0],
+        perps: [0],
+        poolPages: Array.from({ length: 8 }, (_, page) => page),
+        withExt: [0],
+        principal: true,
+      },
+    };
+    root = opened;
+    await next.refresh?.();
+    expect(next.pages).toEqual(QUIET_ROOT.pages);
+
+    clock += 15_001;
+    await next.refresh?.();
+    expect(next.pages).toEqual(opened.pages);
+    expect(next.gates).toBe(opened.gates);
+    expect(next.profitWaitSeconds).toBe(3_600);
+    expect(built.triggersLive).toBe(true);
+
+    const key = Keypair.generate().publicKey;
+    const call = {
+      orderKey: key,
+      owner: key,
+      expiresAt: 0n,
+      replacement: key,
+      clientOrderId: 1n,
+      marketId: 0,
+    };
+    const order = {
+      side: 0,
+      orderType: 0,
+      price: 1n,
+      size: 1n,
+      reduceOnly: false,
+      secret: new Uint8Array(16),
+      expiry: 0n,
+    };
+    const named = (instruction: { keys: { pubkey: PublicKey }[] }) =>
+      instruction.keys.map((meta) => meta.pubkey.toBase58());
+    expect(named(next.calls.placeOrder(call, order))).toEqual(
+      named(new NextLayoutCalls(next.calls.programId, opened.pages).placeOrder(call, order)),
+    );
   });
 });

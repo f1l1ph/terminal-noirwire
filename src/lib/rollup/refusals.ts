@@ -1,5 +1,5 @@
 import type { Side } from "../trading/types";
-import { describeNextLayoutError } from "./nextRefusals";
+import { describeNextLayoutError, NEXT_PROGRAM_ERROR } from "./nextRefusals";
 
 /** What this session knows about the order's own market, used to word a refusal. */
 export interface RefusalContext {
@@ -305,6 +305,15 @@ export function describeProgramError(number: number, market: RefusalContext = {}
   const sentence = SENTENCES[number];
   if (sentence === undefined) return describeNextLayoutError(number);
   return typeof sentence === "string" ? sentence : sentence(market);
+}
+
+const TO_SPOT_WHILE_PROFIT_WAITS =
+  "While profit waits for every market to settle, nothing moves from collateral to spot, whatever the amount. Try again once every market has settled. Nothing moved.";
+
+/** A refused move between collateral and spot in words. While profit waits, no move to spot goes through at any amount, so the withdrawal sentence would mislead. */
+export function describeTransferRefusal(number: number, toSpot: boolean): string | null {
+  if (toSpot && number === NEXT_PROGRAM_ERROR.profitWaiting) return TO_SPOT_WHILE_PROFIT_WAITS;
+  return describeProgramError(number);
 }
 
 /** `describeProgramError` for a failed transaction's code, which names this program's error only from 6000 up. */

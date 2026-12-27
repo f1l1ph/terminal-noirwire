@@ -17,9 +17,16 @@ import {
 } from "./deployment";
 import { installOrderKeysSigned } from "./ownerMessages";
 import { isMainnetOwnerSigner } from "./mainnetOwner";
-import { layoutOfWord, watchLayout, type ExchangeLayout, type LayoutWatch } from "./layout";
+import {
+  LAYOUT_FRESH_MS,
+  layoutOfWord,
+  MOVING_REASON,
+  watchLayout,
+  type ExchangeLayout,
+  type LayoutWatch,
+} from "./layout";
 import { fundingTermsOf, marketMatchesChain } from "./markets";
-import { readNextMarketState, readNextRoot } from "./nextLayoutRead";
+import { readNextMarketState, readNextRoot, type NextRoot } from "./nextLayoutRead";
 import { nextMarketsFrom, type NextMarket } from "./nextMarkets";
 import {
   decodeNextView,
@@ -168,6 +175,13 @@ export interface NextLayoutSession {
   readMarkets?(): Promise<ReadonlyMap<number, NextMarket>>;
   /** The owner's view with what only the next layout states in it. A test fake may omit it. */
   readView?(): Promise<NextViewRead>;
+  /**
+   * Reads the root record again once the last read is older than
+   * `LAYOUT_FRESH_MS`, and takes its switches and pages into this session in
+   * place, so the next call names what the exchange opened since. A read that
+   * fails keeps what was read before. A test fake may omit it.
+   */
+  refresh?(): Promise<void>;
   /** One order-key call the client has no method of its own for; null when it cannot be sent. A test fake may omit it. */
   keyedCall?(
     kind: number,
@@ -292,6 +306,14 @@ interface ExchangeTokens {
  * The Exchange account's registered tokens (public). Read at the program's
  * own Exchange address, not the one `/v1/deployment` names.
  */
+/** Takes the root record's switches and pages into a live session's next-layout half, in place, its call builder too. */
+function takeNextRoot(next: NextLayoutSession, root: NextRoot): void {
+  next.gates = root.gates;
+  next.profitWaitSeconds = root.profitWaitSeconds;
+  next.pages = root.pages;
+  next.calls.setPages(root.pages);
+}
+
 async function readExchangeTokens(
   connection: Connection,
   exchangeAddress: PublicKey,
@@ -598,10 +620,18 @@ async function buildSession(
     ).catch((error: unknown) => {
       throw new SessionAuthError(error);
     });
-  const installOn = (reader: Connection, fresh: OrderKeyManager): Promise<void> =>
-    usesOwnerMessages(described)
-      ? installOrderKeysSigned(reader, signer, fresh, programId)
-      : installOrderKeys(reader, signer, fresh, programId);
+  // Read again at each install: the program takes only the replacement of the
+  // layout it runs now, which may have changed since the session was built.
+  const installOn = async (reader: Connection, fresh: OrderKeyManager): Promise<void> => {
+    const layout = layoutOfWord(
+      await readLayoutWord(anonymous, programAddresses(programId).exchange),
+    );
+    if (layout === "moving") throw new Error(MOVING_REASON);
+    const next = layout === "next";
+    return usesOwnerMessages(described)
+      ? installOrderKeysSigned(reader, signer, fresh, programId, { next })
+      : installOrderKeys(reader, signer, fresh, programId, next);
+  };
   const orderKeysOn = async (reader: Connection): Promise<DeviceOrderKeys> =>
     derivedSeeds
       ? {
@@ -701,6 +731,8 @@ async function buildSession(
     nextCalls ? { instructions: nextCalls, before: () => [nextComputeRequest()] } : undefined,
   );
   await client.ready();
+  let rootReadAtMs = now();
+  let rootRead: Promise<void> = Promise.resolve();
   const next: NextLayoutSession | undefined =
     nextRoot && nextCalls && nextMarkets
       ? {
@@ -709,7 +741,19 @@ async function buildSession(
           pages: nextRoot.pages,
           calls: nextCalls,
           markets: nextMarkets,
-          readMarkets: () => readNextMarkets(nextRoot.pages),
+          readMarkets: () => readNextMarkets(next?.pages ?? nextRoot.pages),
+          refresh: () => {
+            if (now() - rootReadAtMs >= LAYOUT_FRESH_MS) {
+              rootReadAtMs = now();
+              rootRead = readNextRoot(anonymous, programId).then(
+                (root) => {
+                  if (next) takeNextRoot(next, root);
+                },
+                () => {},
+              );
+            }
+            return rootRead;
+          },
           readView: async () => {
             const account = await reader.getAccountInfo(programAddresses(programId).view(ownerKey));
             if (!account) throw new Error("the account's view is not readable here");
@@ -750,8 +794,10 @@ async function buildSession(
     gate: exchangeTokens.gate,
     next,
     // The package reads the next layout's word as not live, so there the
-    // root record's own switch says whether exits exist.
-    triggersLive: next ? gateOpen(next.gates, NEXT_GATE.attachedExits) : exchangeTokens.layoutLive,
+    // root record's own switch says whether exits exist, as last read.
+    get triggersLive() {
+      return next ? gateOpen(next.gates, NEXT_GATE.attachedExits) : exchangeTokens.layoutLive;
+    },
     layout: watchLayout(() => readLayoutWord(anonymous, programAddresses(programId).exchange)),
     maxPriceAgeSeconds: matching.maxPriceAgeSeconds,
     maintenanceMarginBps: matching.maintenanceMarginBps,

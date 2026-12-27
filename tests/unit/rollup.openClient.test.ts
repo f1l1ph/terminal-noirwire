@@ -6,6 +6,7 @@ import {
   submitOpen,
   type ExpectedOpen,
 } from "@/lib/rollup/openClient";
+import { InstructionsV4 } from "@noirwire/orderbook";
 import { PACKAGE_PROGRAM_ID, programInstructions } from "@/lib/rollup/sdk";
 
 const GATE = Keypair.generate();
@@ -22,15 +23,16 @@ interface Shape {
   ownerWritable?: boolean;
   tamperData?: boolean;
   extra?: Parameters<Transaction["add"]>[number];
+  /** Built with the next layout's `open_trader_v4`. */
+  next?: boolean;
 }
 
 /** The transaction sim-noirwire's `openTransaction` builds: `open_trader` with the gate paying, unsigned. */
 function preparedTransaction(shape: Shape = {}): Transaction {
-  const open = programInstructions(shape.programId ?? PACKAGE_PROGRAM_ID).openTrader(
-    GATE.publicKey,
-    OWNER.publicKey,
-    shape.orderKeys ?? ORDER_KEYS,
-  );
+  const programId = shape.programId ?? PACKAGE_PROGRAM_ID;
+  const open = (
+    shape.next ? new InstructionsV4(programId) : programInstructions(programId)
+  ).openTrader(GATE.publicKey, OWNER.publicKey, shape.orderKeys ?? ORDER_KEYS);
   if (shape.ownerWritable) open.keys[1] = { ...open.keys[1], isWritable: true };
   if (shape.tamperData) open.data = Buffer.from(open.data.map((byte) => byte ^ 1));
   const transaction = new Transaction({
@@ -80,6 +82,27 @@ const refusedWith = async (status: number, error: string, step: "prepare" | "sub
     fetchFn as unknown as typeof fetch,
   );
 };
+
+describe("isExpectedOpen on an exchange that runs the next layout", () => {
+  it("accepts the next layout's account opening", () => {
+    const transaction = onTheWire(preparedTransaction({ next: true }));
+    expect(isExpectedOpen(transaction, expectation({ next: true }))).toBeNull();
+  });
+
+  it("refuses the current layout's opening, which the program no longer runs", () => {
+    const transaction = onTheWire(preparedTransaction());
+    expect(isExpectedOpen(transaction, expectation({ next: true }))).toBe(
+      "the instruction is not the expected account opening",
+    );
+  });
+
+  it("refuses the next layout's opening while the exchange runs the current one", () => {
+    const transaction = onTheWire(preparedTransaction({ next: true }));
+    expect(isExpectedOpen(transaction, expectation())).toBe(
+      "the instruction is not the expected account opening",
+    );
+  });
+});
 
 describe("isExpectedOpen", () => {
   it("accepts the transaction exactly as the service builds it", () => {

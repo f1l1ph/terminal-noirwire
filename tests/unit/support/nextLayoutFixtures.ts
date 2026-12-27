@@ -28,6 +28,7 @@ export const NEXT_WALLET: WalletIdentity = {
 
 export const NEXT_PAGES: NextPages = {
   riskPages: [0],
+  perps: [0],
   poolPages: undefined,
   withExt: [0],
   principal: true,

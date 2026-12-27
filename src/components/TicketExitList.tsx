@@ -109,7 +109,7 @@ function ExitRowFields({
             )
           }
         >
-          <option value="whole">Whole position</option>
+          <option value="whole">Whole order</option>
           <option value="amount">Amount</option>
         </select>
         {row.size.mode === "amount" && (
@@ -208,7 +208,7 @@ function Ladder({
       </div>
       {failed && (
         <p id={`${id}-failed`} role="alert" className="text-danger text-[12px]">
-          Enter two different prices above zero. Each step closes an equal share of the position.
+          Enter two different prices above zero. Each step closes an equal share of the order.
         </p>
       )}
     </div>
@@ -263,6 +263,10 @@ export function TicketExitList({
       </button>
       {open && (
         <div id={bodyId} className="bg-surface-raised rounded-tile flex flex-col gap-3 p-2">
+          <p className="text-faint text-[11px]">
+            These close only what this order opens. For a position you already hold, set them in
+            Positions.
+          </p>
           {rows.map((row, index) => {
             const rowView = view.rows[index];
             if (!rowView) return null;

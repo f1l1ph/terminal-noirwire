@@ -67,6 +67,7 @@ import {
 } from "@noirwire/orderbook";
 
 import { isKeysRecovering, RECOVERING_AUTO_WAIT_MS } from "./recovering";
+import { NextAccountCalls } from "./sdkNext";
 
 export type {
   OrderKeyCall,
@@ -114,8 +115,18 @@ export function programAddresses(programId: PublicKey): Addresses {
   return new Addresses(programId);
 }
 
-export function programInstructions(programId: PublicKey): Instructions {
-  return new Instructions(programId);
+/** The layout facts an owner's account calls are built for: none on the current layout. */
+export interface NextAccountLayout {
+  /** The exchange waits out profit, so a collateral deposit names the seat's principal. */
+  principal: boolean;
+}
+
+/**
+ * The builder of an owner's account calls (open, replace order keys, deposit):
+ * the next layout's forms when `next` is given, the current layout's otherwise.
+ */
+export function programInstructions(programId: PublicKey, next?: NextAccountLayout): Instructions {
+  return next ? new NextAccountCalls(programId, next.principal) : new Instructions(programId);
 }
 
 export function decodeMarketAccount(data: Uint8Array) {
@@ -126,14 +137,19 @@ export function decodeMarketAccount(data: Uint8Array) {
  * Replaces the four order keys a view holds, signed by the owner through the
  * signer port and sent only when the signed transaction is the one built
  * here: the one way back for an account whose keys this device cannot use.
+ * `onNext` builds the next layout's call, the only one the program takes there.
  */
 export async function installOrderKeys(
   connection: Connection,
   owner: OwnerSigner,
   keys: OrderKeyManager,
   programId: PublicKey,
+  onNext = false,
 ): Promise<void> {
-  const instruction = new Instructions(programId).setOrderKeys(owner.publicKey, keys.publicKeys);
+  const instruction = programInstructions(
+    programId,
+    onNext ? { principal: false } : undefined,
+  ).setOrderKeys(owner.publicKey, keys.publicKeys);
   await sendOwnerSigned(connection, [instruction], owner);
 }
 
@@ -171,8 +187,9 @@ export function rollupClockSeconds(connection: Connection): Promise<number> {
 
 /**
  * The whole `set_order_keys_signed` transaction for an owner's signature over
- * the replace message: the proof first, then the replacement. The owner does
- * not sign it, so `feePayer` alone pays and signs.
+ * the replace message: the proof first, then the replacement, in the next
+ * layout's form when `onNext`. The owner does not sign it, so `feePayer` alone
+ * pays and signs.
  */
 export function signedKeyReplacement(
   connection: Connection,
@@ -186,10 +203,11 @@ export function signedKeyReplacement(
     signature: Uint8Array;
     form: OwnerMessageForm;
   },
+  onNext = false,
 ): Promise<{ raw: Uint8Array; signature: string }> {
   return replaceKeysSignedTransaction(
     connection,
-    new Instructions(programId),
+    programInstructions(programId, onNext ? { principal: false } : undefined),
     feePayer,
     replacement,
   );
@@ -390,7 +408,11 @@ export class TraderClient {
     const { before, ...sdkOptions } = options;
     this.keys = keys;
     this.inner = new SdkTraderClient(connection, reader, owner, keys, programId, sdkOptions);
-    if (before) openKeyedCallsWith(this.inner, before);
+    if (before && !openKeyedCallsWith(this.inner, before)) {
+      throw new Error(
+        "This package release gives orders no way to ask for compute, so they could run out of it. Nothing was sent.",
+      );
+    }
   }
 
   /**

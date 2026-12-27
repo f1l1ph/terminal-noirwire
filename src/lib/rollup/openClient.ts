@@ -124,12 +124,15 @@ export interface ExpectedOpen {
   orderKeys: readonly PublicKey[];
   nowMs: number;
   expiresAtMs: number;
+  /** The exchange runs the next layout, whose program takes only `open_trader_v4`. */
+  next?: boolean;
 }
 
 /**
  * Why a prepared open transaction must not be signed, or null when it is
  * exactly what this flow asks for: the gate pays the fee, and the one
- * instruction is `open_trader` to this build's own program, equal in every
+ * instruction is `open_trader` (`open_trader_v4` on the next layout) to this
+ * build's own program, equal in every
  * account (with its signer and writable flags) and every data byte to the
  * one built here for this owner and exactly these four order keys. In that
  * builder the owner is a signer and not writable, so the owner's signature
@@ -141,7 +144,7 @@ export interface ExpectedOpen {
  */
 export function isExpectedOpen(
   transaction: Transaction,
-  { programId, gate, owner, orderKeys, nowMs, expiresAtMs }: ExpectedOpen,
+  { programId, gate, owner, orderKeys, nowMs, expiresAtMs, next = false }: ExpectedOpen,
 ): string | null {
   if (!Number.isFinite(expiresAtMs) || expiresAtMs - nowMs < MIN_VALIDITY_LEFT_MS) {
     return "the prepared transaction is about to expire";
@@ -166,7 +169,10 @@ export function isExpectedOpen(
   if (!nacl.sign.detached.verify(transaction.serializeMessage(), gateSignature, gate.toBytes())) {
     return "the gate's signature does not verify over the transaction";
   }
-  const expected = programInstructions(programId).openTrader(gate, owner, [...orderKeys]);
+  const expected = programInstructions(
+    programId,
+    next ? { principal: false } : undefined,
+  ).openTrader(gate, owner, [...orderKeys]);
   // The fee payer is writable once the message is compiled, though the builder marks the gate a plain signer.
   expected.keys[0] = { ...expected.keys[0], isWritable: true };
   if (!sameInstruction(transaction.instructions[0], expected)) {

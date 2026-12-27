@@ -79,7 +79,9 @@ export function positionFundingLine(params: {
     : `You receive about ${fromFixedPoint(received, 2)} ${quoteSymbol} per hour`;
 }
 
-/** The market header's funding figure: the rate and when it next settles, or that funding is paused. */
+const NEXT_RATE_MAY_DIFFER = "The next step may charge a different rate.";
+
+/** The market header's funding figure: the last step's rate and when the next step comes, or that funding is paused. */
 export function fundingBarText(
   state: MarketFundingState,
   now: number,
@@ -88,13 +90,17 @@ export function fundingBarText(
     return { value: "Paused, market closed", title: FUNDING_CLOSED_NOTE, note: "" };
   }
   return {
-    value: `${fundingRateLine(state.ratePerHourPpm)}, next ${fundingCountdown(state.nextStepAtMs, now)}`,
-    title: `${fundingPayer(state.ratePerHourPpm)}.`,
+    value: `Last ${fundingRateLine(state.ratePerHourPpm)}, next ${fundingCountdown(state.nextStepAtMs, now)}`,
+    title: `${fundingPayer(state.ratePerHourPpm)} at the last step's rate. ${NEXT_RATE_MAY_DIFFER}`,
     note: fundingPayer(state.ratePerHourPpm),
   };
 }
 
-/** A position's funding line from the market's funding state and the position's signed size as typed; null while the size or mark cannot be read. */
+/**
+ * A position's funding line from the market's funding state and the
+ * position's signed size as typed; null while the size or mark cannot be
+ * read. The state holds the rate the last step charged, so the line says so.
+ */
 export function fundingLineFor(
   state: MarketFundingState,
   size: string,
@@ -110,6 +116,8 @@ export function fundingLineFor(
     quoteSymbol,
     sessionOpen: state.sessionOpen,
   });
-  if (cost === null || !state.sessionOpen || state.ratePerHourPpm === 0) return cost;
-  return `${fundingPayer(state.ratePerHourPpm)}. ${cost}`;
+  if (cost === null || !state.sessionOpen || parsedSize === 0n) return cost;
+  if (state.ratePerHourPpm === 0) return "The last funding step charged nothing";
+  const lead = `${fundingPayer(state.ratePerHourPpm)}. At the last rate,`;
+  return `${lead} ${cost.charAt(0).toLowerCase()}${cost.slice(1)}`;
 }

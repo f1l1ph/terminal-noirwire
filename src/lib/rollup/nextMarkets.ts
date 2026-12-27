@@ -22,9 +22,9 @@ export interface NextMarketSource {
   ext: Pick<MarketExt, "session" | "running" | "due" | "rateMicroBp"> | null;
 }
 
-/** A market's funding right now, as its extension states it. */
+/** A market's funding as its extension states it: the last step's rate and when the step in progress ends. */
 export interface NextFunding {
-  /** Parts per million of a position's value per hour; positive means longs pay shorts. */
+  /** The rate the last step charged, in parts per million of a position's value per hour; positive means longs pay shorts. */
   ratePerHourPpm: number;
   /** The end of the funding step in progress, in milliseconds of the rollup's clock. */
   nextStepAtMs: number;

@@ -131,13 +131,15 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
  * sign). Another device that replaced the keys first makes the program answer
  * with a wrong nonce: the view is read again, and if it shows these keys the
  * work is done, otherwise the message is signed once more for the new nonce.
+ * `next` sends the next layout's replacement, the only one the program takes
+ * there; the message the owner signs is the same on both layouts.
  */
 export async function installOrderKeysSigned(
   connection: Connection,
   owner: OwnerSigner,
   keys: OrderKeyManager,
   programId: PublicKey,
-  { now = Date.now, sleep = wait }: SendTiming = {},
+  { now = Date.now, sleep = wait, next = false }: SendTiming & { next?: boolean } = {},
 ): Promise<void> {
   const wanted = keys.publicKeys;
   const readView = () =>
@@ -161,14 +163,13 @@ export async function installOrderKeysSigned(
       ownerActionText("replace", programId, owner.publicKey, wanted, expiresAt, nonce),
       expected,
     );
-    const signed = await signedKeyReplacement(connection, programId, Keypair.generate(), {
-      owner: owner.publicKey,
-      orderKeys: wanted,
-      nonce,
-      expiresAt,
-      signature,
-      form,
-    });
+    const signed = await signedKeyReplacement(
+      connection,
+      programId,
+      Keypair.generate(),
+      { owner: owner.publicKey, orderKeys: wanted, nonce, expiresAt, signature, form },
+      next,
+    );
     try {
       await sendRawAndConfirm(connection, signed.raw, { now, sleep });
     } catch (error) {

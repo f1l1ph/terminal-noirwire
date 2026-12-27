@@ -153,6 +153,7 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
       if (blocked) return { done: [], failure: blocked };
       const storage = browserLocalStorage();
       const done: string[] = [];
+      const warnings: string[] = [];
       let failure: string | null = null;
       let failedStep: TriggerStep | null = null;
       for (const step of steps) {
@@ -183,6 +184,7 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
             : clearLocalTrigger(storage, owner, market, step.kind);
         setBook({ owner, live, entries: next });
         done.push(describeStep(step, step.op === "set" ? step.remember.price : null));
+        if (result.kind === "ok" && result.warning) warnings.push(result.warning);
       }
       if (failure !== null && failedStep !== null && done.length > 0) {
         failure = describePartialFailure(
@@ -194,7 +196,10 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
         );
         refresh(market, positions[market]?.size ?? "", true);
       }
-      setNotice({ market, lines: done, failure });
+      // A warning means the step went through, so the editor closes, and the
+      // notice it leaves behind says what still needs the trader's hand.
+      const problems = [...warnings, ...(failure === null ? [] : [failure])];
+      setNotice({ market, lines: done, failure: problems.length > 0 ? problems.join(" ") : null });
       return { done, failure };
     },
     [owner, live, blocked, setTrigger, cancelTrigger, refresh, positions],

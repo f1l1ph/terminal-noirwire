@@ -141,7 +141,10 @@ export function riskPagesOf(perpIds: readonly number[]): number[] {
 
 /** The pages and switches every next-layout call of a trader names, as the root record states them. */
 export interface NextPages {
+  /** The pages that hold every perp market's row: what an order on a perp market is valued against. */
   riskPages: number[];
+  /** The perp markets, by id. An order on any other market names only its own market's page. */
+  perps: readonly number[];
   /** Every pool page once the pool is on; none before. */
   poolPages: number[] | undefined;
   /** The markets with an extension, which a call on them names writable. */
@@ -154,8 +157,10 @@ export function nextPagesOf(
   root: Pick<Root4, "perpMask" | "homePages" | "gates">,
   withExt: readonly number[],
 ): NextPages {
+  const perps = perpIdsOf(root.perpMask);
   return {
-    riskPages: riskPagesOf(perpIdsOf(root.perpMask)),
+    riskPages: riskPagesOf(perps),
+    perps,
     poolPages: root.homePages > 0 ? [...POOL_PAGE_NUMBERS] : undefined,
     withExt,
     principal: gateOpen(root.gates, PROFIT_WAIT),
@@ -186,23 +191,62 @@ export function exitSpecOf(exit: NextExit): ExitSpec {
 
 const SHARE_WHOLE_BPS = 10_000n;
 
+const carriesWhole = (exit: NextExit, orderLots: bigint) =>
+  exit.size === 0n || orderLots <= 0n || exit.size >= orderLots;
+
 /**
  * An exit as the order that carries it names it: the whole of what the order
  * opens, or a share of it in basis points, since an order's exit has no size
- * of its own. A share that rounds to no basis point is given one, and the
- * program refuses it if that closes no lot.
+ * of its own. The exchange covers the share rounded down on the lots filled,
+ * so the share is rounded up: on an order of up to 10,000 lots that filled in
+ * full it covers exactly the lots asked for, and never fewer on a larger one.
  */
 export function carriedSpecOf(exit: NextExit, orderLots: bigint): ExitSpec {
-  const whole = exit.size === 0n || orderLots <= 0n || exit.size >= orderLots;
-  const share = whole ? 0n : (exit.size * SHARE_WHOLE_BPS) / orderLots;
+  const whole = carriesWhole(exit, orderLots);
+  const share = whole ? 0n : (exit.size * SHARE_WHOLE_BPS + orderLots - 1n) / orderLots;
   return {
     kind: EXIT_KIND[exit.kind],
     flags: whole ? EXIT_WHOLE : 0,
-    ...(whole ? {} : { shareBps: Number(share > 0n ? share : 1n) }),
+    ...(whole ? {} : { shareBps: Number(share) }),
     trigger: exit.trigger,
     worst: exit.worst,
     secret: exit.secret,
   };
+}
+
+/**
+ * All the exits one order carries, as it names them, or null when its take
+ * profits ask for more than the order opens, which the exchange refuses with
+ * the order. Each stop loss stands alone. Rounding each take profit's share up
+ * can take them a basis point or so past the whole order; the largest one
+ * gives that back, so it may cover one lot less than asked.
+ */
+export function carriedSpecsOf(exits: readonly NextExit[], orderLots: bigint): ExitSpec[] | null {
+  const takeProfits = exits.filter((exit) => exit.kind === "takeProfit");
+  const askedLots = takeProfits.reduce(
+    (sum, exit) => sum + (carriesWhole(exit, orderLots) ? orderLots : exit.size),
+    0n,
+  );
+  if (orderLots > 0n && askedLots > orderLots) return null;
+  if (orderLots <= 0n && takeProfits.length > 1) return null;
+  const specs = exits.map((exit) => carriedSpecOf(exit, orderLots));
+  const shareOf = (spec: ExitSpec) => BigInt(spec.shareBps ?? Number(SHARE_WHOLE_BPS));
+  const taken = specs
+    .filter((spec) => spec.kind === EXIT_KIND.takeProfit)
+    .reduce((sum, spec) => sum + shareOf(spec), 0n);
+  const over = taken - SHARE_WHOLE_BPS;
+  if (over <= 0n) return specs;
+  const largest = specs.reduce(
+    (best, spec, index) =>
+      spec.kind === EXIT_KIND.takeProfit && (best < 0 || shareOf(spec) > shareOf(specs[best]))
+        ? index
+        : best,
+    -1,
+  );
+  const trimmed = shareOf(specs[largest]) - over;
+  if (trimmed <= 0n) return null;
+  specs[largest] = { ...specs[largest], shareBps: Number(trimmed) };
+  return specs;
 }
 
 /** The compute the package's own senders ask for beside a next-layout order: all one transaction may use. */
@@ -226,6 +270,14 @@ const keyFields = (call: OrderKeyCall) => ({
   clientOrderId: call.clientOrderId,
 });
 const handleKey = (marketId: number, kind: ExitKindName) => `${marketId}:${kind}`;
+
+/** Where an exit was set: on the position itself, which covers the position, or carried by an order, which covers what that order opens. */
+export type ExitSource = "position" | "order";
+
+interface HeldExit {
+  handle: bigint;
+  source: ExitSource;
+}
 
 /** The handle a set's result carries in `orderSeq`, or null when the result holds none. */
 export function exitHandleFrom(result: Pick<OrderResult, "orderSeq">): bigint | null {
@@ -256,7 +308,7 @@ export function exitsThatFit(
     poolPages: pages.poolPages,
     withExt: pages.withExt.includes(marketId),
   };
-  const specs = exits.slice(0, EXIT_LIMIT).map((exit) => carriedSpecOf(exit, order.size));
+  const specs = carriedSpecsOf(exits.slice(0, EXIT_LIMIT), order.size) ?? [];
   const compute = nextComputeRequest();
   for (let count = specs.length; count > 0; count -= 1) {
     const size = transactionBytes(
@@ -278,9 +330,10 @@ export function exitsThatFit(
 export class NextLayoutCalls extends Instructions {
   private readonly next: InstructionsV4;
   private readonly margin: MarginInstructionsV4;
-  private readonly pages: NextPages;
+  private pages: NextPages;
   private readonly carried = new Map<string, ExitSpec[]>();
-  private readonly handles = new Map<string, bigint[]>();
+  private readonly handles = new Map<string, HeldExit[]>();
+  private readonly aimed = new Map<string, bigint>();
 
   constructor(programId: PublicKey, pages: NextPages) {
     super(programId);
@@ -289,39 +342,59 @@ export class NextLayoutCalls extends Instructions {
     this.pages = pages;
   }
 
+  /** The pages the root record states now, which every call built from here on names. */
+  setPages(pages: NextPages): void {
+    this.pages = pages;
+  }
+
   /** The exits the order of `orderLots` lots with receipt secret `secret` carries, until `release`. */
   carryExits(secret: Uint8Array, exits: readonly NextExit[], orderLots: bigint): void {
-    this.carried.set(
-      hex(secret),
-      exits.slice(0, EXIT_LIMIT).map((exit) => carriedSpecOf(exit, orderLots)),
-    );
+    const specs = carriedSpecsOf(exits.slice(0, EXIT_LIMIT), orderLots);
+    if (!specs) throw new Error("the take profits close more than the order opens");
+    this.carried.set(hex(secret), specs);
   }
 
   release(secret: Uint8Array): void {
     this.carried.delete(hex(secret));
   }
 
-  rememberExit(marketId: number, kind: ExitKindName, handle: bigint): void {
+  /** Keeps the handle of an exit set from this device: on the position itself, or carried by an order. */
+  rememberExit(
+    marketId: number,
+    kind: ExitKindName,
+    handle: bigint,
+    source: ExitSource = "position",
+  ): void {
     const key = handleKey(marketId, kind);
-    this.handles.set(key, [...(this.handles.get(key) ?? []), handle]);
+    const held = this.handles.get(key) ?? [];
+    if (held.some((entry) => entry.handle === handle)) return;
+    this.handles.set(key, [...held, { handle, source }]);
   }
 
   forgetExit(marketId: number, kind: ExitKindName, handle: bigint): void {
     const key = handleKey(marketId, kind);
-    const left = (this.handles.get(key) ?? []).filter((held) => held !== handle);
+    const left = (this.handles.get(key) ?? []).filter((held) => held.handle !== handle);
     if (left.length > 0) this.handles.set(key, left);
     else this.handles.delete(key);
   }
 
-  /** The handles of the exits of `kind` set on `marketId` from this device, oldest first. */
-  exitHandles(marketId: number, kind: ExitKindName): bigint[] {
-    return [...(this.handles.get(handleKey(marketId, kind)) ?? [])];
+  /** The handles of the exits of `kind` set on `marketId` from this device, oldest first; only those from `source` when given. */
+  exitHandles(marketId: number, kind: ExitKindName, source?: ExitSource): bigint[] {
+    return (this.handles.get(handleKey(marketId, kind)) ?? [])
+      .filter((held) => source === undefined || held.source === source)
+      .map((held) => held.handle);
+  }
+
+  /** Names the exit the next `cancelTrigger` of `kind` on `marketId` removes, once. */
+  aimCancel(marketId: number, kind: ExitKindName, handle: bigint): void {
+    this.aimed.set(handleKey(marketId, kind), handle);
   }
 
   private valued(call: OrderKeyCall) {
+    const perp = this.pages.perps.includes(call.marketId);
     return {
       ...this.pooled(call),
-      riskPages: this.pages.riskPages,
+      riskPages: perp ? this.pages.riskPages : riskPagesOf([call.marketId]),
       withExt: this.pages.withExt.includes(call.marketId),
     };
   }
@@ -397,10 +470,12 @@ export class NextLayoutCalls extends Instructions {
     return this.next.setTrigger(this.valued(call), { ...spec, expiry: trigger.expiry });
   }
 
-  /** Cancels the oldest exit of the kind `kind` names that this device set on the call's market. */
+  /** Cancels the exit `aimCancel` named, else the oldest exit of the kind `kind` names that this device set on the call's market. */
   override cancelTrigger(call: OrderKeyCall, kind: number): TransactionInstruction {
     const name = TRIGGER_KIND_NAME[kind] ?? "stopLoss";
-    const [handle] = this.exitHandles(call.marketId, name);
+    const key = handleKey(call.marketId, name);
+    const handle = this.aimed.get(key) ?? this.exitHandles(call.marketId, name)[0];
+    this.aimed.delete(key);
     if (handle === undefined) throw new Error("no exit of that kind is known on this market");
     return this.next.cancelTrigger(this.valued(call), handle);
   }
@@ -423,6 +498,65 @@ export class NextLayoutCalls extends Instructions {
       },
       amount,
     );
+  }
+}
+
+/**
+ * The owner's account calls (open, replace order keys, deposit) in the next
+ * layout's form, which the program takes in place of the current ones once it
+ * runs the next layout. The proofs an owner signs are the same message on both.
+ * `principal` names the sidecar on a collateral deposit, which an exchange that
+ * waits out profit needs.
+ */
+export class NextAccountCalls extends Instructions {
+  private readonly next: InstructionsV4;
+  private readonly principal: boolean;
+
+  constructor(programId: PublicKey, principal = false) {
+    super(programId);
+    this.next = new InstructionsV4(programId);
+    this.principal = principal;
+  }
+
+  override openTrader(
+    gate: PublicKey,
+    owner: PublicKey,
+    orderKeys: PublicKey[],
+  ): TransactionInstruction {
+    return this.next.openTrader(gate, owner, orderKeys);
+  }
+
+  override openTraderSigned(
+    gate: PublicKey,
+    owner: PublicKey,
+    orderKeys: PublicKey[],
+    expiresAt: bigint,
+  ): TransactionInstruction {
+    return this.next.openTraderSigned(gate, owner, orderKeys, expiresAt);
+  }
+
+  override setOrderKeys(owner: PublicKey, orderKeys: PublicKey[]): TransactionInstruction {
+    return this.next.setOrderKeys(owner, orderKeys);
+  }
+
+  override setOrderKeysSigned(
+    owner: PublicKey,
+    orderKeys: PublicKey[],
+    nonce: number,
+    expiresAt: bigint,
+  ): TransactionInstruction {
+    return this.next.setOrderKeysSigned(owner, orderKeys, nonce, expiresAt);
+  }
+
+  override deposit(
+    depositor: PublicKey,
+    from: PublicKey,
+    token: CustodyToken,
+    owner: PublicKey,
+    asset: AssetKind,
+    amount: bigint,
+  ): TransactionInstruction {
+    return this.next.deposit(depositor, from, token, owner, asset, amount, this.principal);
   }
 }
 

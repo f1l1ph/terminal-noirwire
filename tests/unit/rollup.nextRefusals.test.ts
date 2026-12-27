@@ -5,7 +5,11 @@ import {
   profitWaitingText,
   profitFreesAtMs,
 } from "@/lib/rollup/nextRefusals";
-import { describeProgramError, describeTransactionError } from "@/lib/rollup/refusals";
+import {
+  describeProgramError,
+  describeTransactionError,
+  describeTransferRefusal,
+} from "@/lib/rollup/refusals";
 
 /** The next layout's errors a trader's own call can meet, by number, as the program names them. */
 const TRADER_ERRORS: Readonly<Record<number, string>> = {
@@ -103,5 +107,22 @@ describe("profit that waits", () => {
 
   it("does not name a time already past", () => {
     expect(profitWaitingText(NOW - 1, NOW)).toBe(profitWaitingText(null, NOW));
+  });
+});
+
+describe("a refused move between collateral and spot", () => {
+  it("says no move to spot goes through while profit waits, whatever the amount", () => {
+    const text = describeTransferRefusal(NEXT_PROGRAM_ERROR.profitWaiting, true);
+    expect(text).toMatch(/nothing moves from collateral to spot/i);
+    expect(text).not.toMatch(/withdrawn/);
+  });
+
+  it("words every other refusal as the program's own sentence", () => {
+    expect(describeTransferRefusal(NEXT_PROGRAM_ERROR.exitInvalid, true)).toBe(
+      describeProgramError(NEXT_PROGRAM_ERROR.exitInvalid),
+    );
+    expect(describeTransferRefusal(NEXT_PROGRAM_ERROR.profitWaiting, false)).toBe(
+      describeProgramError(NEXT_PROGRAM_ERROR.profitWaiting),
+    );
   });
 });
