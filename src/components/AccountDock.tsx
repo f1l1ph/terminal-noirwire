@@ -19,7 +19,11 @@ import {
 } from "@/lib/trading/positionRisk";
 import type { LiquidationRoom } from "@/lib/trading/liquidationRoom";
 import { FUNDING_NOTE } from "@/lib/trading/liquidationCopy";
-import { PositionLiquidationHelp, RoomLine } from "@/components/LiquidationHelp";
+import {
+  IsolatedLiquidationHelp,
+  PositionLiquidationHelp,
+  RoomLine,
+} from "@/components/LiquidationHelp";
 import { HoldingThroughClose } from "@/components/HoldingThroughClose";
 import { EarningsAhead } from "@/components/EarningsAhead";
 import { EARNINGS, earningsFor } from "@/lib/market-data/earnings";
@@ -57,6 +61,7 @@ import { fundingLineFor } from "@/lib/trading/fundingRate";
 import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
 import {
   IsolatedMarginLine,
+  isolatedRisk,
   liquidationWords,
   positionLiquidation,
 } from "@/components/IsolatedMargin";
@@ -301,16 +306,24 @@ function liquidationCell(
 
 const LEVERAGE_BASIS = `Position value at the current mark divided by your account equity (collateral plus every position's P&L at its mark). It moves with the price. ${FUNDING_NOTE}`;
 const LEVERAGE_UNAVAILABLE = `Not available: it needs a fresh mark for every open position and positive account equity. ${LEVERAGE_BASIS}`;
+const ISOLATED_LEVERAGE_BASIS = `Position value at the current mark divided by this position's own margin plus its P&L. It moves with the price. ${FUNDING_NOTE}`;
+const ISOLATED_LEVERAGE_UNAVAILABLE = `Not available: it needs a fresh mark and margin left on this position. ${ISOLATED_LEVERAGE_BASIS}`;
 
 function leverageCell(
   ratio: number | null,
   maxLeverage: number | null,
+  isolated: boolean,
 ): { value: string; title: string } {
-  if (ratio === null) return { value: UNAVAILABLE, title: LEVERAGE_UNAVAILABLE };
+  if (ratio === null) {
+    return {
+      value: UNAVAILABLE,
+      title: isolated ? ISOLATED_LEVERAGE_UNAVAILABLE : LEVERAGE_UNAVAILABLE,
+    };
+  }
   const value = formatLeverage(ratio);
   return {
     value: maxLeverage !== null ? `${value} of ${maxLeverage}x max` : value,
-    title: LEVERAGE_BASIS,
+    title: isolated ? ISOLATED_LEVERAGE_BASIS : LEVERAGE_BASIS,
   };
 }
 
@@ -473,9 +486,15 @@ function PositionsTable({
               )
             : null;
 
+          const ownRisk = isolatedTarget ? isolatedRisk(isolatedTarget) : null;
           const leverageShown = leverageCell(
-            risk ? leverageRatio(risk.notionalAtoms, risk.equityAtoms) : null,
+            ownRisk
+              ? ownRisk.leverage
+              : risk
+                ? leverageRatio(risk.notionalAtoms, risk.equityAtoms)
+                : null,
             settings?.kind === "perp" ? settings.maxLeverage : null,
+            ownRisk !== null,
           );
 
           return (
@@ -557,7 +576,7 @@ function PositionsTable({
                   title={liquidationLine.title}
                   value={liquidationLine.value}
                 />
-                {risk && (
+                {(risk || ownRisk) && (
                   <PositionStat
                     label="Leverage"
                     title={leverageShown.title}
@@ -567,7 +586,8 @@ function PositionsTable({
               </dl>
               {isolatedTarget && <IsolatedMarginLine target={isolatedTarget} adapter={margin} />}
               {fundingLine && <p className="text-dim tnum mt-2 text-[12px]">{fundingLine}</p>}
-              {risk && (
+              {ownRisk && <IsolatedLiquidationHelp move={ownRisk.move} level={ownRisk.level} />}
+              {risk && !ownRisk && (
                 <PositionLiquidationHelp
                   move={risk.move}
                   level={room?.kind === "known" ? room.level : null}
@@ -895,7 +915,7 @@ function MarginTable({
       />
     );
   }
-  const accountLeverageShown = leverageCell(risks ? accountLeverage(risks) : null, null);
+  const accountLeverageShown = leverageCell(risks ? accountLeverage(risks) : null, null, false);
   const room = roomOf(
     risks,
     exposureUnreadable,

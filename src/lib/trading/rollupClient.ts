@@ -248,10 +248,10 @@ const EXIT_NOT_FROM_HERE_REASON =
   "This was not set from this device, so it cannot be removed here. Nothing was changed.";
 const EXIT_NAME: Record<TriggerKind, string> = { takeProfit: "take profit", stopLoss: "stop loss" };
 /** An edit set its new exit, but the one it replaces is still held: the exchange keeps both until one is removed. */
-const earlierExitKept = (kind: TriggerKind) =>
-  `The new ${EXIT_NAME[kind]} is set, but the earlier ${EXIT_NAME[kind]} could not be removed and may still close the position at its old price. Press Remove, then set it again.`;
-const earlierExitElsewhere = (kind: TriggerKind) =>
-  `The new ${EXIT_NAME[kind]} is set. The earlier ${EXIT_NAME[kind]} was not set from this device, so it could not be removed here and may still close the position at its old price.`;
+export const earlierExitKept = (kind: TriggerKind) =>
+  `The new ${EXIT_NAME[kind]} is set, but the earlier ${EXIT_NAME[kind]} could not be removed and may still close the position at its old price. Open Edit TP/SL, remove the ${EXIT_NAME[kind]} and save, then set it again.`;
+export const earlierExitElsewhere = (kind: TriggerKind) =>
+  `The new ${EXIT_NAME[kind]} is set. The earlier ${EXIT_NAME[kind]} was not set from this device, so it could not be removed here and may still close the position at its old price. To remove it, use the device that set it.`;
 const OPEN_MODE_CHANGED_REASON =
   "Opening accounts changed while this page was open. Reload the page and try again.";
 const OPEN_MODE_RETRY_REASON =

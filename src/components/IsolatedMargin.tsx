@@ -3,12 +3,16 @@
 import { useId, useState } from "react";
 import { Dialog } from "@/components/ui/Dialog";
 import { btnGhost, btnPrimary, input } from "@/components/ui/styles";
-import { formatFixedPoint } from "@/lib/format";
+import { formatFixedPoint, UNAVAILABLE } from "@/lib/format";
 import { fromFixedPoint, parseFixed } from "@/lib/trading/decimal";
 import type { IsolatedPositionState, MarginAdapter } from "@/lib/trading/marginAdapter";
+import type { LiquidationMove, RoomLevel } from "@/lib/trading/liquidationRoom";
 import {
   checkMarginAmount,
+  isolatedLeverage,
   isolatedLiquidation,
+  isolatedMove,
+  isolatedRoomLevel,
   lossLimitSentence,
   maxRemovableMargin,
   type IsolatedLiquidation,
@@ -60,6 +64,42 @@ export function positionLiquidation(
     tick,
     extraMargin,
   });
+}
+
+/** An isolated position's own risk at the mark: the move to its liquidation, how close it stands, and its leverage. */
+export function isolatedRisk(target: Pick<MarginTarget, "position" | "mark" | "tickSize">): {
+  move: LiquidationMove;
+  level: RoomLevel | null;
+  leverage: number | null;
+} {
+  const tick = parseFixed(target.tickSize);
+  const mark = target.mark === null ? null : parseFixed(target.mark);
+  return {
+    move:
+      tick === null ? { kind: "unknown" } : isolatedMove({ position: target.position, mark, tick }),
+    level: isolatedRoomLevel(target.position, mark),
+    leverage: isolatedLeverage(target.position, mark),
+  };
+}
+
+/** The line under the margin amount: what can be taken out, or what is free to add. */
+export function marginAmountHint(params: {
+  direction: MarginDirection;
+  maxRemovable: bigint | null;
+  available: bigint | null;
+  quoteSymbol: string;
+}): string {
+  const { direction, maxRemovable, available, quoteSymbol } = params;
+  if (direction === "remove") {
+    if (maxRemovable === null) return "The most you can take out is unavailable without a price.";
+    if (maxRemovable <= 0n) {
+      return "Nothing can be taken out now. The position needs all of its margin to stay open.";
+    }
+    return `You can take out up to ${formatFixedPoint(maxRemovable, 2, "down")} ${quoteSymbol}. The position keeps the margin it needs to stay open.`;
+  }
+  return available === null
+    ? "Margin comes from your free funds."
+    : `You have ${formatFixedPoint(available, 2, "down")} ${quoteSymbol} free.`;
 }
 
 /** The body of the add or remove margin dialog: amount, new liquidation price, and the confirming button. */
@@ -124,7 +164,7 @@ export function MarginDialogBody({
             type="button"
             aria-pressed={direction === value}
             onClick={() => setDirection(value)}
-            className={`h-8 flex-1 rounded-full text-[12px] font-medium ${
+            className={`h-8 flex-1 rounded-full text-[12px] font-medium max-[899px]:h-11 ${
               direction === value ? "bg-ink-strong text-(--color-base)" : "text-dim hover:text-ink"
             }`}
           >
@@ -147,28 +187,24 @@ export function MarginDialogBody({
           onChange={(event) => setText(event.target.value)}
         />
         <p className="text-faint tnum mt-1 text-[11px]">
-          {direction === "remove"
-            ? maxRemovable === null
-              ? "The most you can take out is unavailable without a price."
-              : `You can take out up to ${formatFixedPoint(maxRemovable, 2, "down")} ${quoteSymbol}. The position keeps the margin it needs to stay open.`
-            : available === null
-              ? "Margin comes from your free funds."
-              : `You have ${formatFixedPoint(available, 2, "down")} ${quoteSymbol} free.`}
+          {marginAmountHint({ direction, maxRemovable, available, quoteSymbol })}
         </p>
       </div>
       <dl className="tnum text-[13px]">
         <div className="flex justify-between gap-3">
-          <dt className="text-faint">Liquidation now (est.)</dt>
+          <dt className="text-faint">Liquidation price now (est.)</dt>
           <dd className="text-ink">
             {liquidationWords(before, target.priceDecimals, quoteSymbol)}
           </dd>
         </div>
         <div className="flex justify-between gap-3">
-          <dt className="text-faint">Liquidation after (est.)</dt>
+          <dt className="text-faint">Liquidation price after (est.)</dt>
           <dd className="text-ink-strong">
             {checked.kind === "ok"
               ? liquidationWords(after, target.priceDecimals, quoteSymbol)
-              : "Enter an amount"}
+              : checked.kind === "empty"
+                ? "Enter an amount"
+                : UNAVAILABLE}
           </dd>
         </div>
       </dl>
@@ -222,7 +258,8 @@ export function IsolatedMarginLine({
       </span>
       <button
         type="button"
-        className="text-faint hover:text-ink relative ml-auto text-[11px] underline before:absolute before:-inset-x-2 before:-inset-y-[14px]"
+        aria-label={`Add or remove margin on ${target.name}`}
+        className="border-line text-ink hover:bg-surface-raised rounded-tile ml-auto min-h-8 border px-2.5 text-[12px] max-[899px]:min-h-11"
         onClick={() => setOpen(true)}
       >
         Add or remove margin

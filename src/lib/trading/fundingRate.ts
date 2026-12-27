@@ -96,6 +96,12 @@ export function fundingBarText(
   };
 }
 
+/** The phone ticket's funding line, which stands in for the header a phone does not show; null while the market is closed. */
+export function ticketFundingText(state: MarketFundingState, now: number): string | null {
+  if (!state.sessionOpen) return null;
+  return `Funding: last ${fundingRateLine(state.ratePerHourPpm)}, next ${fundingCountdown(state.nextStepAtMs, now)}. ${fundingPayer(state.ratePerHourPpm)}.`;
+}
+
 /**
  * A position's funding line from the market's funding state and the
  * position's signed size as typed; null while the size or mark cannot be

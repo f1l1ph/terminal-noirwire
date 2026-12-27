@@ -76,7 +76,7 @@ const SENTENCES: Readonly<Record<number, string>> = {
   [E.marginModeLocked]:
     "The margin mode can change only while you hold no position, order, take profit or stop loss on this market. Nothing was changed.",
   [E.isolatedNeedsInlineSlot]:
-    "Isolated margin needs one of your four main position places free, and all four are in use. Close a position first. Nothing was changed.",
+    "Isolated margin needs a free position slot, and all four of your account's slots are in use. Close a position first. Nothing was changed.",
   [E.isolatedBucketShort]:
     "That is more than this position's isolated margin can give up, since it must keep its initial margin. Nothing moved.",
   [E.isolatedDebtOutstanding]:

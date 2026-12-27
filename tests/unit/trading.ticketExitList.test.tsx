@@ -149,12 +149,24 @@ describe("the list of exits", () => {
     expect(html).toContain("These close only what this order opens.");
   });
 
-  it("explains why nothing more can be added once the limit is reached", () => {
+  it("explains why nothing more can be added once the limit is reached, in terms of the order", () => {
     const few = list([row("a", "takeProfit", "160")]);
-    expect(few).not.toContain("most exits it can hold");
+    expect(few).not.toContain("An order can carry at most");
     const kinds = ["takeProfit", "takeProfit", "takeProfit", "stopLoss", "stopLoss"] as const;
     const full = list(kinds.map((kind, index) => row(`r${index}`, kind, "160")));
-    expect(full).toContain("most exits it can hold");
+    expect(full).toContain("An order can carry at most 3 take profits and 2 stop losses.");
+    expect(full).not.toContain("This position");
+    const eight = list(
+      Array.from({ length: 8 }, (_, index) => row(`e${index}`, "takeProfit", "160")),
+      { takeProfits: 8, stopLosses: 8 },
+    );
+    expect(eight).toContain("An order can carry at most 8 take profits and stop losses.");
+  });
+
+  it("says in plain words that a later exit is set only when the market has room", () => {
+    const html = list([row("a", "takeProfit", "160"), row("b", "takeProfit", "170")]);
+    expect(html).toContain("Set only if the market has room for it.");
+    expect(html).not.toContain("room on the position");
   });
 
   it("shows an amount field only for a row sized by amount", () => {
@@ -176,7 +188,7 @@ describe("the list of exits", () => {
       row("a", "takeProfit", "160", { mode: "amount", text: "1" }),
       row("b", "takeProfit", "170", { mode: "amount", text: "1" }),
     ]);
-    expect(html.match(/Only set if there is room/g)).toHaveLength(1);
+    expect(html.match(/Set only if the market has room/g)).toHaveLength(1);
   });
 
   it("disables adding once a kind is at its limit", () => {

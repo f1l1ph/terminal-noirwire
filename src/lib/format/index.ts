@@ -21,7 +21,7 @@ export function formatDecimal(value: string | number, decimals: number): string 
   if (!Number.isFinite(num)) return UNAVAILABLE;
   const smallestUnit = Math.pow(10, -decimals);
   if (num !== 0 && Math.abs(num) < smallestUnit) {
-    return `<${smallestUnit.toFixed(decimals)}`;
+    return `${num < 0 ? "-" : ""}<${smallestUnit.toFixed(decimals)}`;
   }
   return new Intl.NumberFormat("en-US", {
     minimumFractionDigits: decimals,

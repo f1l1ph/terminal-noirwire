@@ -63,7 +63,7 @@ export type SafeSize =
   | { kind: "cannot" }
   | { kind: "unknown" };
 
-function roomLevel(roomAtoms: bigint, maintenanceAtoms: bigint): RoomLevel {
+export function roomLevel(roomAtoms: bigint, maintenanceAtoms: bigint): RoomLevel {
   if (roomAtoms * 100n < maintenanceAtoms * DANGER_PERCENT) return "danger";
   if (roomAtoms * 100n < maintenanceAtoms * WARNING_PERCENT) return "warning";
   return "normal";

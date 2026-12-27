@@ -145,6 +145,7 @@ import { PriceForSizeLine } from "@/components/PriceForSizeLine";
 import type { PriceCurve } from "@/lib/market-data/curve";
 import { QUOTE_DISPLAY_DECIMALS } from "@/lib/trading/priceForSize";
 import { ticketSizePrice, type TicketSize } from "@/lib/trading/ticketSizePrice";
+import { ticketFundingText } from "@/lib/trading/fundingRate";
 import { TransferControl, type TransferFn } from "@/components/TransferControl";
 import {
   btnDanger,
@@ -892,6 +893,8 @@ export function OrderEntry({
       })
     : null;
   const closesSoon = market && !marketBlock ? closesSoonAt(market, now) : null;
+  const fundingState = compact && market && isPerp ? margin.funding(market.id) : null;
+  const phoneFunding = fundingState ? ticketFundingText(fundingState, now) : null;
   const earningsNote =
     market && !marketBlock && isPerp && !reduceOnly && !closesOpenPosition
       ? earningsAhead({
@@ -1626,7 +1629,7 @@ export function OrderEntry({
         </p>
         <select
           aria-label="Order type"
-          className="text-dim hover:text-ink focus-visible:outline-line-strong cursor-pointer rounded-sm bg-transparent py-1 text-[12px]"
+          className="text-dim hover:text-ink focus-visible:outline-line-strong cursor-pointer rounded-sm bg-transparent py-1 text-[12px] max-[899px]:min-h-11 max-[899px]:px-2"
           value={orderType}
           onChange={(event) => setOrderType(event.target.value as "market" | "limit")}
         >
@@ -1654,6 +1657,8 @@ export function OrderEntry({
           )}
         </div>
       )}
+
+      {phoneFunding && <p className="text-faint tnum text-[11px]">{phoneFunding}</p>}
 
       {isPerp && (
         <MarginModeControl
@@ -1700,7 +1705,7 @@ export function OrderEntry({
             type="button"
             aria-pressed={side === value}
             onClick={() => setSide(value)}
-            className={`h-9 flex-1 rounded-full text-[13px] font-medium transition-colors ${
+            className={`h-9 flex-1 rounded-full text-[13px] font-medium transition-colors max-[899px]:h-11 ${
               side === value
                 ? value === "buy"
                   ? "bg-safe text-(--color-base)"
@@ -1867,7 +1872,7 @@ export function OrderEntry({
       )}
 
       {isPerp && position && Number(position.size) !== 0 && (
-        <label className="text-dim flex items-center gap-2 text-[12px]">
+        <label className="text-dim flex items-center gap-2 text-[12px] max-[899px]:min-h-11">
           <input
             type="checkbox"
             checked={reduceOnly}

@@ -9,6 +9,7 @@ import {
   fromFixedPoint,
   parseFixed,
 } from "./decimal";
+import { roomLevel, type LiquidationMove, type RoomLevel } from "./liquidationRoom";
 import type { IsolatedPositionState, MarginMode, MarketMarginState } from "./marginAdapter";
 
 /** What an isolated position must keep as margin: 5x, in basis points of its value at the mark. */
@@ -57,7 +58,7 @@ export function modeChange(state: MarketMarginState): ModeChange {
 /** Why Isolated cannot be chosen, or null when it can (or is already chosen). */
 export function isolatedUnavailable(state: MarketMarginState): string | null {
   if (state.mode === "isolated" || state.freeDirectSlots > 0) return null;
-  return "Isolated needs one of your account's four direct slots, and none is free.";
+  return "Isolated needs a free position slot, and all four of your account's slots are in use. Close a position to free one.";
 }
 
 /** The most a trader can lose on a position, in a sentence. */
@@ -166,4 +167,70 @@ export function isolatedLiquidation(params: {
   const exact = floorDiv(cash * BPS_SCALE * FIXED_POINT_SCALE, -size * (BPS_SCALE + mm));
   const price = floorToTick(exact, tick);
   return mark !== null && mark > price ? { kind: "now" } : { kind: "price", price };
+}
+
+/**
+ * How far the mark can move against an isolated position before its own
+ * margin is liquidated: the move to its liquidation price, cut down to a
+ * whole basis point. The rest of the account plays no part.
+ */
+export function isolatedMove(params: {
+  position: IsolatedPositionState;
+  mark: bigint | null;
+  tick: bigint;
+}): LiquidationMove {
+  const { position, mark, tick } = params;
+  if (mark === null || mark <= 0n) return { kind: "unknown" };
+  const line = isolatedLiquidation({ position, mark, tick, extraMargin: 0n });
+  switch (line.kind) {
+    case "price":
+      return { kind: "move", bps: floorDiv(abs(mark - line.price) * BPS_SCALE, mark) };
+    case "now":
+      return { kind: "reached" };
+    case "none":
+      return { kind: "none" };
+    case "unknown":
+      return { kind: "unknown" };
+  }
+}
+
+interface IsolatedFigures {
+  notional: bigint;
+  equity: bigint;
+  maintenance: bigint;
+}
+
+function isolatedFigures(position: IsolatedPositionState, mark: bigint): IsolatedFigures | null {
+  const margin = parseFixed(position.bucketMargin);
+  const size = parseFixed(position.size);
+  const quote = parseFixed(position.quote);
+  if (margin === null || size === null || quote === null || size === 0n) return null;
+  const notional = floorDiv(abs(size) * mark, FIXED_POINT_SCALE);
+  return {
+    notional,
+    equity: margin + floorDiv(size * mark, FIXED_POINT_SCALE) + quote,
+    maintenance: ceilDiv(notional * BigInt(position.maintenanceBps), BPS_SCALE),
+  };
+}
+
+/** How close an isolated position stands to its own liquidation, on the account room's scale; null when it cannot be read. */
+export function isolatedRoomLevel(
+  position: IsolatedPositionState,
+  mark: bigint | null,
+): RoomLevel | null {
+  if (mark === null) return null;
+  const figures = isolatedFigures(position, mark);
+  if (figures === null) return null;
+  return roomLevel(figures.equity - figures.maintenance, figures.maintenance);
+}
+
+/** An isolated position's value at the mark over its own margin plus P&L; null once that is used up or cannot be read. */
+export function isolatedLeverage(
+  position: IsolatedPositionState,
+  mark: bigint | null,
+): number | null {
+  if (mark === null) return null;
+  const figures = isolatedFigures(position, mark);
+  if (figures === null || figures.equity <= 0n) return null;
+  return Number(figures.notional) / Number(figures.equity);
 }

@@ -166,7 +166,7 @@ export function MarketSwitcher({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => onKey(event, "search")}
-          className={`${input} min-h-9 py-1.5 text-[13px]`}
+          className={`${input} min-h-9 py-1.5 text-[13px] max-[899px]:min-h-11`}
         />
       </div>
       <nav

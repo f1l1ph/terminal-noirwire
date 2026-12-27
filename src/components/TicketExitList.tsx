@@ -17,12 +17,27 @@ import type { TriggerKind } from "@/lib/trading/types";
 import { btnGhost, input } from "@/components/ui/styles";
 
 const SMALL_BUTTON = `${btnGhost} h-8 min-h-8 px-3 text-[12px] max-[899px]:h-11 max-[899px]:min-h-11`;
+const FIELD = `${input} max-[899px]:min-h-11`;
 const MIN_LADDER_STEPS = 2;
 
 function signed(amount: bigint, quoteUnit: string): string {
   const gain = amount >= 0n;
   const text = formatFixedPoint(gain ? amount : -amount, 2, gain ? "down" : "up");
   return `${gain ? "+" : "-"}${text} ${quoteUnit}`.trim();
+}
+
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/** Why nothing more can be added: the most exits an order can carry, by kind where the kinds bind. */
+function exitLimitText(capability: ExitCapability): string {
+  const takeProfits = Math.min(capability.takeProfits, MAX_EXITS_PER_POSITION);
+  const stopLosses = Math.min(capability.stopLosses, MAX_EXITS_PER_POSITION);
+  if (takeProfits + stopLosses > MAX_EXITS_PER_POSITION) {
+    return `An order can carry at most ${MAX_EXITS_PER_POSITION} take profits and stop losses.`;
+  }
+  return `An order can carry at most ${counted(takeProfits, "take profit", "take profits")} and ${counted(stopLosses, "stop loss", "stop losses")}.`;
 }
 
 function RowOutcome({ view, quoteUnit }: { view: ExitRowView; quoteUnit: string }) {
@@ -71,7 +86,7 @@ function ExitRowFields({
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,6.5rem)] gap-2">
         <input
-          className={`${input} tnum`}
+          className={`${FIELD} tnum`}
           inputMode="decimal"
           autoComplete="off"
           placeholder="Price"
@@ -84,7 +99,7 @@ function ExitRowFields({
         <div className="relative">
           <input
             aria-label={`${view.name} percent from your entry`}
-            className={`${input} tnum pr-7`}
+            className={`${FIELD} tnum pr-7`}
             inputMode="decimal"
             autoComplete="off"
             placeholder="0"
@@ -100,7 +115,7 @@ function ExitRowFields({
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
         <select
-          className={`${input} ${row.size.mode === "whole" ? "col-span-2" : ""}`}
+          className={`${FIELD} ${row.size.mode === "whole" ? "col-span-2" : ""}`}
           aria-label={`${view.name} size`}
           value={row.size.mode}
           onChange={(event) =>
@@ -114,7 +129,7 @@ function ExitRowFields({
         </select>
         {row.size.mode === "amount" && (
           <input
-            className={`${input} tnum`}
+            className={`${FIELD} tnum`}
             inputMode="decimal"
             autoComplete="off"
             placeholder="Amount"
@@ -137,7 +152,7 @@ function ExitRowFields({
         </div>
       )}
       {!view.guaranteed && (
-        <p className="text-faint text-[11px]">Only set if there is room on the position.</p>
+        <p className="text-faint text-[11px]">Set only if the market has room for it.</p>
       )}
     </div>
   );
@@ -166,7 +181,7 @@ function Ladder({
       <p className="text-faint text-[12px]">Take profit ladder</p>
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
         <input
-          className={`${input} tnum`}
+          className={`${FIELD} tnum`}
           inputMode="decimal"
           autoComplete="off"
           placeholder="First price"
@@ -175,7 +190,7 @@ function Ladder({
           onChange={(event) => setFrom(event.target.value)}
         />
         <input
-          className={`${input} tnum`}
+          className={`${FIELD} tnum`}
           inputMode="decimal"
           autoComplete="off"
           placeholder="Last price"
@@ -186,7 +201,7 @@ function Ladder({
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2">
         <select
-          className={input}
+          className={FIELD}
           aria-label="Ladder steps"
           value={chosen}
           onChange={(event) => setSteps(Number(event.target.value))}
@@ -297,11 +312,7 @@ export function TicketExitList({
               </button>
             ))}
           </div>
-          {listFull && (
-            <p className="text-faint text-[11px]">
-              {`This position already has the most exits it can hold (${MAX_EXITS_PER_POSITION} at most).`}
-            </p>
-          )}
+          {listFull && <p className="text-faint text-[11px]">{exitLimitText(capability)}</p>}
 
           {capability.takeProfits >= MIN_LADDER_STEPS && (
             <Ladder room={ladderRoom(rows, capability)} onLadder={onLadder} />

@@ -1,0 +1,325 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { AccountDock, type Tab } from "@/components/AccountDock";
+import type { PositionTriggerControls } from "@/components/hooks/usePositionTriggers";
+import { useMediaQuery } from "@/components/hooks/useMediaQuery";
+import { LayoutNotice } from "@/components/LayoutNotice";
+import { MarketContextBar, PriceHeadline } from "@/components/MarketContextBar";
+import { MarketMenu } from "@/components/MarketMenu";
+import { OrderEntry } from "@/components/OrderEntry";
+import { OrderNotice } from "@/components/OrderNotice";
+import { panel, sectionLabel } from "@/components/ui/styles";
+import type { OrderDescriptor } from "@/components/WitnessRail";
+import { LAYOUT_CHANGED_REASON, MOVING_REASON } from "@/lib/rollup/layout";
+import {
+  describeNextLayoutError,
+  NEXT_PROGRAM_ERROR,
+  profitWaitingText,
+} from "@/lib/rollup/nextRefusals";
+import { exitListNotice, exitRowReports, splitExitRows } from "@/lib/trading/exitList";
+import { EXIT_COVERS_NO_LOT, exitCapabilityFor } from "@/lib/trading/orderExits";
+import { earlierExitKept } from "@/lib/trading/rollupClient";
+import type { LocalTriggers } from "@/lib/trading/triggerStore";
+import type { TriggerStatuses } from "@/lib/trading/types";
+import {
+  LIMITS,
+  MARKETS,
+  MARKS,
+  marginAdapterOf,
+  marketById,
+  NOW,
+  scenarioData,
+  SESSION,
+  type NextScenario,
+} from "./nextFixtureData";
+
+const EXIT_LIMIT = 8;
+const DESKTOP_QUERY = "(min-width: 900px)";
+
+const remembered = (price: string, long: boolean) => ({
+  price,
+  size: null,
+  slippageBps: 100,
+  long,
+  setAtMs: NOW - 20 * 60_000,
+});
+
+const LOCAL: Record<string, LocalTriggers> = {
+  "NSOL-PERP": {
+    takeProfit: remembered("196.00", true),
+    stopLoss: remembered("172.00", true),
+  },
+  "NNVDA-PERP": { stopLoss: remembered("168.00", true) },
+};
+
+const ARMED: TriggerStatuses = {
+  takeProfit: { state: "armed" },
+  stopLoss: { state: "armed" },
+  readAtMs: NOW - 4_000,
+};
+
+const NOTHING_SET: TriggerStatuses = {
+  takeProfit: { state: "gone" },
+  stopLoss: { state: "gone" },
+  readAtMs: NOW - 4_000,
+};
+
+const EIGHT_EXITS = [
+  { id: "tp1", kind: "takeProfit", price: "186.00" },
+  { id: "tp2", kind: "takeProfit", price: "190.00" },
+  { id: "tp3", kind: "takeProfit", price: "194.00" },
+  { id: "tp4", kind: "takeProfit", price: "198.00" },
+  { id: "tp5", kind: "takeProfit", price: "202.00" },
+  { id: "tp6", kind: "takeProfit", price: "206.00" },
+  { id: "sl1", kind: "stopLoss", price: "174.00" },
+  { id: "sl2", kind: "stopLoss", price: "170.00" },
+] as const;
+
+const EIGHT_EXITS_NOTICE = exitListNotice(
+  exitRowReports({
+    split: splitExitRows(EIGHT_EXITS, 2),
+    order: "filled",
+    refusals: {
+      tp6: describeNextLayoutError(NEXT_PROGRAM_ERROR.heapBestEffortFull) ?? "It was not accepted.",
+      sl2: EXIT_COVERS_NO_LOT,
+    },
+  }),
+);
+
+function noticeOf(scenario: NextScenario): PositionTriggerControls["notice"] {
+  if (scenario === "exits") {
+    return {
+      market: "NSOL-PERP",
+      lines: ["Your order filled: 3.000 SOL.", ...EIGHT_EXITS_NOTICE.lines],
+      failure: null,
+    };
+  }
+  if (scenario === "edit") {
+    return {
+      market: "NSOL-PERP",
+      lines: ["Take profit set at 196.00."],
+      failure: earlierExitKept("takeProfit"),
+    };
+  }
+  return null;
+}
+
+function triggerControlsOf(scenario: NextScenario): PositionTriggerControls {
+  return {
+    statusesFor: (id) => (LOCAL[id] ? ARMED : NOTHING_SET),
+    localFor: (id) => LOCAL[id] ?? {},
+    apply: async () => ({ done: [], failure: null }),
+    refresh: () => {},
+    notice: noticeOf(scenario),
+    announce: () => {},
+    dismissNotice: () => {},
+    blocked: null,
+  };
+}
+
+const REFUSED_ORDER: OrderDescriptor = {
+  market: "NSOL-PERP",
+  side: "buy",
+  type: "market",
+  price: "183.10",
+  size: "2.000",
+  kind: "perp",
+  baseUnit: "SOL",
+  quoteUnit: "USDC",
+  priceDecimals: 2,
+  sizeDecimals: 3,
+};
+
+const REFUSAL_CODES = [
+  NEXT_PROGRAM_ERROR.sessionClosed,
+  NEXT_PROGRAM_ERROR.marginModeLocked,
+  NEXT_PROGRAM_ERROR.isolatedNeedsInlineSlot,
+  NEXT_PROGRAM_ERROR.isolatedBucketShort,
+  NEXT_PROGRAM_ERROR.isolatedDebtOutstanding,
+  NEXT_PROGRAM_ERROR.exitLimit,
+  NEXT_PROGRAM_ERROR.exitOnClosingOrder,
+  NEXT_PROGRAM_ERROR.heapBestEffortFull,
+  NEXT_PROGRAM_ERROR.pauseNotSettled,
+];
+
+/** Every plain-language refusal a trader can meet on the next layout, each in the ticket's own last-order line. */
+function RefusalWording() {
+  const lines = [
+    ...REFUSAL_CODES.map((code) => describeNextLayoutError(code) ?? ""),
+    MOVING_REASON,
+    LAYOUT_CHANGED_REASON,
+    profitWaitingText(NOW + 26 * 60 * 60_000, NOW),
+  ];
+  return (
+    <section className={`${panel} flex flex-col gap-3 p-3`} aria-label="Refusal wording">
+      <h2 className={sectionLabel}>Refusals as the ticket shows them</h2>
+      <ul className="grid gap-3 min-[700px]:grid-cols-2 min-[1400px]:grid-cols-3">
+        {lines.map((line) => (
+          <li key={line}>
+            <OrderNotice
+              order={REFUSED_ORDER}
+              steps={[{ type: "rejected", at: NOW - 30_000, detail: line }]}
+            />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
+ * A development-only stand-in for the trading screen on the exchange's next
+ * account layout: eleven markets with weekend sessions, funding, margin modes,
+ * the list of exits and the layout notice, each scenario a state that is hard
+ * to reach on a running exchange.
+ */
+export function NextFixture({ scenario }: { scenario: NextScenario }) {
+  const data = scenarioData(scenario);
+  const desktop = useMediaQuery(DESKTOP_QUERY);
+  const [selected, setSelected] = useState(data.selected);
+  const [tab, setTab] = useState<Tab>("positions");
+  const margin = useMemo(() => marginAdapterOf(data), [data]);
+  const controls = useMemo(() => triggerControlsOf(scenario), [scenario]);
+  const market = marketById(selected);
+  const mark = MARKS[selected] ?? null;
+  const position = data.positions.find((held) => held.market === selected) ?? null;
+  const empty = data.positions.length === 0 && data.collateral.total === "0";
+
+  const ticket = (
+    <OrderEntry
+      key={selected}
+      market={market}
+      mark={mark}
+      now={NOW}
+      hasWallet
+      walletReady
+      walletLocked={false}
+      balances={{}}
+      collateral={data.collateral}
+      accountError={null}
+      accountLoaded
+      onOrderUnknown={() => {}}
+      unknownHold={null}
+      onClearUnknownHold={() => {}}
+      position={position}
+      openOrders={[]}
+      onCreateWallet={() => {}}
+      onFund={async () => ({ kind: "noFaucet" })}
+      grantAlreadyUsed={false}
+      noFaucet
+      quoteSymbol="USDC"
+      placeOrder={async () => {
+        throw new Error("The fixture places no orders.");
+      }}
+      onOrderPlaced={() => {}}
+      onTransferToSpot={null}
+      supportsGoodFor
+      placeOrderPending={false}
+      ownerAddress="fixture"
+      gate={null}
+      makersListed={false}
+      limits={LIMITS.get(selected)}
+      compact={!desktop}
+      otherOpenPositions={data.positions.some((held) => held.market !== selected)}
+      onRequestDeposit={empty ? () => {} : null}
+      applyExits={async () => ({ done: [], failure: null })}
+      announceExits={() => {}}
+      exitCapability={exitCapabilityFor(EXIT_LIMIT)}
+      margin={margin}
+      session={SESSION}
+      lastOrderStatus={
+        scenario === "refusals" ? (
+          <OrderNotice
+            order={REFUSED_ORDER}
+            steps={[
+              {
+                type: "rejected",
+                at: NOW - 30_000,
+                detail: describeNextLayoutError(NEXT_PROGRAM_ERROR.marginModeLocked) ?? "",
+              },
+            ]}
+            compact
+          />
+        ) : undefined
+      }
+    />
+  );
+
+  const dock = (
+    <AccountDock
+      tab={tab}
+      onTabChange={setTab}
+      positions={data.positions}
+      openOrders={[]}
+      ownFills={[]}
+      balances={[]}
+      collateral={data.collateral}
+      marketSettings={marketById}
+      marksByMarket={MARKS}
+      now={NOW}
+      hasWallet
+      quoteSymbol="USDC"
+      onTransfer={null}
+      onClosePosition={() => {}}
+      onReducePosition={() => {}}
+      onCancelOrder={null}
+      cancellingOrderIds={new Set()}
+      limits={LIMITS}
+      triggers={controls}
+      margin={margin}
+    />
+  );
+
+  return (
+    <div className="bg-base flex min-h-dvh flex-col">
+      {scenario === "moving" && <LayoutNotice layout="moving" />}
+      <main className="flex flex-1 flex-col gap-2 px-3 pt-2 pb-2 sm:px-4">
+        {desktop ? (
+          <MarketContextBar
+            market={market}
+            mark={mark}
+            now={NOW}
+            quoteSymbol="USDC"
+            markets={MARKETS}
+            onSelectMarket={setSelected}
+            margin={margin}
+            session={SESSION}
+          />
+        ) : (
+          <div className="bg-surface border-line-subtle rounded-panel flex items-center justify-between gap-3 px-3 py-2">
+            <MarketMenu
+              market={market}
+              markets={MARKETS}
+              selectedMark={mark}
+              onSelect={setSelected}
+              now={NOW}
+              session={SESSION}
+              placement="sheet"
+            />
+            <div className="min-w-0 [&>div]:items-end [&>div>span:last-child]:justify-end">
+              <PriceHeadline market={market} mark={mark} now={NOW} size="compact" />
+            </div>
+          </div>
+        )}
+        {scenario === "refusals" && <RefusalWording />}
+        {desktop ? (
+          <div className="flex flex-1 items-start gap-2">
+            <div className="flex min-h-[640px] min-w-0 flex-1 flex-col">{dock}</div>
+            <div
+              className={`${panel} w-[380px] shrink-0 overflow-hidden min-[1800px]:w-[420px]`}
+              data-panel="ticket"
+            >
+              {ticket}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {ticket}
+            <div className="flex min-h-[260px] flex-col">{dock}</div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

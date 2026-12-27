@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { MarginAdapter, MarginMode, MarketMarginState } from "@/lib/trading/marginAdapter";
 import {
   isolatedUnavailable,
@@ -27,6 +27,7 @@ export function MarginModeControl({
 }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const noteId = useId();
   if (!state) return null;
 
   const change = modeChange(state);
@@ -51,6 +52,7 @@ export function MarginModeControl({
         className="bg-surface-raised border-line flex gap-0.5 rounded-full border p-0.5"
         role="group"
         aria-label="Margin mode"
+        aria-describedby={note ? noteId : undefined}
       >
         {MODES.map((mode) => {
           const blocked =
@@ -74,7 +76,7 @@ export function MarginModeControl({
         })}
       </div>
       {note && (
-        <p role="status" className="text-warning text-[11px]">
+        <p id={noteId} role="status" className="text-warning text-[11px]">
           {note}
         </p>
       )}

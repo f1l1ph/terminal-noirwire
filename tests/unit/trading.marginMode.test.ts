@@ -4,7 +4,10 @@ import type { IsolatedPositionState, MarketMarginState } from "@/lib/trading/mar
 import {
   checkMarginAmount,
   initialMarginRequirement,
+  isolatedLeverage,
   isolatedLiquidation,
+  isolatedMove,
+  isolatedRoomLevel,
   isolatedUnavailable,
   lossLimitSentence,
   maxRemovableMargin,
@@ -63,7 +66,9 @@ describe("modeChange", () => {
 
 describe("isolatedUnavailable", () => {
   it("explains a missing free slot only while the market is cross", () => {
-    expect(isolatedUnavailable({ ...IDLE, freeDirectSlots: 0 })).toContain("none is free");
+    expect(isolatedUnavailable({ ...IDLE, freeDirectSlots: 0 })).toBe(
+      "Isolated needs a free position slot, and all four of your account's slots are in use. Close a position to free one.",
+    );
     expect(isolatedUnavailable(IDLE)).toBeNull();
     expect(isolatedUnavailable({ ...IDLE, mode: "isolated", freeDirectSlots: 0 })).toBeNull();
   });
@@ -239,5 +244,44 @@ describe("isolatedLiquidation", () => {
     expect(
       isolatedLiquidation({ position: { ...LONG, quote: "?" }, mark: null, tick, extraMargin: 0n }),
     ).toEqual({ kind: "unknown" });
+  });
+});
+
+describe("an isolated position's own risk", () => {
+  const tick = fp("0.01");
+
+  it("measures the move to its own liquidation price, cut down to a whole basis point", () => {
+    expect(isolatedMove({ position: LONG, mark: fp("100"), tick })).toEqual({
+      kind: "move",
+      bps: 1578n,
+    });
+    expect(isolatedMove({ position: SHORT, mark: fp("100"), tick })).toEqual({
+      kind: "move",
+      bps: 1428n,
+    });
+  });
+
+  it("is reached past the line, none when its margin covers the value, unknown without a mark", () => {
+    expect(isolatedMove({ position: LONG, mark: fp("80"), tick })).toEqual({ kind: "reached" });
+    expect(
+      isolatedMove({ position: { ...LONG, bucketMargin: "1100" }, mark: fp("100"), tick }),
+    ).toEqual({ kind: "none" });
+    expect(isolatedMove({ position: LONG, mark: null, tick })).toEqual({ kind: "unknown" });
+  });
+
+  it("rates how close it stands from its own margin, on the account room's scale", () => {
+    expect(isolatedRoomLevel(LONG, fp("100"))).toBe("normal");
+    expect(isolatedRoomLevel(LONG, fp("84.5"))).toBe("warning");
+    expect(isolatedRoomLevel(LONG, fp("84.3"))).toBe("danger");
+    expect(isolatedRoomLevel(LONG, fp("80"))).toBe("danger");
+    expect(isolatedRoomLevel(LONG, null)).toBeNull();
+    expect(isolatedRoomLevel({ ...LONG, quote: "?" }, fp("100"))).toBeNull();
+  });
+
+  it("gives its leverage against its own margin, and none once that margin is used up", () => {
+    expect(isolatedLeverage(LONG, fp("100"))).toBe(5);
+    expect(isolatedLeverage(SHORT, fp("100"))).toBe(5);
+    expect(isolatedLeverage(LONG, fp("80"))).toBeNull();
+    expect(isolatedLeverage(LONG, null)).toBeNull();
   });
 });

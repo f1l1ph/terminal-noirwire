@@ -22,6 +22,11 @@ describe("formatDecimal", () => {
     expect(formatDecimal(0.0004, 2)).toBe("<0.01");
   });
 
+  it("keeps the sign of a tiny loss, so it never reads as a gain", () => {
+    expect(formatDecimal(-0.0063, 2)).toBe("-<0.01");
+    expect(formatMoney(-0.0063, "USDC")).toBe("-<0.01 USDC");
+  });
+
   it("shows an exact zero as 0.00, not <0.01", () => {
     expect(formatDecimal(0, 2)).toBe("0.00");
   });

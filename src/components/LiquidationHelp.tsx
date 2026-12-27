@@ -6,10 +6,13 @@ import { UNAVAILABLE } from "@/lib/format";
 import { SAFE_MOVE_PRESETS, type SafeMovePercent } from "@/lib/layout/safeMove";
 import {
   FUNDING_NOTE,
+  ISOLATED_MOVE_BASIS,
   MOVE_BASIS,
   ROOM_BASIS,
   ROOM_UNAVAILABLE,
   cannotSurviveSentence,
+  isolatedAdvice,
+  isolatedMoveSentence,
   moveSentence,
   penaltySentence,
   roomAdvice,
@@ -167,6 +170,34 @@ export function PositionLiquidationHelp({
           <SafeCutAction cut={cut} percent={percent} onReduceBy={onReduceBy} />
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Under an isolated position's figures: how far this market can move before
+ * the position's own margin is liquidated, and what to do once it runs short.
+ * The account-wide cut chooser is left out, since the rest of the account
+ * does not back this position.
+ */
+export function IsolatedLiquidationHelp({
+  move,
+  level,
+}: {
+  move: LiquidationMove;
+  /** The position's own room level; null when it cannot be read. */
+  level: RoomLevel | null;
+}) {
+  const sentence = isolatedMoveSentence(move);
+  const advice = isolatedAdvice(move, level);
+  const tone = level === "warning" || level === "danger" ? LEVEL_TONE[level] : "text-dim";
+  if (sentence === null) return null;
+  return (
+    <div className="mt-2 flex flex-col gap-1">
+      <p className={`${tone} text-[12px]`} title={ISOLATED_MOVE_BASIS}>
+        <span className="underline decoration-dotted">{sentence}</span>
+      </p>
+      {advice && level && <ShortRoomNote level={level} text={advice} />}
     </div>
   );
 }

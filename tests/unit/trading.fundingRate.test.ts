@@ -9,6 +9,7 @@ import {
   fundingRateLine,
   fundingRatePercent,
   positionFundingLine,
+  ticketFundingText,
 } from "@/lib/trading/fundingRate";
 
 const fp = toFixedPoint;
@@ -65,6 +66,16 @@ describe("the rate the exchange states", () => {
     expect(fundingLineFor({ ...state, ratePerHourPpm: 0 }, "10", "100", "nUSD")).toBe(
       "The last funding step charged nothing",
     );
+  });
+
+  it("gives the phone ticket one line with the rate, the countdown and who pays, and none while closed", () => {
+    expect(ticketFundingText(state, 1_000)).toBe(
+      "Funding: last 0.0125% per hour, next in 12 minutes. Longs pay shorts.",
+    );
+    expect(ticketFundingText({ ...state, ratePerHourPpm: -80 }, 1_000)).toBe(
+      "Funding: last -0.0080% per hour, next in 12 minutes. Shorts pay longs.",
+    );
+    expect(ticketFundingText({ ...state, sessionOpen: false }, 1_000)).toBeNull();
   });
 });
 

@@ -282,6 +282,29 @@ button:disabled {
   cursor: pointer;
 }
 
+/*
+ * Below 900px the slider is a 44px touch target: the input grows to that
+ * height with no ground of its own, and the same 4px line is drawn as its
+ * track, so it looks unchanged.
+ */
+@media (max-width: 899px) {
+  .range-brand {
+    height: 44px;
+    margin-top: 0;
+    background: transparent;
+  }
+
+  .range-brand::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 999px;
+    background: var(--color-line);
+  }
+
+  .range-brand::-webkit-slider-thumb {
+    margin-top: -6px;
+  }
+}
+
 .range-brand::-moz-range-thumb {
   width: 16px;
   height: 16px;

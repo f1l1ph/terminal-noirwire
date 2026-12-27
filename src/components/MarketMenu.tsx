@@ -91,7 +91,7 @@ export function MarketMenu({
         aria-controls={open ? listId : undefined}
         onClick={() => setOpen((value) => !value)}
         disabled={markets.length === 0}
-        className="border-line text-ink-strong hover:bg-surface-raised rounded-tile inline-flex min-h-9 items-center gap-1.5 border px-2.5 text-[13px] font-medium transition-colors"
+        className="border-line text-ink-strong hover:bg-surface-raised rounded-tile inline-flex min-h-9 items-center gap-1.5 border px-2.5 text-[13px] font-medium transition-colors max-[899px]:min-h-11"
       >
         <span>{symbol || "Markets"}</span>
         <ChevronIcon />

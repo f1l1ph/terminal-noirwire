@@ -1,0 +1,408 @@
+import type { MarketInfo } from "@/lib/market-data/types";
+import type {
+  AdapterResult,
+  IsolatedPositionState,
+  MarginAdapter,
+  MarketFundingState,
+  MarketMarginState,
+} from "@/lib/trading/marginAdapter";
+import type { MarketSessionState, SessionAdapter } from "@/lib/trading/sessionAdapter";
+import type { Balance, MarketLimits, Position } from "@/lib/trading/types";
+
+export type NextScenario =
+  "closed" | "isolated" | "exits" | "edit" | "moving" | "empty" | "refusals" | "ticket";
+
+export const NEXT_SCENARIOS: readonly NextScenario[] = [
+  "closed",
+  "isolated",
+  "exits",
+  "edit",
+  "moving",
+  "empty",
+  "refusals",
+  "ticket",
+];
+
+/** Saturday 2026-12-26, 14:00 UTC: crypto trades, stocks, the index and the metals are shut for the weekend. */
+export const NOW = Date.UTC(2026, 11, 26, 14, 0);
+const STOCKS_REOPEN = Date.UTC(2026, 11, 28, 1, 0);
+const METALS_REOPEN = Date.UTC(2026, 11, 27, 23, 0);
+const MARK_AGE_MS = 2_000;
+
+type Group = "crypto" | "stock" | "index" | "metal";
+
+interface Listing {
+  id: string;
+  base: string;
+  name: string;
+  group: Group;
+  tick: string;
+  lot: string;
+  mark: string;
+  change: number;
+  volume: string;
+  openInterest: string;
+}
+
+const LISTINGS: Listing[] = [
+  {
+    id: "NSOL-PERP",
+    base: "SOL",
+    name: "Solana",
+    group: "crypto",
+    tick: "0.010000",
+    lot: "0.001000",
+    mark: "183.10",
+    change: 2.41,
+    volume: "18452310.55",
+    openInterest: "48211.442",
+  },
+  {
+    id: "NBTC-PERP",
+    base: "BTC",
+    name: "Bitcoin",
+    group: "crypto",
+    tick: "10.000000",
+    lot: "0.000001",
+    mark: "104230",
+    change: -0.82,
+    volume: "96210448.10",
+    openInterest: "812.553201",
+  },
+  {
+    id: "NETH-PERP",
+    base: "ETH",
+    name: "Ether",
+    group: "crypto",
+    tick: "0.200000",
+    lot: "0.000010",
+    mark: "3412.80",
+    change: 1.07,
+    volume: "40112003.92",
+    openInterest: "9120.55210",
+  },
+  {
+    id: "NHYPE-PERP",
+    base: "HYPE",
+    name: "Hyperliquid",
+    group: "crypto",
+    tick: "0.002000",
+    lot: "0.001000",
+    mark: "31.274",
+    change: -4.18,
+    volume: "5120334.40",
+    openInterest: "220114.250",
+  },
+  {
+    id: "NNVDA-PERP",
+    base: "NVDAx",
+    name: "NVIDIA",
+    group: "stock",
+    tick: "0.010000",
+    lot: "0.000100",
+    mark: "182.31",
+    change: 0.64,
+    volume: "2210931.18",
+    openInterest: "15210.4400",
+  },
+  {
+    id: "NTSLA-PERP",
+    base: "TSLAx",
+    name: "Tesla",
+    group: "stock",
+    tick: "0.040000",
+    lot: "0.000025",
+    mark: "421.08",
+    change: -1.92,
+    volume: "1830220.05",
+    openInterest: "4021.330025",
+  },
+  {
+    id: "NAAPL-PERP",
+    base: "AAPLx",
+    name: "Apple",
+    group: "stock",
+    tick: "0.020000",
+    lot: "0.000050",
+    mark: "254.12",
+    change: 0.18,
+    volume: "990114.72",
+    openInterest: "3120.11005",
+  },
+  {
+    id: "NGME-PERP",
+    base: "GMEx",
+    name: "GameStop",
+    group: "stock",
+    tick: "0.002000",
+    lot: "0.000500",
+    mark: "22.418",
+    change: 7.35,
+    volume: "411203.33",
+    openInterest: "60221.5005",
+  },
+  {
+    id: "NSPYX-PERP",
+    base: "SPYx",
+    name: "S&P 500 token",
+    group: "index",
+    tick: "0.050000",
+    lot: "0.000020",
+    mark: "684.35",
+    change: 0.31,
+    volume: "3120448.90",
+    openInterest: "2210.00004",
+  },
+  {
+    id: "NXAU-PERP",
+    base: "XAU",
+    name: "Gold",
+    group: "metal",
+    tick: "0.250000",
+    lot: "0.000004",
+    mark: "4486.25",
+    change: -0.27,
+    volume: "1210554.00",
+    openInterest: "88.120004",
+  },
+  {
+    id: "NXAG-PERP",
+    base: "XAG",
+    name: "Silver",
+    group: "metal",
+    tick: "0.004000",
+    lot: "0.000250",
+    mark: "71.236",
+    change: 1.55,
+    volume: "640220.18",
+    openInterest: "9021.75025",
+  },
+];
+
+const REOPENS: Partial<Record<Group, number>> = {
+  stock: STOCKS_REOPEN,
+  index: STOCKS_REOPEN,
+  metal: METALS_REOPEN,
+};
+
+const marketOf = (listing: Listing): MarketInfo => {
+  const reopens = REOPENS[listing.group];
+  return {
+    id: listing.id,
+    kind: "perp",
+    base: listing.base,
+    quote: "USDC",
+    tickSize: listing.tick,
+    lotSize: listing.lot,
+    maxLeverage: listing.group === "crypto" ? 10 : 5,
+    markPrice: listing.mark,
+    markPriceUpdatedAtMs: NOW - MARK_AGE_MS,
+    change24hPercent: listing.change,
+    volume24h: listing.volume,
+    openInterest: listing.openInterest,
+    group: listing.group,
+    name: listing.name,
+    minOrderNotional: "1.000000",
+    session:
+      reopens === undefined
+        ? undefined
+        : { open: false, nextChangeAtMs: reopens, followingChangeAtMs: null },
+  };
+};
+
+export const MARKETS: MarketInfo[] = LISTINGS.map(marketOf);
+
+export const marketById = (id: string): MarketInfo | undefined =>
+  MARKETS.find((market) => market.id === id);
+
+export const MARKS: Record<string, { price: string; time: number }> = Object.fromEntries(
+  MARKETS.map((market) => [market.id, { price: market.markPrice ?? "0", time: NOW - MARK_AGE_MS }]),
+);
+
+export const LIMITS = new Map<string, MarketLimits>(
+  MARKETS.map((market) => {
+    const crypto = market.group === "crypto";
+    return [
+      market.id,
+      {
+        imBps: crypto ? 1000 : 2000,
+        mmBps: crypto ? 500 : 1000,
+        takerFeeBps: 5,
+        liqPenaltyBps: 100,
+        bandBps: 500,
+        minSize: market.lotSize,
+        minNotional: "1.000000",
+        positionCap: "1000000.000000",
+        maxOpenOrders: 32,
+      },
+    ];
+  }),
+);
+
+const SESSIONS: Record<string, MarketSessionState> = Object.fromEntries(
+  LISTINGS.map((listing) => {
+    const reopens = REOPENS[listing.group];
+    const state: MarketSessionState =
+      reopens === undefined
+        ? { state: "open", reopensAt: null, closesAt: null }
+        : { state: "closed", reopensAt: reopens, closesAt: null };
+    return [listing.id, state];
+  }),
+);
+
+export const SESSION: SessionAdapter = { session: (id) => SESSIONS[id] ?? null };
+
+const RATE_PPM: Record<string, number> = {
+  "NSOL-PERP": 125,
+  "NBTC-PERP": 42,
+  "NETH-PERP": 60,
+  "NHYPE-PERP": -310,
+};
+
+const FUNDING: Record<string, MarketFundingState> = Object.fromEntries(
+  LISTINGS.map((listing) => {
+    const open = REOPENS[listing.group] === undefined;
+    return [
+      listing.id,
+      {
+        ratePerHourPpm: RATE_PPM[listing.id] ?? 18,
+        nextStepAtMs: NOW + 38 * 60_000,
+        sessionOpen: open,
+      },
+    ];
+  }),
+);
+
+/** A signed position with the quote cash flow the program holds for it: `-size * entry`. */
+function held(market: string, size: string, entryPrice: string, mmBps: number): Position {
+  const quote = (-Number(size) * Number(entryPrice)).toFixed(6);
+  return { market, size, entryPrice, quote, maintenanceMarginBps: mmBps };
+}
+
+export interface ScenarioData {
+  selected: string;
+  positions: Position[];
+  collateral: Balance;
+  /** Each market's margin mode on the ticket, or the default for a market not named. */
+  marginStates: Record<string, MarketMarginState>;
+  /** Positions held in isolated margin, by market. */
+  isolated: Record<string, IsolatedPositionState>;
+}
+
+const FREE_CROSS: MarketMarginState = {
+  mode: "cross",
+  holdsPosition: false,
+  hasRestingOrder: false,
+  hasExit: false,
+  freeDirectSlots: 3,
+};
+
+const crossHolding = (hasExit = false): MarketMarginState => ({
+  ...FREE_CROSS,
+  holdsPosition: true,
+  hasExit,
+});
+
+const funded = (total: string, available: string): Balance => ({
+  asset: "USDC",
+  available,
+  reserved: "0",
+  total,
+});
+
+const isolatedOf = (position: Position, bucketMargin: string): IsolatedPositionState => ({
+  mode: "isolated",
+  bucketMargin,
+  size: position.size,
+  quote: position.quote ?? "0",
+  maintenanceBps: position.maintenanceMarginBps ?? 500,
+});
+
+const SOL_TINY = held("NSOL-PERP", "0.003", "185.20", 500);
+const BTC_BIG = held("NBTC-PERP", "2.483519", "98410", 500);
+const BTC_SMALL = held("NBTC-PERP", "0.050000", "101200", 500);
+const NVDA_LONG = held("NNVDA-PERP", "12.5000", "176.84", 1000);
+const GOLD_SHORT = held("NXAU-PERP", "-0.120000", "4510.50", 1000);
+const SOL_ISOLATED = held("NSOL-PERP", "40.000", "187.00", 500);
+const ETH_ISOLATED = held("NETH-PERP", "-1.50000", "3450.00", 500);
+const SOL_WITH_EXITS = held("NSOL-PERP", "3.000", "180.20", 500);
+
+const SCENARIOS: Record<NextScenario, ScenarioData> = {
+  closed: {
+    selected: "NNVDA-PERP",
+    positions: [NVDA_LONG, BTC_BIG, SOL_TINY, GOLD_SHORT],
+    collateral: funded("61250.00", "12480.35"),
+    marginStates: { "NNVDA-PERP": crossHolding() },
+    isolated: {},
+  },
+  isolated: {
+    selected: "NSOL-PERP",
+    positions: [SOL_ISOLATED, ETH_ISOLATED, BTC_SMALL],
+    collateral: funded("54000.00", "8210.40"),
+    marginStates: {
+      "NSOL-PERP": { ...crossHolding(true), mode: "isolated", freeDirectSlots: 1 },
+    },
+    isolated: {
+      "NSOL-PERP": isolatedOf(SOL_ISOLATED, "540"),
+      "NETH-PERP": isolatedOf(ETH_ISOLATED, "900"),
+    },
+  },
+  exits: {
+    selected: "NSOL-PERP",
+    positions: [SOL_WITH_EXITS],
+    collateral: funded("2400.00", "1860.00"),
+    marginStates: { "NSOL-PERP": crossHolding(true) },
+    isolated: {},
+  },
+  edit: {
+    selected: "NSOL-PERP",
+    positions: [SOL_WITH_EXITS],
+    collateral: funded("2400.00", "1860.00"),
+    marginStates: { "NSOL-PERP": crossHolding(true) },
+    isolated: {},
+  },
+  moving: {
+    selected: "NSOL-PERP",
+    positions: [SOL_WITH_EXITS],
+    collateral: funded("2400.00", "1860.00"),
+    marginStates: { "NSOL-PERP": crossHolding(true) },
+    isolated: {},
+  },
+  empty: {
+    selected: "NSOL-PERP",
+    positions: [],
+    collateral: funded("0", "0"),
+    marginStates: {},
+    isolated: {},
+  },
+  refusals: {
+    selected: "NSOL-PERP",
+    positions: [],
+    collateral: funded("500.00", "500.00"),
+    marginStates: {},
+    isolated: {},
+  },
+  ticket: {
+    selected: "NSOL-PERP",
+    positions: [],
+    collateral: funded("2400.00", "2400.00"),
+    marginStates: {},
+    isolated: {},
+  },
+};
+
+export const scenarioData = (scenario: NextScenario): ScenarioData => SCENARIOS[scenario];
+
+const OK: AdapterResult = { ok: true };
+
+/** The margin adapter a scenario reads: its modes, its isolated positions, and funding for every market. */
+export function marginAdapterOf(data: ScenarioData): MarginAdapter {
+  return {
+    marketMargin: (id) => data.marginStates[id] ?? FREE_CROSS,
+    position: (id) => data.isolated[id] ?? null,
+    funding: (id) => FUNDING[id] ?? null,
+    setMarginMode: async () => OK,
+    addMargin: async () => OK,
+    removeMargin: async () => OK,
+  };
+}

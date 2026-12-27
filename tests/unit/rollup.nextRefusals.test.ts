@@ -77,6 +77,12 @@ describe("the next layout's refusals", () => {
   it("tells a trader closing a position on a closed market that only a reducing order runs", () => {
     expect(describeNextLayoutError(220)).toMatch(/reduces your position/);
   });
+
+  it("calls a missing isolated slot a position slot, as the order ticket does", () => {
+    expect(describeNextLayoutError(236)).toBe(
+      "Isolated margin needs a free position slot, and all four of your account's slots are in use. Close a position first. Nothing was changed.",
+    );
+  });
 });
 
 describe("profit that waits", () => {

@@ -384,6 +384,9 @@ describe("an exit changed on a position on the next layout", () => {
     const result = await rollup.setTrigger(NEXT_WALLET, "NSOL-PERP", REQUEST);
     expect(result.kind).toBe("ok");
     expect(result.kind === "ok" && result.warning).toMatch(/earlier stop loss .*may still/i);
+    expect(result.kind === "ok" && result.warning).toContain(
+      "Open Edit TP/SL, remove the stop loss and save, then set it again.",
+    );
     expect(calls.exitHandles(0, "stopLoss")).toEqual([21n, 22n]);
   });
 
@@ -392,6 +395,9 @@ describe("an exit changed on a position on the next layout", () => {
     const result = await rollup.setTrigger(NEXT_WALLET, "NSOL-PERP", REQUEST);
     expect(events).toEqual(["set 22"]);
     expect(result.kind === "ok" && result.warning).toMatch(/earlier stop loss .*may still/i);
+    expect(result.kind === "ok" && result.warning).toContain(
+      "To remove it, use the device that set it.",
+    );
   });
 
   it("removes the replaced exit once a set that was slow to confirm lands", async () => {
