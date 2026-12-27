@@ -109,6 +109,32 @@ describe("the mainnet transfer env", () => {
     ).rejects.toThrow(/not the pinned mint/);
   });
 
+  it("carries what a transfer names on the next layout, read once when the env is made", async () => {
+    const { guarded } = setup();
+    const layout = {
+      pages: { riskPages: [0], poolPages: undefined, principal: true },
+      profitWaitSeconds: 3_600,
+      settledAt: [0n],
+    };
+    let reads = 0;
+    const readNextLayout = async () => {
+      reads += 1;
+      return layout;
+    };
+    const next = await createMainnetTransferEnv({
+      ...parts(guarded, exchange({ layout: "next" })),
+      readNextLayout,
+    });
+    expect(next.exchange.next).toEqual(layout);
+    expect(reads).toBe(1);
+    const current = await createMainnetTransferEnv({
+      ...parts(guarded, exchange({ layout: "current" })),
+      readNextLayout,
+    });
+    expect(current.exchange.next).toBeNull();
+    expect(reads).toBe(1);
+  });
+
   it("refuses a signer that is not the network-checked one", async () => {
     const { connected } = setup();
     await expect(createMainnetTransferEnv(parts(connected))).rejects.toThrow(

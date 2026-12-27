@@ -48,6 +48,7 @@ import type { DepositTerms } from "./depositSponsor";
 import { PROGRAM_ERROR, UPGRADE_UNDER_WAY, WIRE_ERROR_OFFSET } from "../rollup/refusals";
 import { errorCode, pollUntil, readTokenBalance, type SolanaRpc } from "./solanaRpc";
 import { firstDepositNeeds, tokenText } from "./amount";
+import { nextDepositWhy } from "./nextLayoutRefusals";
 import { shuttleClosed } from "./shuttle";
 import { PublicKey } from "@solana/web3.js";
 import { solText } from "./outcomeCopy";
@@ -657,7 +658,8 @@ async function strand(env: TransferEnv, id: string, error: string): Promise<Depo
 function strandedBy(id: string, error: string, recordKept: boolean): DepositOutcome {
   const code = errorCode(error);
   const why =
-    code === CUSTODY_CAP_REACHED
+    nextDepositWhy(code) ??
+    (code === CUSTODY_CAP_REACHED
       ? "The exchange is at its deposit limit right now."
       : code === ACCOUNT_MISSING
         ? "Your wallet has no open account on the exchange."
@@ -665,7 +667,7 @@ function strandedBy(id: string, error: string, recordKept: boolean): DepositOutc
           ? "New trading accounts are full right now. Try again later."
           : code === SEAT_DEPOSIT_TOO_SMALL
             ? "Your first deposit was too small to open your trading account."
-            : "The exchange did not accept the last step.";
+            : "The exchange did not accept the last step.");
   return {
     status: "stranded",
     id,

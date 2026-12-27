@@ -83,6 +83,32 @@ describe("marketMatchesChain", () => {
     });
   });
 
+  describe("a market only the launch table pins", () => {
+    const LAUNCH = new Map([["BTC", 8]]);
+    const BTC_PERP = { ...PERP, symbol: "NBTC-PERP", baseDecimals: 8 };
+    const BTC_CHAIN = { ...(CHAIN as object), baseSymbol: "BTC" } as never;
+
+    it("is refused where no launch table is given", () => {
+      expect(marketMatchesChain(BTC_PERP, BTC_CHAIN, MINTS)).toBe(false);
+    });
+
+    it("is accepted by its account's base asset and the table's decimals", () => {
+      expect(marketMatchesChain(BTC_PERP, BTC_CHAIN, MINTS, LAUNCH)).toBe(true);
+    });
+
+    it("is refused with other decimals than the table's, or a base the table does not list", () => {
+      expect(marketMatchesChain({ ...BTC_PERP, baseDecimals: 9 }, BTC_CHAIN, MINTS, LAUNCH)).toBe(
+        false,
+      );
+      const doge = { ...(CHAIN as object), baseSymbol: "DOGE" } as never;
+      expect(marketMatchesChain(BTC_PERP, doge, MINTS, LAUNCH)).toBe(false);
+    });
+
+    it("leaves a market this build pins on its own pin", () => {
+      expect(marketMatchesChain({ ...PERP, baseDecimals: 8 }, CHAIN, MINTS, LAUNCH)).toBe(false);
+    });
+  });
+
   it("only pins the markets this build trades", () => {
     expect(pinnedBaseDecimals("NSOL-PERP")).toBe(9);
     expect(pinnedBaseDecimals("NNVDA-PERP")).toBe(6);

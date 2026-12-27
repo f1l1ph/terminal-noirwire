@@ -59,7 +59,7 @@ export interface MarginAdapter {
   removeMargin(market: string, amount: string): Promise<AdapterResult>;
 }
 
-const NOT_AVAILABLE: AdapterResult = { ok: false, reason: "Not available." };
+export const NOT_AVAILABLE: AdapterResult = { ok: false, reason: "Not available." };
 
 /** The adapter until the program's margin modes and funding are connected: nothing new shows. */
 export const MARGIN_NOT_AVAILABLE: MarginAdapter = {

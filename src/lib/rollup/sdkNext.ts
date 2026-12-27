@@ -4,9 +4,10 @@
  * rest of the terminal sees the plain shapes defined or re-exported here.
  */
 import "../bufferBigInt";
-import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import {
   ATTACHED_EXITS,
+  BUCKETS,
   EXCHANGE_LAYOUT,
   EXCHANGE_LAYOUT_NEXT,
   EXIT_KIND,
@@ -17,6 +18,7 @@ import {
   InstructionsV4,
   LAUNCH_MARKETS,
   LAYOUT_FROZEN,
+  MAX_COMPUTE_UNITS,
   MAX_ROLLUP_TRANSACTION_BYTES,
   MarginInstructionsV4,
   POOL_PAGE_NUMBERS,
@@ -32,15 +34,16 @@ import {
   decodeMarketExt,
   decodeRiskPage,
   decodeRoot4,
+  decodeView,
   exitHandleOf,
   isIsolated,
   isolatedMaskAt,
   lossSettingsOf,
   marketExtAddress,
   marketsWithExt,
-  riskRowOf,
   transactionBytes,
   viewBucketCash,
+  viewOverflow,
   AddressesV4,
   type AssetKind,
   type CustodyToken,
@@ -52,6 +55,7 @@ import {
   type RiskRow,
   type Root4,
   type TriggerParams,
+  type View,
 } from "@noirwire/orderbook";
 
 export type { MarketExt, RiskRow, Root4 };
@@ -104,10 +108,6 @@ export function riskRowsOf(data: Uint8Array): Map<number, RiskRow> {
     if (row) rows.set(page.page * RISK_ROWS_PER_PAGE + index, row);
   });
   return rows;
-}
-
-export function riskRowFrom(data: Uint8Array, marketId: number): RiskRow {
-  return riskRowOf(decodeRiskPage(data), marketId);
 }
 
 export function decodeNextMarketExt(data: Uint8Array): MarketExt {
@@ -184,6 +184,32 @@ export function exitSpecOf(exit: NextExit): ExitSpec {
   };
 }
 
+const SHARE_WHOLE_BPS = 10_000n;
+
+/**
+ * An exit as the order that carries it names it: the whole of what the order
+ * opens, or a share of it in basis points, since an order's exit has no size
+ * of its own. A share that rounds to no basis point is given one, and the
+ * program refuses it if that closes no lot.
+ */
+export function carriedSpecOf(exit: NextExit, orderLots: bigint): ExitSpec {
+  const whole = exit.size === 0n || orderLots <= 0n || exit.size >= orderLots;
+  const share = whole ? 0n : (exit.size * SHARE_WHOLE_BPS) / orderLots;
+  return {
+    kind: EXIT_KIND[exit.kind],
+    flags: whole ? EXIT_WHOLE : 0,
+    ...(whole ? {} : { shareBps: Number(share > 0n ? share : 1n) }),
+    trigger: exit.trigger,
+    worst: exit.worst,
+    secret: exit.secret,
+  };
+}
+
+/** The compute the package's own senders ask for beside a next-layout order: all one transaction may use. */
+export function nextComputeRequest(): TransactionInstruction {
+  return ComputeBudgetProgram.setComputeUnitLimit({ units: MAX_COMPUTE_UNITS });
+}
+
 const TRIGGER_KIND_NAME: Record<number, ExitKindName> = {
   [TRIGGER_KIND.takeProfit]: "takeProfit",
   [TRIGGER_KIND.stopLoss]: "stopLoss",
@@ -204,23 +230,6 @@ const handleKey = (marketId: number, kind: ExitKindName) => `${marketId}:${kind}
 /** The handle a set's result carries in `orderSeq`, or null when the result holds none. */
 export function exitHandleFrom(result: Pick<OrderResult, "orderSeq">): bigint | null {
   return exitHandleOf(result.orderSeq) === null ? null : result.orderSeq;
-}
-
-/** The exit handles the view's results hold for the call `clientOrderId`: what an order's carried exits were set as. */
-export function exitHandlesOfCall(
-  results: readonly OrderResult[],
-  clientOrderId: bigint,
-  refusedStatus: number,
-): bigint[] {
-  return results
-    .filter(
-      (result) =>
-        result.clientOrderId === clientOrderId &&
-        result.kind === TRIGGER_RESULT_KIND.setTrigger &&
-        result.status !== refusedStatus,
-    )
-    .map(exitHandleFrom)
-    .filter((handle): handle is bigint => handle !== null);
 }
 
 /**
@@ -247,9 +256,13 @@ export function exitsThatFit(
     poolPages: pages.poolPages,
     withExt: pages.withExt.includes(marketId),
   };
-  const specs = exits.slice(0, EXIT_LIMIT).map(exitSpecOf);
+  const specs = exits.slice(0, EXIT_LIMIT).map((exit) => carriedSpecOf(exit, order.size));
+  const compute = nextComputeRequest();
   for (let count = specs.length; count > 0; count -= 1) {
-    const size = transactionBytes([next.placeOrder(call, order, specs.slice(0, count))], payer);
+    const size = transactionBytes(
+      [compute, next.placeOrder(call, order, specs.slice(0, count))],
+      payer,
+    );
     if (size <= MAX_ROLLUP_TRANSACTION_BYTES) return count;
   }
   return 0;
@@ -265,7 +278,7 @@ export function exitsThatFit(
 export class NextLayoutCalls extends Instructions {
   private readonly next: InstructionsV4;
   private readonly margin: MarginInstructionsV4;
-  private pages: NextPages;
+  private readonly pages: NextPages;
   private readonly carried = new Map<string, ExitSpec[]>();
   private readonly handles = new Map<string, bigint[]>();
 
@@ -276,17 +289,12 @@ export class NextLayoutCalls extends Instructions {
     this.pages = pages;
   }
 
-  repage(pages: NextPages): void {
-    this.pages = pages;
-  }
-
-  get principal(): boolean {
-    return this.pages.principal;
-  }
-
-  /** The exits the order with receipt secret `secret` carries, until `release`. */
-  carryExits(secret: Uint8Array, exits: readonly NextExit[]): void {
-    this.carried.set(hex(secret), exits.slice(0, EXIT_LIMIT).map(exitSpecOf));
+  /** The exits the order of `orderLots` lots with receipt secret `secret` carries, until `release`. */
+  carryExits(secret: Uint8Array, exits: readonly NextExit[], orderLots: bigint): void {
+    this.carried.set(
+      hex(secret),
+      exits.slice(0, EXIT_LIMIT).map((exit) => carriedSpecOf(exit, orderLots)),
+    );
   }
 
   release(secret: Uint8Array): void {
@@ -303,11 +311,6 @@ export class NextLayoutCalls extends Instructions {
     const left = (this.handles.get(key) ?? []).filter((held) => held !== handle);
     if (left.length > 0) this.handles.set(key, left);
     else this.handles.delete(key);
-  }
-
-  forgetMarket(marketId: number): void {
-    this.handles.delete(handleKey(marketId, "takeProfit"));
-    this.handles.delete(handleKey(marketId, "stopLoss"));
   }
 
   /** The handles of the exits of `kind` set on `marketId` from this device, oldest first. */
@@ -473,6 +476,29 @@ export function bucketCashOfView(viewData: Uint8Array): { marketId: number; cash
 /** The view's isolated byte: bit `k` says inline slot `k` is held in isolated margin. */
 export function isolatedMaskOfView(viewData: Uint8Array): number {
   return isolatedMaskAt(viewData, VIEW_SEAT_AT);
+}
+
+/** The slots a seat holds positions in directly; only these can be held in isolated margin. */
+export const NEXT_INLINE_SLOTS = BUCKETS;
+
+/** What the next layout's view states beyond the package's own decoding of it. */
+export interface NextViewRead {
+  view: View;
+  /** Bit `k` says inline slot `k` is held in isolated margin. */
+  isolatedMask: number;
+  /** The isolated bucket's cash of the market the view last synced; null when that market is in cross margin or not held. */
+  bucketCash: { marketId: number; cash: bigint } | null;
+  /** How many positions the seat keeps beyond its inline slots, which the view does not list. */
+  pooledPositions: number;
+}
+
+export function decodeNextView(viewData: Uint8Array): NextViewRead {
+  return {
+    view: decodeView(viewData),
+    isolatedMask: isolatedMaskOfView(viewData),
+    bucketCash: bucketCashOfView(viewData),
+    pooledPositions: viewOverflow(viewData).overflowCount,
+  };
 }
 
 /** Whether a position in physical slot `slot` is held in isolated margin, by the view's isolated byte. */

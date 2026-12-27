@@ -52,6 +52,19 @@ const oneOf = (symbol: string, symbols: readonly string[]) =>
   symbols.some((pinned) => sameSymbol(symbol, pinned));
 
 /**
+ * The pin of a market this build's own table does not list, where a launch
+ * table is given: the base asset its account names, at the decimals that
+ * table states for it (base symbol in capitals to decimals).
+ */
+function launchPin(
+  chainBaseSymbol: string,
+  launchBases: ReadonlyMap<string, number> | undefined,
+): (typeof PINNED_MARKETS)[string] | undefined {
+  const baseDecimals = launchBases?.get(chainBaseSymbol.toUpperCase());
+  return baseDecimals === undefined ? undefined : { baseSymbols: [chainBaseSymbol], baseDecimals };
+}
+
+/**
  * Whether a `/v1/deployment` market entry says the same as the market
  * account the rollup holds at that market's address, and as this build's
  * pins: the market id the account was made for, its kind, its lot and tick,
@@ -64,8 +77,9 @@ export function marketMatchesChain(
   market: DeploymentMarket,
   chain: ChainMarket,
   exchangeMints: readonly string[],
+  launchBases?: ReadonlyMap<string, number>,
 ): boolean {
-  const pinned = PINNED_MARKETS[market.symbol];
+  const pinned = PINNED_MARKETS[market.symbol] ?? launchPin(chain.baseSymbol, launchBases);
   if (!pinned) return false;
   const kind = market.kind === "perp" ? MARKET_KIND_CODE.perp : MARKET_KIND_CODE.spot;
   const quoteMatches =

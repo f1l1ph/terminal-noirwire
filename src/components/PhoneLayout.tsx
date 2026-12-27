@@ -10,6 +10,7 @@ import { PriceHeadline } from "@/components/MarketContextBar";
 import { MarketMenu } from "@/components/MarketMenu";
 import { PublicTape } from "@/components/PublicTape";
 import { PublicView } from "@/components/PublicView";
+import type { SessionAdapter } from "@/lib/trading/sessionAdapter";
 import { VenuePulse } from "@/components/VenuePulse";
 
 export type PhoneView = "trade" | "market" | "account";
@@ -28,6 +29,7 @@ export function PhoneLayout({
   selectedMarketId,
   onSelectMarket,
   viewOnlyIds,
+  session,
   phoneView,
   onPhoneViewChange,
   orderEntry,
@@ -58,6 +60,8 @@ export function PhoneLayout({
   onSelectMarket: (market: string) => void;
   /** Listed markets this terminal shows but cannot trade here. */
   viewOnlyIds?: ReadonlySet<string>;
+  /** Where each market's trading session comes from; no closed tag shows while it has none. */
+  session?: SessionAdapter;
   phoneView: PhoneView;
   onPhoneViewChange: (view: PhoneView) => void;
   mainnet: boolean;
@@ -126,6 +130,7 @@ export function PhoneLayout({
           onSelect={onSelectMarket}
           now={now}
           viewOnlyIds={viewOnlyIds}
+          session={session}
           placement="sheet"
         />
         <div className="min-w-0 [&>div]:items-end [&>div>span:last-child]:justify-end">

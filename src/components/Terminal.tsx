@@ -39,6 +39,8 @@ import {
 import { UNCONFIRMED_PLACE_RESULT } from "@/lib/rollup/outcome";
 import { fetchDeployment, quoteSymbolOf, type PublicDeployment } from "@/lib/rollup/deployment";
 import { tradableHere } from "@/lib/rollup/markets";
+import { chainMarginAdapter, chainSessionAdapter } from "@/lib/trading/chainAdapters";
+import { exitCapabilityFor } from "@/lib/trading/orderExits";
 import { describeRejectReason } from "@/lib/trading/validation";
 import { offersSpotTrading, tradeGate } from "@/lib/trading/uiRules";
 import { KEYS_ELSEWHERE_NOTICE, deviceStatus } from "@/lib/trading/openCopy";
@@ -219,11 +221,23 @@ export function Terminal() {
       new Set(
         trading.client.mode === "rollup"
           ? data.markets
-              .filter((item) => tradableHere(item.id, deployment) === false)
+              .filter(
+                (item) =>
+                  tradableHere(item.id, deployment) === false &&
+                  !trading.chainMarkets?.markets[item.id],
+              )
               .map((item) => item.id)
           : [],
       ),
-    [data.markets, deployment, trading.client.mode],
+    [data.markets, deployment, trading.client.mode, trading.chainMarkets],
+  );
+  const sessionAdapter = useMemo(
+    () => chainSessionAdapter(trading.chainMarkets),
+    [trading.chainMarkets],
+  );
+  const marginAdapter = useMemo(
+    () => chainMarginAdapter(trading.chainMarkets, trading.state, trading.marginCalls),
+    [trading.chainMarkets, trading.state, trading.marginCalls],
   );
 
   // One session per market, not one session total: switching markets must
@@ -891,6 +905,9 @@ export function Terminal() {
   const orderEntry = market && (
     <OrderEntry
       key={market.id}
+      exitCapability={exitCapabilityFor(trading.chainMarkets?.exitLimit ?? null)}
+      margin={marginAdapter}
+      session={sessionAdapter}
       onLimitLineChange={setLimitLine}
       priceCurve={priceCurve}
       onSizeChange={setTicketSize}
@@ -1084,6 +1101,7 @@ export function Terminal() {
       }
       bordered={!isDesktop}
       triggers={positionTriggers}
+      margin={marginAdapter}
     />
   );
 
@@ -1097,6 +1115,8 @@ export function Terminal() {
       quoteSymbol={quoteSymbol}
       takerFeeBps={trading.marketLimits.get(selectedMarketId)?.takerFeeBps}
       funding={trading.marketLimits.get(selectedMarketId)?.funding}
+      margin={marginAdapter}
+      session={sessionAdapter}
       candles={candles}
       tape={tape}
       ownSequences={ownSequences}
@@ -1125,6 +1145,7 @@ export function Terminal() {
       selectedMarketId={selectedMarketId}
       onSelectMarket={setChosenMarketId}
       viewOnlyIds={viewOnlyIds}
+      session={sessionAdapter}
       phoneView={phoneView}
       onPhoneViewChange={choosePhoneView}
       orderEntry={orderEntry}

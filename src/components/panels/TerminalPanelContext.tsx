@@ -3,6 +3,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { Candle, MarketInfo, PublicFill, StatsResponse } from "@/lib/market-data/types";
 import type { LimitLine } from "@/lib/trading/limitLine";
+import type { SessionAdapter } from "@/lib/trading/sessionAdapter";
 import type { useTrading } from "@/lib/trading/useTrading";
 
 /**
@@ -28,6 +29,8 @@ export interface TerminalPanelData {
   onSelectMarket: (id: string) => void;
   /** Listed markets this terminal shows but cannot trade here. */
   viewOnlyIds: ReadonlySet<string>;
+  /** Where each market's trading session comes from; no closed tag shows while it has none. */
+  session?: SessionAdapter;
   stats: StatsResponse | null;
   network: string;
   clientDurationMs: number | null;

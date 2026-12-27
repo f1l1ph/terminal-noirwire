@@ -37,6 +37,11 @@ import {
   returnSponsoredInstructions,
 } from "./depositKey";
 import { associatedTokenAddress, createAssociatedTokenAccountIdempotentIx } from "./tokenAccounts";
+import {
+  nextKeyDepositInstruction,
+  nextSeatWithdrawInstruction,
+  type NextTransferPages,
+} from "./nextLayout";
 
 /** What the app pins: the order book program, the quote token and the rollup validator. */
 export interface TransferPins {
@@ -118,6 +123,8 @@ export interface ShapeContext {
   owner: PublicKey;
   /** The collateral token as the exchange registered it: the pinned mint and its custody nonce. */
   token: CustodyToken;
+  /** Set only while the exchange runs the next layout: the pages its deposit and withdrawal name, which then take its form. */
+  next?: NextTransferPages | null;
 }
 
 const SHUTTLE_DELEGATE = 24;
@@ -185,10 +192,11 @@ function sameBudgeted(actual: TransactionInstruction[], expected: TransactionIns
 
 /** Every transaction the shape can be, built fresh from the pins, the owner and the amount. */
 async function expectedTransactions(
-  { pins, owner, token }: ShapeContext,
+  context: ShapeContext,
   shape: TransferShape,
   shuttleId: number | undefined,
 ): Promise<TransactionInstruction[][]> {
+  const { pins, owner, token, next } = context;
   const balance = deriveEphemeralAta(owner, pins.mint)[0];
   const wallet = associatedTokenAddress(owner, pins.mint);
   const program = programInstructions(pins.programId);
@@ -231,14 +239,16 @@ async function expectedTransactions(
     case "key-deposit":
       return [
         [
-          program.deposit(
-            shape.key,
-            depositKeyAccount(shape.key, pins.mint),
-            token,
-            owner,
-            { collateral: true },
-            shape.atoms,
-          ),
+          next
+            ? nextKeyDepositInstruction(context, shape.key, shape.atoms, next)
+            : program.deposit(
+                shape.key,
+                depositKeyAccount(shape.key, pins.mint),
+                token,
+                owner,
+                { collateral: true },
+                shape.atoms,
+              ),
         ],
       ];
     case "key-fund":
@@ -300,14 +310,16 @@ async function expectedTransactions(
     case "seat-withdraw":
       return [
         [
-          program.withdraw(
-            owner,
-            wallet,
-            token,
-            { collateral: true },
-            shape.atoms,
-            shape.marketIds,
-          ),
+          next
+            ? nextSeatWithdrawInstruction(context, shape.atoms, next)
+            : program.withdraw(
+                owner,
+                wallet,
+                token,
+                { collateral: true },
+                shape.atoms,
+                shape.marketIds,
+              ),
         ],
       ];
     case "exit":

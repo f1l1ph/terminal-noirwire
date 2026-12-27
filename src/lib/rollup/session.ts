@@ -1,4 +1,4 @@
-import type { Connection } from "@solana/web3.js";
+import type { Connection, TransactionInstruction } from "@solana/web3.js";
 import { PublicKey } from "@solana/web3.js";
 import { isMainnetBuild } from "../network";
 import type { FundingTerms, WalletIdentity } from "../trading/types";
@@ -17,8 +17,20 @@ import {
 } from "./deployment";
 import { installOrderKeysSigned } from "./ownerMessages";
 import { isMainnetOwnerSigner } from "./mainnetOwner";
-import { watchLayout, type LayoutWatch } from "./layout";
+import { layoutOfWord, watchLayout, type ExchangeLayout, type LayoutWatch } from "./layout";
 import { fundingTermsOf, marketMatchesChain } from "./markets";
+import { readNextMarketState, readNextRoot } from "./nextLayoutRead";
+import { nextMarketsFrom, type NextMarket } from "./nextMarkets";
+import {
+  decodeNextView,
+  gateOpen,
+  NEXT_GATE,
+  NEXT_LAUNCH_BASES,
+  nextComputeRequest,
+  NextLayoutCalls,
+  type NextPages,
+  type NextViewRead,
+} from "./sdkNext";
 import {
   deviceOrderKeys,
   moveOrderKeysHere,
@@ -52,6 +64,7 @@ import {
   isViewNotReadable,
   viewKeysDeriveFrom,
   type CustodyToken,
+  type OrderKeyCall,
   type OrderKeyManager,
   type OrderResult,
   type Placed,
@@ -140,7 +153,32 @@ export interface ChainMarketLimits {
   maxOpenOrders: number;
 }
 
+/** What a session holds only while the exchange runs the next layout. */
+export interface NextLayoutSession {
+  /** The root record's feature switches (`NEXT_GATE`). */
+  gates: number;
+  /** How long profit above a seat's principal waits after the last market settles. */
+  profitWaitSeconds: number;
+  pages: NextPages;
+  /** The builder the client's calls go through, which is told the exits an order carries and the handles of exits set. */
+  calls: NextLayoutCalls;
+  /** Market id -> the market as its accounts stated it when this session was built. */
+  markets: ReadonlyMap<number, NextMarket>;
+  /** Reads every market's risk row and extension again. A test fake may omit it. */
+  readMarkets?(): Promise<ReadonlyMap<number, NextMarket>>;
+  /** The owner's view with what only the next layout states in it. A test fake may omit it. */
+  readView?(): Promise<NextViewRead>;
+  /** One order-key call the client has no method of its own for; null when it cannot be sent. A test fake may omit it. */
+  keyedCall?(
+    kind: number,
+    marketId: number,
+    build: (call: OrderKeyCall) => TransactionInstruction,
+  ): Promise<OrderResult & Timing> | null;
+}
+
 export interface RollupSession {
+  /** Set only while the exchange runs the next layout, read when this session was built. */
+  next?: NextLayoutSession;
   /** The owner's signer port; the session never holds the owner key itself. */
   owner: OwnerSigner;
   orderKeyPublicKeys: string[];
@@ -246,6 +284,8 @@ interface ExchangeTokens {
   gate: PublicKey;
   /** The exchange's layout word says the active layout is live. */
   layoutLive: boolean;
+  /** The layout the exchange account's own word names. */
+  layout: ExchangeLayout;
 }
 
 /**
@@ -266,6 +306,7 @@ async function readExchangeTokens(
     collateral: { mint: collateral.mint, custodyNonce: collateral.custodyNonce },
     gate: exchange.gate,
     layoutLive: exchange.layoutState === "live",
+    layout: layoutOfWord(exchange.layout),
   };
 }
 
@@ -309,6 +350,7 @@ interface MatchingMarkets {
   limits: Map<number, ChainMarketLimits>;
   funding: Map<number, FundingTerms>;
   makersListed: Set<number>;
+  chains: Map<number, ReturnType<typeof decodeMarketAccount>>;
 }
 
 /**
@@ -322,6 +364,7 @@ async function marketsMatchingChain(
   programId: PublicKey,
   deployment: PublicDeployment,
   exchangeMints: readonly string[],
+  launchBases?: ReadonlyMap<string, number>,
 ): Promise<MatchingMarkets> {
   const matching: MatchingMarkets = {
     markets: [],
@@ -330,6 +373,7 @@ async function marketsMatchingChain(
     limits: new Map(),
     funding: new Map(),
     makersListed: new Set(),
+    chains: new Map(),
   };
   if (deployment.markets.length === 0) return matching;
   const addresses = programAddresses(programId);
@@ -345,8 +389,9 @@ async function marketsMatchingChain(
     } catch {
       return;
     }
-    if (!marketMatchesChain(market, chain, exchangeMints)) return;
+    if (!marketMatchesChain(market, chain, exchangeMints, launchBases)) return;
     matching.markets.push(market);
+    matching.chains.set(market.marketId, chain);
     matching.maxPriceAgeSeconds.set(market.marketId, Number(chain.params.maxPriceAge));
     matching.maintenanceMarginBps.set(market.marketId, chain.params.mmBps);
     matching.limits.set(market.marketId, {
@@ -621,15 +666,58 @@ async function buildSession(
     );
   }
   const exchangeMints = exchangeTokens.mints;
-  const matching = await marketsMatchingChain(reader, programId, described, exchangeMints);
+  const onNext = exchangeTokens.layout === "next";
+  const nextRoot = onNext ? await readNextRoot(anonymous, programId) : null;
+  const matching = await marketsMatchingChain(
+    reader,
+    programId,
+    described,
+    exchangeMints,
+    onNext ? NEXT_LAUNCH_BASES : undefined,
+  );
   const deployment: PublicDeployment = { ...described, markets: matching.markets };
+  const nextCalls = nextRoot ? new NextLayoutCalls(programId, nextRoot.pages) : null;
+  const readNextMarkets = async (pages: NextPages) =>
+    nextMarketsFrom(matching.chains, await readNextMarketState(reader, programId, pages));
+  const nextMarkets = nextRoot ? await readNextMarkets(nextRoot.pages) : null;
+  for (const [marketId, market] of nextMarkets ?? []) {
+    const limits = matching.limits.get(marketId);
+    if (limits) {
+      matching.limits.set(marketId, { ...limits, imBps: market.imBps, mmBps: market.mmBps });
+    }
+    matching.maintenanceMarginBps.set(marketId, market.mmBps);
+  }
 
   // `push` defaults to on; this is the client every order actually goes
   // through, so `ready()` is awaited once here, right after sign-in - the
   // subscription is already live by the time the trader places a first
   // order, rather than that order itself paying for warming it up.
-  const client = new TraderClient(reader, reader, ownerKey, keys, programId);
+  const client = new TraderClient(
+    reader,
+    reader,
+    ownerKey,
+    keys,
+    programId,
+    nextCalls ? { instructions: nextCalls, before: () => [nextComputeRequest()] } : undefined,
+  );
   await client.ready();
+  const next: NextLayoutSession | undefined =
+    nextRoot && nextCalls && nextMarkets
+      ? {
+          gates: nextRoot.gates,
+          profitWaitSeconds: nextRoot.profitWaitSeconds,
+          pages: nextRoot.pages,
+          calls: nextCalls,
+          markets: nextMarkets,
+          readMarkets: () => readNextMarkets(nextRoot.pages),
+          readView: async () => {
+            const account = await reader.getAccountInfo(programAddresses(programId).view(ownerKey));
+            if (!account) throw new Error("the account's view is not readable here");
+            return decodeNextView(account.data);
+          },
+          keyedCall: (kind, marketId, build) => client.keyedCall(kind, marketId, build),
+        }
+      : undefined;
 
   /**
    * Installs four keys at indices this device never handed out, with exactly
@@ -660,7 +748,10 @@ async function buildSession(
     tokenIndexBySymbol: tokenIndicesBySymbol(exchangeMints, deployment),
     collateralToken: exchangeTokens.collateral,
     gate: exchangeTokens.gate,
-    triggersLive: exchangeTokens.layoutLive,
+    next,
+    // The package reads the next layout's word as not live, so there the
+    // root record's own switch says whether exits exist.
+    triggersLive: next ? gateOpen(next.gates, NEXT_GATE.attachedExits) : exchangeTokens.layoutLive,
     layout: watchLayout(() => readLayoutWord(anonymous, programAddresses(programId).exchange)),
     maxPriceAgeSeconds: matching.maxPriceAgeSeconds,
     maintenanceMarginBps: matching.maintenanceMarginBps,

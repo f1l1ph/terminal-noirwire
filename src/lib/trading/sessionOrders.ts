@@ -49,6 +49,20 @@ export function closedTagText(
 }
 
 /**
+ * The listed session as the older closed-market check should see it. Where
+ * the exchange itself says the market is open or closed, that check gives
+ * way and `sessionDecision` decides, so a closed market still takes the
+ * reduce-only order the exchange accepts. Where the exchange states nothing,
+ * or its session could not be read, the listing stands.
+ */
+export function listedSessionUnder(
+  listed: SessionNow,
+  state: MarketSessionState | null,
+): SessionNow {
+  return state && state.state !== "unknown" ? { open: true } : listed;
+}
+
+/**
  * What a market's session allows for this order. While a market is closed it
  * takes only a reduce-only order on the side opposite the position, no larger
  * than the position. An unknown state lets the order through but is never

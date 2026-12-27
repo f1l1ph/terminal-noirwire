@@ -109,17 +109,24 @@ import {
   addExitRow,
   allowsExitList,
   DEFAULT_EXIT_CAPABILITY,
+  exitListNotice,
   ladderRoom,
   ladderRows,
   ticketExitListView,
   type ExitCapability,
   type ExitRow,
+  type SendableExit,
   type ExitRowSize,
 } from "@/lib/trading/exitList";
+import { carriedExitReports } from "@/lib/trading/orderExits";
 import { MarginModeControl } from "@/components/MarginModeControl";
 import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
 import { SESSION_NOT_AVAILABLE, type SessionAdapter } from "@/lib/trading/sessionAdapter";
-import { sessionDecision, sessionNoticeText } from "@/lib/trading/sessionOrders";
+import {
+  listedSessionUnder,
+  sessionDecision,
+  sessionNoticeText,
+} from "@/lib/trading/sessionOrders";
 import {
   editExitInput,
   exitsNotice,
@@ -400,6 +407,7 @@ export function OrderEntry({
   const [exitRows, setExitRows] = useState<ExitRow[]>([]);
   const nextExitRowId = useRef(0);
   const [frozenExits, setFrozenExits] = useState<Record<TriggerKind, string | null> | null>(null);
+  const [frozenCarried, setFrozenCarried] = useState<SendableExit[] | null>(null);
   const [exitNotes, setExitNotes] = useState<string[]>([]);
   const submittingRef = useRef(false);
   const amountInputRef = useRef<HTMLInputElement>(null);
@@ -878,7 +886,7 @@ export function OrderEntry({
   const marketBlock = market
     ? marketOrdersBlock({
         viewOnly,
-        session: sessionState ? { open: true } : sessionAt(market, now),
+        session: listedSessionUnder(sessionAt(market, now), sessionState),
         now,
         holdsPosition: isPerp && openSize !== 0,
       })
@@ -1256,6 +1264,7 @@ export function OrderEntry({
     setPriceOverride(order.draft.price);
     setFrozen(order);
     setFrozenExits(exitsToSet());
+    setFrozenCarried(exitListView?.sendable.length ? exitListView.sendable : null);
     setExitNotes([]);
     setSubmitError(null);
     setShowConfirm(true);
@@ -1327,7 +1336,22 @@ export function OrderEntry({
     /* eslint-enable react-hooks/set-state-in-effect */
   }, [reviewLostLimits, frozen]);
 
-  async function runSubmit(order: FrozenOrder, exits: Record<TriggerKind, string | null> | null) {
+  /** Says what came of the exits the order itself carried, once the order's outcome is certain. */
+  async function reportCarriedExits(
+    outcome: PlacedOrderOutcome["result"],
+    carried: SendableExit[],
+    marketId: string,
+  ) {
+    const settled = await settledPlaceResult(outcome);
+    reportExits(marketId, exitListNotice(carriedExitReports(carried, settled)));
+    if (settled.status !== "rejected") setExitRows([]);
+  }
+
+  async function runSubmit(
+    order: FrozenOrder,
+    exits: Record<TriggerKind, string | null> | null,
+    carried: SendableExit[] | null,
+  ) {
     if (!market || submittingRef.current) return;
     // The full check again, on the frozen order and the mark as it is now.
     const recheck = validateOrder(
@@ -1360,7 +1384,11 @@ export function OrderEntry({
     const { draft: submitted, descriptor } = order;
     try {
       track("order_submitted", { type: submitted.type });
-      const outcome = await placeOrder(submitted);
+      const outcome = await placeOrder(
+        carried
+          ? { ...submitted, exits: carried.map((exit) => ({ ...exit, worstPrice: null })) }
+          : submitted,
+      );
       track("order_result", { result: outcome.result.status });
       onOrderPlaced(outcome, descriptor);
       if (outcome.result.status !== "rejected") {
@@ -1369,6 +1397,7 @@ export function OrderEntry({
         setPriceOverride(null);
       }
       if (exits) await placeExits(outcome.result, exits, submitted);
+      if (carried) await reportCarriedExits(outcome.result, carried, market.id);
       // The panel must always start at its top, or the side and type buttons
       // can end up scrolled out of view: a fill grows the summary above the
       // button, which can leave the scroll position mid-panel on the next
@@ -1452,7 +1481,7 @@ export function OrderEntry({
   function handleConfirm() {
     if (!frozen || reviewInvalid || !canSubmit) return;
     closeReview();
-    void runSubmit(frozen, frozenExits);
+    void runSubmit(frozen, frozenExits, frozenCarried);
   }
 
   function toggleReduceOnly(checked: boolean) {

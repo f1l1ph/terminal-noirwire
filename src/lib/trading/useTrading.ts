@@ -6,6 +6,8 @@ import { isMainnetBuild } from "../network";
 import { userMessageLine } from "../userMessage";
 import type { PublicDeployment } from "../rollup/deployment";
 import { LAYOUT_FRESH_MS, type ExchangeLayout } from "../rollup/layout";
+import type { MarginCalls } from "./chainAdapters";
+import { NOT_AVAILABLE } from "./marginAdapter";
 import { loadTrackedSecrets } from "../rollup/secretStore";
 import { createTradingClient } from "./index";
 import { createLatestReads } from "./latestRead";
@@ -20,6 +22,7 @@ import {
 import { withoutOpenOutcome } from "./openCopy";
 import type {
   AccountStatus,
+  ChainMarkets,
   CancelResult,
   FundOutcome,
   MarketLimits,
@@ -74,6 +77,8 @@ interface OwnerFlow {
   triggersLive: boolean;
   /** Which layout the exchange account says trading runs on; unknown until read. */
   layout: ExchangeLayout;
+  /** The traded markets as their own accounts state them; null where the layout states none, and until read. */
+  chainMarkets: ChainMarkets | null;
 }
 
 /** The rollup's clock is read again this often; the client keeps a reading for 5 minutes. */
@@ -97,6 +102,7 @@ const NO_FLOW: OwnerFlow = {
   sessionStopped: false,
   triggersLive: false,
   layout: "unknown",
+  chainMarkets: null,
 };
 
 interface AccountRead {
@@ -381,13 +387,19 @@ export function useTrading(
     if (!wallet || !client.layoutOf) return;
     const read = client.layoutOf.bind(client);
     let active = true;
+    const readMarkets = client.chainMarkets?.bind(client);
     const refresh = () =>
-      read(wallet).then(
-        (layout) => {
-          if (active) patchFlow(wallet.address, { layout });
-        },
-        () => {},
-      );
+      read(wallet)
+        .then(async (layout) => ({
+          layout,
+          chainMarkets: layout === "next" && readMarkets ? await readMarkets(wallet) : null,
+        }))
+        .then(
+          (read) => {
+            if (active) patchFlow(wallet.address, read);
+          },
+          () => {},
+        );
     void refresh();
     const timer = setInterval(() => void refresh(), LAYOUT_FRESH_MS);
     return () => {
@@ -779,6 +791,17 @@ export function useTrading(
     [client, wallet],
   );
 
+  const marginCalls = useMemo<MarginCalls>(() => {
+    const unavailable = async () => NOT_AVAILABLE;
+    if (!wallet) return { setMarginMode: unavailable, moveIsolatedMargin: unavailable };
+    return {
+      setMarginMode: (market, mode) =>
+        client.setMarginMode?.(wallet, market, mode) ?? unavailable(),
+      moveIsolatedMargin: (market, amount) =>
+        client.moveIsolatedMargin?.(wallet, market, amount) ?? unavailable(),
+    };
+  }, [client, wallet]);
+
   const checkPrivacy = useCallback(
     async (market: string) => {
       if (!wallet || !client.checkPrivacy) return null;
@@ -853,6 +876,10 @@ export function useTrading(
     sessionStopped: flow.sessionStopped,
     /** Which layout the exchange runs: current, next, moving (trading paused for an upgrade) or unknown. */
     layout: flow.layout,
+    /** The traded markets' sessions, funding and caps as the exchange's own accounts state them; null where it states none. */
+    chainMarkets: flow.chainMarkets,
+    /** The margin mode change and the isolated margin move, as the exchange takes them; each says it is not available where it is not. */
+    marginCalls,
     signInAgain,
     /** The deployment this wallet's session was built against; null until it is. */
     sessionDeployment: flow.deployment,

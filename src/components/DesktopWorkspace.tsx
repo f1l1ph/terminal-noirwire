@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import type { WizardSpotData } from "@/components/FunWizard";
 import { MarketContextBar } from "@/components/MarketContextBar";
+import type { MarginAdapter } from "@/lib/trading/marginAdapter";
 import type { FundingTerms } from "@/lib/trading/types";
 import {
   TerminalPanelProvider,
@@ -38,6 +39,7 @@ export function DesktopWorkspace({
   quoteSymbol,
   takerFeeBps,
   funding,
+  margin,
   layoutResetSignal,
   wizard,
   ...panelData
@@ -49,6 +51,8 @@ export function DesktopWorkspace({
   takerFeeBps?: number;
   /** The market account's funding schedule; undefined until the session has read it. */
   funding?: FundingTerms;
+  /** Where the market's current funding rate comes from; none shows while it has none. */
+  margin?: MarginAdapter;
   /** Bumped by the shell's "Reset layout" link; rebuilds the default arrangement and clears the saved one. */
   layoutResetSignal: number;
 }) {
@@ -66,6 +70,8 @@ export function DesktopWorkspace({
           markets={panelData.markets}
           onSelectMarket={panelData.onSelectMarket}
           viewOnlyIds={panelData.viewOnlyIds}
+          margin={margin}
+          session={panelData.session}
         />
       </div>
       <TerminalPanelProvider value={panelData}>

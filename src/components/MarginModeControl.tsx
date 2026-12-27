@@ -62,7 +62,7 @@ export function MarginModeControl({
               aria-pressed={state.mode === mode}
               disabled={blocked || busy}
               onClick={() => choose(mode)}
-              className={`h-8 flex-1 rounded-full text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`h-8 flex-1 rounded-full text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 max-[899px]:h-11 ${
                 state.mode === mode
                   ? "bg-ink-strong text-(--color-base)"
                   : "text-dim hover:text-ink"

@@ -69,6 +69,7 @@ import {
 import { isKeysRecovering, RECOVERING_AUTO_WAIT_MS } from "./recovering";
 
 export type {
+  OrderKeyCall,
   TriggerState,
   TriggerStatus,
   CustodyToken,
@@ -335,6 +336,40 @@ type KeyedPath = (
   expirySeconds?: number,
 ) => Promise<OrderResult & Timing>;
 
+type KeyedBuild = (...call: unknown[]) => TransactionInstruction[];
+type KeyedSend = (
+  kind: unknown,
+  expirySeconds: unknown,
+  waits: unknown,
+  build: KeyedBuild,
+  now?: unknown,
+) => unknown;
+
+/**
+ * Makes every order-key transaction `client` builds open with `before()`.
+ * The package's client gives an order no way to ask for compute, so this
+ * reaches the one place it builds every keyed transaction. False when this
+ * package release has no such place, and then nothing is changed.
+ */
+export function openKeyedCallsWith(
+  client: object,
+  before: () => TransactionInstruction[],
+): boolean {
+  const target = client as { keyedCall?: KeyedSend };
+  const send = target.keyedCall;
+  if (typeof send !== "function") return false;
+  target.keyedCall = (kind, expirySeconds, waits, build, now) =>
+    send.call(
+      client,
+      kind,
+      expirySeconds,
+      waits,
+      (...call: unknown[]) => [...before(), ...build(...call)],
+      now,
+    );
+  return true;
+}
+
 export class TraderClient {
   private readonly inner: SdkTraderClient;
   private readonly keys: OrderKeyManager;
@@ -345,10 +380,17 @@ export class TraderClient {
     owner: PublicKey,
     keys: OrderKeyManager,
     programId: PublicKey,
-    options?: { push?: boolean; instructions?: Instructions },
+    options: {
+      push?: boolean;
+      instructions?: Instructions;
+      /** Instructions every order-key transaction opens with, such as a compute request. */
+      before?: () => TransactionInstruction[];
+    } = {},
   ) {
+    const { before, ...sdkOptions } = options;
     this.keys = keys;
-    this.inner = new SdkTraderClient(connection, reader, owner, keys, programId, options);
+    this.inner = new SdkTraderClient(connection, reader, owner, keys, programId, sdkOptions);
+    if (before) openKeyedCallsWith(this.inner, before);
   }
 
   /**

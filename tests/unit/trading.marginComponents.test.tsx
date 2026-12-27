@@ -77,6 +77,15 @@ describe("margin mode control", () => {
     expect(html).not.toMatch(/disabled=""[^>]*>Cross</);
   });
 
+  it("gives both mode buttons a 44px touch target below 900px wide, like the ticket's other controls", () => {
+    const buttons = control(IDLE).match(/<button[^>]*>/g) ?? [];
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      expect(button).toContain("h-8");
+      expect(button).toContain("max-[899px]:h-11");
+    }
+  });
+
   it("keeps an isolated market's Cross choice open when no slot is free", () => {
     const html = control({ ...IDLE, mode: "isolated", freeDirectSlots: 0 });
     expect(html).not.toContain("none is free");

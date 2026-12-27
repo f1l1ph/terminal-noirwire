@@ -19,6 +19,8 @@ import type { TransferPins } from "./guard";
 import { createJournal, indexedDbStorage, type Journal } from "./journal";
 import { tryLockOwner } from "./lock";
 import { createTransferEnv, type ExchangePort, type TransferEnv } from "./operation";
+import { readNextTransferLayout, type NextTransferLayout } from "./nextLayout";
+import { layoutOfWord, type ExchangeLayout } from "../rollup/layout";
 import {
   PaymentsError,
   createPaymentsApi,
@@ -47,6 +49,8 @@ export interface ExchangeFacts {
   sealed: boolean;
   token: CustodyToken;
   perpMarketIds: number[];
+  /** The layout the exchange account's own word names; read as the current one where it is not given. */
+  layout?: ExchangeLayout;
 }
 
 /** The Exchange account as the transfers need it, read fresh each time from the pinned program's own address. */
@@ -67,6 +71,7 @@ export async function readExchange(
     sealed: collateral.custodyVisibility === "sealed",
     token: { mint: collateral.mint, custodyNonce: collateral.custodyNonce },
     perpMarketIds,
+    layout: layoutOfWord(exchange.layout),
   };
 }
 
@@ -92,6 +97,8 @@ export interface MainnetTransferParts {
   ownerAuth: "message" | "transaction" | "unknown";
   /** Reads the Exchange account; by default from `rollup`. Tests pass their own. */
   readExchange?: () => Promise<ExchangeFacts>;
+  /** Reads what a transfer names on the next layout, only while the exchange runs it; by default from `rollup`. Tests pass their own. */
+  readNextLayout?: () => Promise<NextTransferLayout>;
   /** The fee-sponsoring service; by default the pinned mainnet one. Tests pass their own. */
   payments?: PaymentsApi;
   /** The deposit service whose sponsor pays the network fees of a deposit's one wallet-signed transaction; by default the one at `simUrl`. Tests pass their own. */
@@ -194,6 +201,9 @@ export async function createMainnetTransferEnv(parts: MainnetTransferParts): Pro
   const pins = mainnetTransferPins();
   const readFresh = parts.readExchange ?? (() => readExchange(parts.rollup));
   const exchange = await readFresh();
+  const readNext =
+    parts.readNextLayout ?? (() => readNextTransferLayout(parts.rollup, pins.programId));
+  const next = exchange.layout === "next" ? await readNext() : null;
   const port: ExchangePort = {
     accountOpen: parts.accountOpen,
     read: async () => {
@@ -203,6 +213,7 @@ export async function createMainnetTransferEnv(parts: MainnetTransferParts): Pro
     confirmSeat: parts.confirmSeat,
     token: exchange.token,
     perpMarketIds: async () => (await readFresh()).perpMarketIds,
+    next,
   };
   return createTransferEnv({
     owner: parts.signer.publicKey,

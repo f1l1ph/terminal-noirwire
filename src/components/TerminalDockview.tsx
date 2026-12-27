@@ -104,6 +104,7 @@ function MarketsPanel() {
         onSelect={data.onSelectMarket}
         now={data.now}
         viewOnlyIds={data.viewOnlyIds}
+        session={data.session}
       />
     </div>
   );

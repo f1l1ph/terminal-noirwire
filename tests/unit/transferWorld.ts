@@ -26,6 +26,7 @@ import {
 import { programAddresses } from "@/lib/rollup/sdk";
 import type { KeyWithdrawal } from "@/lib/trading/types";
 import { depositKeyAccount, depositKeyBalance } from "@/lib/transfer/depositKey";
+import type { NextTransferLayout } from "@/lib/transfer/nextLayout";
 import {
   createJournal,
   isKeySweep,
@@ -678,6 +679,8 @@ export function makeWorld(
       atoms: bigint,
       onSigned?: (raw: Uint8Array) => Promise<void>,
     ) => Promise<KeyWithdrawal>;
+    /** The exchange runs the next layout, as read when the env was made. */
+    next?: NextTransferLayout;
   } = {},
 ) {
   const events: string[] = [];
@@ -783,6 +786,7 @@ export function makeWorld(
         exchangeState.withdrawBuilds += 1;
         return exchangeState.marketIds;
       },
+      ...(options.next ? { next: options.next } : {}),
     },
     ownerAuth: keyed ? "message" : "transaction",
     withdrawByKey: keyed

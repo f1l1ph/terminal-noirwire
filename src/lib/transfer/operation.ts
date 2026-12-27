@@ -22,7 +22,18 @@ import {
   type OperationRecord,
   type SendLeg,
 } from "./journal";
-import { signableRefusal, validatedPins, type TransferPins, type TransferShape } from "./guard";
+import {
+  signableRefusal,
+  validatedPins,
+  type ShapeContext,
+  type TransferPins,
+  type TransferShape,
+} from "./guard";
+import {
+  nextKeyDepositInstruction,
+  nextSeatWithdrawInstruction,
+  type NextTransferLayout,
+} from "./nextLayout";
 import { associatedTokenAddress, createAssociatedTokenAccountIdempotentIx } from "./tokenAccounts";
 import type { OwnerLock } from "./lock";
 import { judgeSend, recordThenBroadcast, signatureOf } from "./send";
@@ -77,6 +88,8 @@ export interface ExchangePort {
   token: CustodyToken;
   /** Every perp market the exchange has, in rising order, which a withdrawal names. */
   perpMarketIds(): Promise<number[]>;
+  /** Set only while the exchange runs the next layout, as read when this env was made: what a deposit or withdrawal names there. */
+  next?: NextTransferLayout | null;
 }
 
 export interface TransferEnv {
@@ -183,7 +196,7 @@ export function createTransferEnv(
         );
       }
       const why = await signableRefusal(
-        { pins, owner: parts.owner, token: parts.exchange.token },
+        shapeContextOf({ pins, owner: parts.owner, exchange: parts.exchange }),
         transaction,
         shape,
       );
@@ -197,12 +210,16 @@ export function createTransferEnv(
   };
 }
 
+/** What the guard rebuilds a transfer from: the pins, the owner, the exchange's collateral token and, on the next layout, the pages a transfer names there. */
+const shapeContextOf = (parts: Pick<TransferEnv, "pins" | "owner" | "exchange">): ShapeContext => ({
+  pins: parts.pins,
+  owner: parts.owner,
+  token: parts.exchange.token,
+  next: parts.exchange.next?.pages ?? null,
+});
+
 const shapeRefusal = (env: TransferEnv, transaction: Transaction, shape: TransferShape) =>
-  signableRefusal(
-    { pins: env.pins, owner: env.owner, token: env.exchange.token },
-    transaction,
-    shape,
-  );
+  signableRefusal(shapeContextOf(env), transaction, shape);
 
 export type Refusal =
   | "transaction-not-allowed"
@@ -311,25 +328,34 @@ export const balanceAccount = (env: TransferEnv) => deriveEphemeralAta(env.owner
 
 /** The order book's collateral deposit out of the deposit key's balance in the rollup, crediting the owner's account; the key signs it and pays for it. */
 export const keyDepositInstruction = (env: TransferEnv, atoms: bigint) =>
-  programInstructions(env.pins.programId).deposit(
-    env.depositKey.publicKey,
-    depositKeyAccount(env.depositKey.publicKey, env.mint),
-    env.exchange.token,
-    env.owner,
-    { collateral: true },
-    atoms,
-  );
+  env.exchange.next
+    ? nextKeyDepositInstruction(
+        shapeContextOf(env),
+        env.depositKey.publicKey,
+        atoms,
+        env.exchange.next.pages,
+      )
+    : programInstructions(env.pins.programId).deposit(
+        env.depositKey.publicKey,
+        depositKeyAccount(env.depositKey.publicKey, env.mint),
+        env.exchange.token,
+        env.owner,
+        { collateral: true },
+        atoms,
+      );
 
-/** The order book's collateral withdrawal into the owner's token account in the rollup. */
+/** The order book's collateral withdrawal into the owner's token account in the rollup. On the next layout it names the risk pages, not `marketIds`. */
 export const withdrawInstruction = (env: TransferEnv, atoms: bigint, marketIds: number[]) =>
-  programInstructions(env.pins.programId).withdraw(
-    env.owner,
-    walletAccount(env),
-    env.exchange.token,
-    { collateral: true },
-    atoms,
-    marketIds,
-  );
+  env.exchange.next
+    ? nextSeatWithdrawInstruction(shapeContextOf(env), atoms, env.exchange.next.pages)
+    : programInstructions(env.pins.programId).withdraw(
+        env.owner,
+        walletAccount(env),
+        env.exchange.token,
+        { collateral: true },
+        atoms,
+        marketIds,
+      );
 
 /** Where the owner's balance account is delegated on Solana: the validator, or null when it is not delegated. */
 export async function delegatedTo(

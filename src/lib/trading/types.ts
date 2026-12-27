@@ -8,6 +8,7 @@ import type { OrderKeyStatus as SetupStatus } from "../rollup/orderKeySetup";
 import type { ExchangeLayout } from "../rollup/layout";
 import type { OwnerSigner } from "../wallet/ownerSigner";
 import type { OrderStatus, OrderType, Side } from "../sim-api/schema";
+import type { OrderExit, OrderExitsOutcome } from "./orderExits";
 
 export type { OrderStatus, OrderType, Side };
 
@@ -113,6 +114,8 @@ export interface NewOrderInput {
    * client ignores it (sim-noirwire's limit orders have no expiry field).
    */
   goodFor?: "untilCancelled" | "1m" | "1h";
+  /** Exits the order carries, set on what it opens. Only where the exchange's orders carry exits; elsewhere the order is refused unsent. */
+  exits?: OrderExit[];
 }
 
 /**
@@ -149,6 +152,8 @@ export interface PlaceOrderResult {
    * await `pending.settled` for what the order actually did.
    */
   pending?: PendingSettlement<PlaceOrderResult>;
+  /** What came of the exits the order carried. Absent when it carried none, was refused, or its outcome is not yet certain. */
+  exits?: OrderExitsOutcome;
 }
 
 export interface CancelResult {
@@ -271,12 +276,55 @@ export interface TraderState {
    * figures are unknown and orders that could grow risk are blocked.
    */
   exposureUnreadable?: boolean;
+  /** Rollup mode, where the program has margin modes: each traded perpetual's margin mode on this account, by market. */
+  marginModes?: Record<string, MarketMarginRead>;
+  /** Rollup mode, where the program has margin modes: how many of the account's direct slots hold no market. An isolated market needs one. */
+  freeDirectSlots?: number;
+  /** Rollup mode, where an exit is removed by a handle: how many exits this device set and still holds a handle of, by market. Exits set elsewhere are not counted. */
+  exitsHeld?: Record<string, number>;
   /**
    * Rollup mode: the account holds no seat, so every balance is zero. This is
    * the account's normal state before its first deposit and after a withdrawal
    * takes everything; the first collateral deposit takes a seat.
    */
   unseated?: boolean;
+}
+
+/** What a margin mode change or a margin move came to. */
+export type MarginCallResult = { ok: true } | { ok: false; reason: string };
+
+/** One market's margin mode on the account. */
+export interface MarketMarginRead {
+  mode: "cross" | "isolated";
+  /** The cash set aside for an isolated position, in quote units. Null in cross margin, and while the account's last read was of another market. */
+  bucketMargin: string | null;
+}
+
+/** One market as its own accounts state it right now. */
+export interface ChainMarketState {
+  /** Null where the program never closes the market. */
+  session: "open" | "closed" | null;
+  /** Null where the market has no funding clock running. `nextStepAtMs` is on this device's clock. */
+  funding: { ratePerHourPpm: number; nextStepAtMs: number; sessionOpen: boolean } | null;
+  /** The most one account may hold on one side, in base units. */
+  positionCap: string;
+  /** The most every account together may hold open, in base units. */
+  openInterestCap: string;
+  /** When the market was last found unsettled, on this device's clock; zero for never. */
+  settledAtMs: number;
+}
+
+export interface ChainMarkets {
+  /** By listed market id. */
+  markets: Record<string, ChainMarketState>;
+  /** How long profit waits after the last market settles before it can be withdrawn. */
+  profitWaitSeconds: number;
+  /** The program has margin modes switched on. */
+  isolatedMargin: boolean;
+  /** The program states market sessions. */
+  sessions: boolean;
+  /** How many exits one position may hold. */
+  exitLimit: number;
 }
 
 export interface SpotAssets {
@@ -411,6 +459,20 @@ export interface TradingClient {
   cancelOrder?(wallet: WalletIdentity, market: string, orderId: string): Promise<CancelResult>;
   /** Which layout the exchange account says trading runs on. Optional: dev mode has none, which reads as unknown. */
   layoutOf?(wallet: WalletIdentity): Promise<ExchangeLayout>;
+  /** Each traded market's session, funding and caps as its own accounts state them, read again on every call. Null where the exchange's layout states none. Optional: dev mode has none. */
+  chainMarkets?(wallet: WalletIdentity): Promise<ChainMarkets | null>;
+  /** Changes a market's margin mode on the account. Optional: only where the exchange has margin modes. */
+  setMarginMode?(
+    wallet: WalletIdentity,
+    market: string,
+    mode: "cross" | "isolated",
+  ): Promise<MarginCallResult>;
+  /** Moves `amount` of the quote token into an isolated position's margin, or out of it when negative. Optional: only where the exchange has margin modes. */
+  moveIsolatedMargin?(
+    wallet: WalletIdentity,
+    market: string,
+    amount: string,
+  ): Promise<MarginCallResult>;
   /** Whether this exchange takes take profit and stop loss now (its active layout is live). Optional: dev mode has none. */
   triggersAvailable?(wallet: WalletIdentity): Promise<boolean>;
   /** Sets or replaces a take profit or stop loss on an open perpetual position. Optional: dev mode has none. */

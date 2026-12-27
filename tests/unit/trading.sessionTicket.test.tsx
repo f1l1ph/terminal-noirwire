@@ -43,10 +43,14 @@ const adapterOf = (state: "open" | "closed" | "unknown"): SessionAdapter => ({
   }),
 });
 
-function ticket(session?: SessionAdapter, position: Position | null = null): string {
+function ticket(
+  session?: SessionAdapter,
+  position: Position | null = null,
+  market: MarketInfo = MARKET,
+): string {
   return renderToStaticMarkup(
     <OrderEntry
-      market={MARKET}
+      market={market}
       mark={{ price: "22.000000", time: NOW }}
       now={NOW}
       hasWallet
@@ -117,6 +121,31 @@ describe("the ticket for a closed market", () => {
     expect(html).toContain("Close position");
     expect(html).toContain("Only an order that reduces your position can be placed.");
     expect(html.split("Market closed. Reopens").length).toBe(2);
+  });
+});
+
+describe("the ticket for a market the list names closed", () => {
+  const LISTED_CLOSED: MarketInfo = {
+    ...MARKET,
+    session: { open: false, nextChangeAtMs: REOPENS },
+  };
+  const WAITS = "waits for the opening too";
+
+  it("stops every order while the exchange states no session of its own", () => {
+    const html = ticket(undefined, LONG, LISTED_CLOSED);
+    expect(html).toContain(WAITS);
+    expect(html).not.toContain("Close position");
+  });
+
+  it("still stops every order while the exchange's session could not be read", () => {
+    expect(ticket(adapterOf("unknown"), LONG, LISTED_CLOSED)).toContain(WAITS);
+  });
+
+  it("offers the closing order the exchange takes once the exchange says it is closed", () => {
+    const html = ticket(adapterOf("closed"), LONG, LISTED_CLOSED);
+    expect(html).not.toContain(WAITS);
+    expect(html).toContain("Close position");
+    expect(html).toContain("Only an order that reduces your position can be placed.");
   });
 });
 
