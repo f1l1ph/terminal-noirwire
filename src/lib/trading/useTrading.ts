@@ -385,11 +385,11 @@ export function useTrading(
   // as a read stays fresh, so a pause for an upgrade shows while it lasts.
   useEffect(() => {
     if (!wallet || !client.layoutOf) return;
-    const read = client.layoutOf.bind(client);
+    const readLayout = client.layoutOf.bind(client);
     let active = true;
     const readMarkets = client.chainMarkets?.bind(client);
     const refresh = () =>
-      read(wallet)
+      readLayout(wallet)
         .then(async (layout) => ({
           layout,
           chainMarkets: layout === "next" && readMarkets ? await readMarkets(wallet) : null,

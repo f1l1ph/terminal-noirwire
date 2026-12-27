@@ -1,4 +1,4 @@
-import { Keypair } from "@solana/web3.js";
+import { Keypair, type PublicKey } from "@solana/web3.js";
 import { keypairOwnerSigner } from "@/lib/wallet/ownerSigner";
 import { RollupTradingClient } from "@/lib/trading/rollupClient";
 import type { NextLayoutSession, RollupSession, TraderClientLike } from "@/lib/rollup/session";
@@ -15,6 +15,7 @@ import {
 import {
   PACKAGE_PROGRAM_ID,
   RESULT_STATUS_CODE,
+  type OrderKeyCall,
   type OrderResult,
   type Timing,
   type View,
@@ -86,6 +87,31 @@ export const nextRead = (view: View, over: Partial<NextViewRead> = {}): NextView
   bucketCash: null,
   pooledPositions: 0,
   ...over,
+});
+
+/** An order-key call on market 0, with `key` standing in for every key it names. */
+export const nextKeyCall = (
+  over: Partial<OrderKeyCall> = {},
+  key: PublicKey = Keypair.generate().publicKey,
+): OrderKeyCall => ({
+  orderKey: key,
+  owner: key,
+  expiresAt: 0n,
+  replacement: key,
+  clientOrderId: 1n,
+  marketId: 0,
+  ...over,
+});
+
+/** A one-lot buy at the lowest price, as an order's instruction carries it. */
+export const nextOrderInput = () => ({
+  side: 0,
+  orderType: 0,
+  price: 1n,
+  size: 1n,
+  reduceOnly: false,
+  secret: new Uint8Array(16),
+  expiry: 0n,
 });
 
 export type SentResult = OrderResult & Timing & { secret: Uint8Array };

@@ -316,7 +316,13 @@ export function describeTransferRefusal(number: number, toSpot: boolean): string
   return describeProgramError(number);
 }
 
-/** `describeProgramError` for a failed transaction's code, which names this program's error only from 6000 up. */
+/** The program's own number in a failed transaction's code, which names this program's error only from 6000 up; null for a code from elsewhere. */
+export function programNumberOf(code: number | null): number | null {
+  return code !== null && code >= WIRE_ERROR_OFFSET ? code - WIRE_ERROR_OFFSET : null;
+}
+
+/** `describeProgramError` for a failed transaction's code. */
 export function describeTransactionError(code: number, market: RefusalContext): string | null {
-  return code >= WIRE_ERROR_OFFSET ? describeProgramError(code - WIRE_ERROR_OFFSET, market) : null;
+  const number = programNumberOf(code);
+  return number === null ? null : describeProgramError(number, market);
 }

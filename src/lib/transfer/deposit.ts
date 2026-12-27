@@ -45,7 +45,7 @@ import {
   sponsoredCost,
 } from "./sponsoredDeposit";
 import type { DepositTerms } from "./depositSponsor";
-import { LAYOUT_ERROR } from "@noirwire/orderbook";
+import { LAYOUT_ALREADY_ACTIVE_CODE } from "../rollup/sdkNext";
 import { PROGRAM_ERROR, UPGRADE_UNDER_WAY, WIRE_ERROR_OFFSET } from "../rollup/refusals";
 import { errorCode, pollUntil, readTokenBalance, type SolanaRpc } from "./solanaRpc";
 import { firstDepositNeeds, tokenText } from "./amount";
@@ -61,10 +61,7 @@ const SEAT_TABLE_FULL = 6013;
 const SEAT_DEPOSIT_TOO_SMALL = 6156;
 const LAYOUT_NOT_ACTIVE = WIRE_ERROR_OFFSET + PROGRAM_ERROR.layoutNotActive;
 /** A deposit refused because the exchange is between layouts, either way: its USDC waits under the key until a fresh one goes through. */
-const LAYOUT_SWITCH: ReadonlySet<number> = new Set([
-  LAYOUT_NOT_ACTIVE,
-  LAYOUT_ERROR.layoutAlreadyActive,
-]);
+const LAYOUT_SWITCH: ReadonlySet<number> = new Set([LAYOUT_NOT_ACTIVE, LAYOUT_ALREADY_ACTIVE_CODE]);
 const DELEGATION_SHOWN_WITHIN_MS = 60_000;
 /** How a gasless deposit begins when the balance arrived in the rollup but its shuttle was never seen to close: a person must look. */
 const SETTLEMENT_UNVERIFIED =

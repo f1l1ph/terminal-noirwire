@@ -4,7 +4,7 @@ import {
   profitFreesAtMs,
   profitWaitingText,
 } from "../rollup/nextRefusals";
-import { WIRE_ERROR_OFFSET } from "../rollup/refusals";
+import { programNumberOf } from "../rollup/refusals";
 import type { NextTransferLayout } from "./nextLayout";
 
 const E = NEXT_PROGRAM_ERROR;
@@ -26,10 +26,6 @@ const DEPOSIT_WHY: Readonly<Record<number, string>> = {
   [E.principalUnnamed]: "The exchange changed a setting while this deposit was on its way.",
 };
 
-/** The program's own number in a failed transaction's code, or null for a code from elsewhere. */
-const programNumber = (code: number | null): number | null =>
-  code !== null && code >= WIRE_ERROR_OFFSET ? code - WIRE_ERROR_OFFSET : null;
-
 /** How a withdrawal refused on the next layout is told: why it stopped, in one plain message. */
 export interface NextWithdrawRefusal {
   /** `profit-waiting` while profit above what was paid in is held; anything else the exchange refused. */
@@ -48,7 +44,7 @@ export function nextWithdrawRefusal(
   layout: NextTransferLayout | null | undefined,
   now: number,
 ): NextWithdrawRefusal | null {
-  const number = programNumber(code);
+  const number = programNumberOf(code);
   if (number === E.profitWaiting) {
     const freesAtMs = layout ? profitFreesAtMs(layout.settledAt, layout.profitWaitSeconds) : null;
     return { reason: "profit-waiting", message: profitWaitingText(freesAtMs, now) };
@@ -60,6 +56,6 @@ export function nextWithdrawRefusal(
 
 /** Why the next layout did not credit a deposit, by its transaction's code; null for a code it does not give. */
 export function nextDepositWhy(code: number | null): string | null {
-  const number = programNumber(code);
+  const number = programNumberOf(code);
   return number === null ? null : (DEPOSIT_WHY[number] ?? null);
 }

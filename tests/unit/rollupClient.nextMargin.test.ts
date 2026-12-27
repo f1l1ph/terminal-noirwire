@@ -11,6 +11,7 @@ import type { NextLayoutSession } from "@/lib/rollup/session";
 import {
   ALL_GATES,
   NEXT_WALLET,
+  nextKeyCall,
   nextResult,
   nextSetup,
   nextView,
@@ -21,15 +22,7 @@ type Keyed = NonNullable<NextLayoutSession["keyedCall"]>;
 function sending(answer: () => Promise<OrderResult & Timing>, gates = ALL_GATES) {
   const sent: { kind: number; marketId: number; dataLength: number }[] = [];
   const keyedCall: Keyed = (kind, marketId, build) => {
-    const key = setup.session.owner.publicKey;
-    const instruction = build({
-      orderKey: key,
-      owner: key,
-      expiresAt: 0n,
-      replacement: key,
-      clientOrderId: 1n,
-      marketId,
-    });
+    const instruction = build(nextKeyCall({ marketId }, setup.session.owner.publicKey));
     sent.push({ kind, marketId, dataLength: instruction.data.length });
     return answer();
   };

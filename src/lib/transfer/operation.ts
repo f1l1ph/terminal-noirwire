@@ -12,7 +12,7 @@ import type { KeyWithdrawal } from "../trading/types";
 import type { MainnetChain } from "../wallet/ownerSigner";
 import { depositKeyAccount, depositKeyBalance } from "./depositKey";
 import { redactToken } from "../rollup/redact";
-import { programInstructions, type CustodyToken } from "../rollup/sdk";
+import type { CustodyToken } from "../rollup/sdk";
 export { OWNER_SETUP_LAMPORTS, ROUND_TRIP_LAMPORTS, SOLANA_EXIT_LAMPORTS } from "./computeBudget";
 import {
   isKeySweep,
@@ -23,17 +23,15 @@ import {
   type SendLeg,
 } from "./journal";
 import {
+  seatDepositByKey,
+  seatWithdrawal,
   signableRefusal,
   validatedPins,
   type ShapeContext,
   type TransferPins,
   type TransferShape,
 } from "./guard";
-import {
-  nextKeyDepositInstruction,
-  nextSeatWithdrawInstruction,
-  type NextTransferLayout,
-} from "./nextLayout";
+import type { NextTransferLayout } from "./nextLayout";
 import { associatedTokenAddress, createAssociatedTokenAccountIdempotentIx } from "./tokenAccounts";
 import type { OwnerLock } from "./lock";
 import { judgeSend, recordThenBroadcast, signatureOf } from "./send";
@@ -328,34 +326,11 @@ export const balanceAccount = (env: TransferEnv) => deriveEphemeralAta(env.owner
 
 /** The order book's collateral deposit out of the deposit key's balance in the rollup, crediting the owner's account; the key signs it and pays for it. */
 export const keyDepositInstruction = (env: TransferEnv, atoms: bigint) =>
-  env.exchange.next
-    ? nextKeyDepositInstruction(
-        shapeContextOf(env),
-        env.depositKey.publicKey,
-        atoms,
-        env.exchange.next.pages,
-      )
-    : programInstructions(env.pins.programId).deposit(
-        env.depositKey.publicKey,
-        depositKeyAccount(env.depositKey.publicKey, env.mint),
-        env.exchange.token,
-        env.owner,
-        { collateral: true },
-        atoms,
-      );
+  seatDepositByKey(shapeContextOf(env), env.depositKey.publicKey, atoms);
 
 /** The order book's collateral withdrawal into the owner's token account in the rollup. On the next layout it names the risk pages, not `marketIds`. */
 export const withdrawInstruction = (env: TransferEnv, atoms: bigint, marketIds: number[]) =>
-  env.exchange.next
-    ? nextSeatWithdrawInstruction(shapeContextOf(env), atoms, env.exchange.next.pages)
-    : programInstructions(env.pins.programId).withdraw(
-        env.owner,
-        walletAccount(env),
-        env.exchange.token,
-        { collateral: true },
-        atoms,
-        marketIds,
-      );
+  seatWithdrawal(shapeContextOf(env), atoms, marketIds);
 
 /** Where the owner's balance account is delegated on Solana: the validator, or null when it is not delegated. */
 export async function delegatedTo(

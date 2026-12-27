@@ -42,7 +42,12 @@ import {
   transferErrorToResult,
 } from "../rollup/outcome";
 import { describeProgramError, describeTransferRefusal, PROGRAM_ERROR } from "../rollup/refusals";
-import { LAYOUT_CHANGED_REASON, MOVING_REASON, type ExchangeLayout } from "../rollup/layout";
+import {
+  LAYOUT_CHANGED_REASON,
+  layoutOfSession,
+  MOVING_REASON,
+  type ExchangeLayout,
+} from "../rollup/layout";
 import {
   TRIGGERS_NOT_LIVE_REASON,
   TRIGGERS_PERPS_ONLY_REASON,
@@ -53,22 +58,25 @@ import {
 import { pinnedBaseDecimals } from "../rollup/markets";
 import type { NextMarket } from "../rollup/nextMarkets";
 import { NEXT_PROGRAM_ERROR } from "../rollup/nextRefusals";
-import { forgetExitHandle, loadExitHandles, rememberExitHandle } from "../rollup/exitHandleStore";
+import {
+  dropExit,
+  keepExit,
+  keptHandlesOn,
+  restoreExitHandles,
+  type KeptExitHandle,
+} from "../rollup/exitHandleStore";
 import {
   carriedSpecsOf,
   exitHandleFrom,
   exitsThatFit,
   gateOpen,
-  NEXT_EXIT_LIMIT,
   NEXT_GATE,
-  NEXT_INLINE_SLOTS,
   NEXT_RESULT_KIND,
-  slotIsolated,
-  type ExitSource,
   type NextExit,
   type NextLayoutCalls,
 } from "../rollup/sdkNext";
 import { splitExitRows, type SplitExits } from "./exitList";
+import { chainMarketsOf, nextAccountFigures, type NextAccountRead } from "./nextLayoutState";
 import {
   EXIT_COVERS_NO_LOT,
   exitsOutcomeOf,
@@ -102,7 +110,6 @@ import {
   OutcomeUnknown,
   ownerActionText,
   positionOn,
-  RESULT_STATUS_CODE,
   programAddresses,
   SIDE_CODE,
   TRIGGER_KIND_CODE,
@@ -140,7 +147,6 @@ import type {
   Balance,
   CancelResult,
   ChainMarkets,
-  ChainMarketState,
   FundOutcome,
   KeyWithdrawal,
   MarketSettingsLookup,
@@ -148,7 +154,6 @@ import type {
   OpenAccountOutcome,
   MarginCallResult,
   MarketLimits,
-  MarketMarginRead,
   OpenOrder,
   OrderKeyState,
   OwnerAuth,
@@ -484,10 +489,7 @@ export class RollupTradingClient implements TradingClient {
   /** address -> perp market id -> the resting orders last read from the view, with the slot's open lots at that moment. */
   private restingByMarket = new Map<string, Map<number, RestingRead>>();
   /** Owner address -> what only the next layout's view states, as last read. */
-  private nextReads = new Map<
-    string,
-    { isolatedMask: number; pooledPositions: number; bucketCash: Map<number, bigint> }
-  >();
+  private nextReads = new Map<string, NextAccountRead>();
   private nextMarketsRead = new WeakMap<RollupSession, ReadonlyMap<number, NextMarket>>();
   private exitsRestored = new WeakSet<RollupSession>();
   /** Each wallet's last report on its triggers, by numeric market id: a view carries one market's, and only after a sync. */
@@ -1379,7 +1381,10 @@ export class RollupTradingClient implements TradingClient {
     if (prepared.kind === "otherMode")
       return this.openAgainOnCurrentMode(wallet, invite, refreshed);
     if (prepared.kind !== "prepared") return this.afterRefusal(wallet, prepared);
-    const layout = await this.accountLayoutOf(session);
+    // An account call is built for the exchange's word read fresh, or the
+    // session's own layout when the word cannot be read.
+    const read = await freshLayout(session);
+    const layout = read === "unknown" ? layoutOfSession(session) : read;
     if (layout === "moving") return { kind: "notSent", reason: MOVING_REASON };
     const refusal = isExpectedOpen(prepared.transaction, {
       programId: trustedProgramId(this.options.overrides),
@@ -1403,13 +1408,6 @@ export class RollupTradingClient implements TradingClient {
     markAccountOpened(this.storage, wallet.address);
     await this.settledStatus(wallet);
     return { kind: "opened", reference: submitted.reference };
-  }
-
-  /** The layout an account call is built for: the exchange's word read fresh, the session's own layout when the word cannot be read. */
-  private async accountLayoutOf(session: RollupSession): Promise<ExchangeLayout> {
-    const layout = (await session.layout?.fresh()) ?? "unknown";
-    if (layout !== "unknown") return layout;
-    return session.next ? "next" : "current";
   }
 
   /**
@@ -1616,61 +1614,27 @@ export class RollupTradingClient implements TradingClient {
   ): Promise<T> {
     return this.withSession(wallet, async (session) => {
       if (this.away.has(session)) return withReason(KEYS_AWAY_REASON);
-      const layout = await session.layout?.fresh();
+      const layout = await freshLayout(session);
       if (layout === "moving") return withReason(MOVING_REASON);
       // The session's calls were built for the layout it was opened on: one
       // opened on the other layout is ended, and the next call opens anew.
-      if ((layout === "next") !== !!session.next && (layout === "next" || layout === "current")) {
+      if (layout !== "unknown" && layout !== layoutOfSession(session)) {
         this.closeWallet(wallet);
         return withReason(LAYOUT_CHANGED_REASON);
       }
       await session.next?.refresh?.();
-      this.restoreExitHandles(wallet, session);
+      // An exit is cancelled by a handle only its set ever showed, so the
+      // session's builder is handed those this device kept, once.
+      if (session.next && !this.exitsRestored.has(session)) {
+        this.exitsRestored.add(session);
+        restoreExitHandles(this.storage, wallet.address, session.next.calls);
+      }
       return body(session, (run) => this.sendKeyed(wallet, session, withReason, run));
     });
   }
 
-  /** Hands the session's builder the exits this device set before, once: an exit is cancelled by a handle only its set ever showed. */
-  private restoreExitHandles(wallet: WalletIdentity, session: RollupSession): void {
-    if (!session.next || this.exitsRestored.has(session)) return;
-    this.exitsRestored.add(session);
-    const program = session.next.calls.programId.toBase58();
-    for (const kept of loadExitHandles(this.storage, wallet.address, program)) {
-      session.next.calls.rememberExit(kept.marketId, kept.kind, kept.handle, kept.source);
-    }
-  }
-
-  private keepExit(
-    wallet: WalletIdentity,
-    session: RollupSession,
-    marketId: number,
-    kind: TriggerKind,
-    handle: bigint,
-    source: ExitSource,
-  ): void {
-    if (!session.next) return;
-    const program = session.next.calls.programId.toBase58();
-    session.next.calls.rememberExit(marketId, kind, handle, source);
-    rememberExitHandle(this.storage, wallet.address, program, marketId, kind, handle, source);
-  }
-
-  private dropExit(
-    owner: string,
-    session: RollupSession,
-    marketId: number,
-    kind: TriggerKind,
-    handle: bigint,
-  ): void {
-    if (!session.next) return;
-    session.next.calls.forgetExit(marketId, kind, handle);
-    forgetExitHandle(
-      this.storage,
-      owner,
-      session.next.calls.programId.toBase58(),
-      marketId,
-      kind,
-      handle,
-    );
+  private keepExit(wallet: WalletIdentity, session: RollupSession, exit: KeptExitHandle): void {
+    if (session.next) keepExit(this.storage, wallet.address, session.next.calls, exit);
   }
 
   /**
@@ -1687,31 +1651,18 @@ export class RollupTradingClient implements TradingClient {
     const owner = session.owner.publicKey.toBase58();
     const read = this.nextReads.get(owner);
     if (!session.next || !read || read.pooledPositions > 0) return;
+    const { calls } = session.next;
     for (const binding of bindings.values()) {
       if (!binding.isPerp) continue;
       const slot = positionOn(seat, binding.numericId);
       const holds = slot.base !== 0n || slot.openBidLots !== 0n || slot.openAskLots !== 0n;
       if (holds || slot.openOrders > 0) continue;
       for (const kind of TRIGGER_KINDS) {
-        for (const handle of this.keptHandlesOn(session, owner, binding.numericId, kind)) {
-          this.dropExit(owner, session, binding.numericId, kind, handle);
+        for (const handle of keptHandlesOn(this.storage, owner, calls, binding.numericId, kind)) {
+          dropExit(this.storage, owner, calls, binding.numericId, kind, handle);
         }
       }
     }
-  }
-
-  /** The handles kept on `marketId` of `kind`, in the session's builder and in storage both. */
-  private keptHandlesOn(
-    session: RollupSession,
-    owner: string,
-    marketId: number,
-    kind: TriggerKind,
-  ): bigint[] {
-    if (!session.next) return [];
-    const stored = loadExitHandles(this.storage, owner, session.next.calls.programId.toBase58())
-      .filter((kept) => kept.marketId === marketId && kept.kind === kind)
-      .map((kept) => kept.handle);
-    return [...new Set([...session.next.calls.exitHandles(marketId, kind), ...stored])];
   }
 
   /**
@@ -1772,8 +1723,9 @@ export class RollupTradingClient implements TradingClient {
     const { outcome, set } = exitsOutcomeOf(
       split,
       written.map((entry) => {
-        if (entry.status === RESULT_STATUS_CODE.refused) {
-          return { handle: null, refusal: describeProgramError(entry.code) ?? EXIT_REFUSED_REASON };
+        const refused = resultRefusalNumber(entry);
+        if (refused !== null) {
+          return { handle: null, refusal: describeProgramError(refused) ?? EXIT_REFUSED_REASON };
         }
         // A result that ran with no handle set no record: its share of what
         // the order filled came to no whole lot.
@@ -1781,8 +1733,9 @@ export class RollupTradingClient implements TradingClient {
         return { handle, refusal: handle === null ? EXIT_COVERS_NO_LOT : null };
       }),
     );
-    for (const exit of set) {
-      this.keepExit(wallet, session, binding.numericId, exit.kind, exit.handle, "order");
+    for (const { kind, handle } of set) {
+      const marketId = binding.numericId;
+      this.keepExit(wallet, session, { marketId, kind, handle, source: "order" });
     }
     return outcome;
   }
@@ -1998,7 +1951,7 @@ export class RollupTradingClient implements TradingClient {
     };
     const exits = this.exitsToCarry(session, binding, order, { ...sent, expiry: expiry ?? 0n });
     if (exits && "refused" in exits) {
-      return { value: rejectedUnsent(exits.refused), refusal: null };
+      return { value: orderRefusedWith(exits.refused), refusal: null };
     }
     // Tracked before the send, so an order that lands after this call
     // gave up on it still has its fills recognised as this trader's own.
@@ -2051,14 +2004,7 @@ export class RollupTradingClient implements TradingClient {
       if (!mapped) untrackSecret(this.storage, wallet.address, secret);
       refusal = refusalNumberOf(error);
       this.releaseUnknownOutcome(wallet, order.market);
-      result = mapped ?? {
-        orderId: "",
-        tag: "",
-        status: "rejected",
-        filledSize: "0",
-        remainingSize: "0",
-        reason: NOT_SENT_REASON,
-      };
+      result = mapped ?? orderRefusedWith(NOT_SENT_REASON);
     } finally {
       session.next?.calls.release(secret);
     }
@@ -2168,10 +2114,7 @@ export class RollupTradingClient implements TradingClient {
 
   /** Which layout the exchange account says trading runs on now; unknown when it cannot be read. */
   async layoutOf(wallet: WalletIdentity): Promise<ExchangeLayout> {
-    return this.withSession(
-      wallet,
-      async (session) => (await session.layout?.fresh()) ?? "unknown",
-    );
+    return this.withSession(wallet, freshLayout);
   }
 
   /** Whether the exchange runs the active layout, which is when take profit and stop loss exist. */
@@ -2236,10 +2179,16 @@ export class RollupTradingClient implements TradingClient {
                     DEFAULT_EXPIRY_SECONDS,
                   ),
                 (result) => {
-                  const handle = live.next && !isRefused(result) ? exitHandleFrom(result) : null;
+                  const ran = resultRefusalNumber(result) === null;
+                  const handle = live.next && ran ? exitHandleFrom(result) : null;
                   if (handle === null) return;
                   placed = handle;
-                  this.keepExit(wallet, live, binding.numericId, request.kind, handle, "position");
+                  this.keepExit(wallet, live, {
+                    marketId: binding.numericId,
+                    kind: request.kind,
+                    handle,
+                    source: "position",
+                  });
                 },
               ),
             binding,
@@ -2285,12 +2234,13 @@ export class RollupTradingClient implements TradingClient {
         ? { kind: "ok", warning: earlierExitElsewhere(kind) }
         : { kind: "ok" };
     }
-    if (placed === null) return { kind: "ok", warning: earlierExitKept(kind) };
+    const kept: TriggerResult = { kind: "ok", warning: earlierExitKept(kind) };
+    if (placed === null) return kept;
     try {
       const { left } = await this.removeExits(wallet, session, binding, kind, earlier);
-      return left.length === 0 ? { kind: "ok" } : { kind: "ok", warning: earlierExitKept(kind) };
+      return left.length === 0 ? { kind: "ok" } : kept;
     } catch {
-      return { kind: "ok", warning: earlierExitKept(kind) };
+      return kept;
     }
   }
 
@@ -2325,9 +2275,19 @@ export class RollupTradingClient implements TradingClient {
                 );
               },
               (result) => {
-                if (isRefused(result) && result.code !== NEXT_PROGRAM_ERROR.exitNotFound) return;
+                const refused = resultRefusalNumber(result);
+                if (refused !== null && refused !== NEXT_PROGRAM_ERROR.exitNotFound) return;
                 removed.add(handle);
-                this.dropExit(wallet.address, current, binding.numericId, kind, handle);
+                if (current.next) {
+                  dropExit(
+                    this.storage,
+                    wallet.address,
+                    current.next.calls,
+                    binding.numericId,
+                    kind,
+                    handle,
+                  );
+                }
               },
             ),
           binding,
@@ -2494,9 +2454,10 @@ export class RollupTradingClient implements TradingClient {
         try {
           const result = await sending;
           live.saveKeyCheckpoint();
-          if (isRefused(result)) {
-            const reason = describeProgramError(result.code) ?? MARGIN_REFUSED_REASON;
-            return { value: marginRefused(reason), refusal: result.code };
+          const refused = resultRefusalNumber(result);
+          if (refused !== null) {
+            const reason = describeProgramError(refused) ?? MARGIN_REFUSED_REASON;
+            return { value: marginRefused(reason), refusal: refused };
           }
           await this.refreshTriggers(live, binding);
           return { value: { ok: true as const }, refusal: null };
@@ -2728,27 +2689,7 @@ export class RollupTradingClient implements TradingClient {
     if (!session.next || !read || !gateOpen(session.next.gates, NEXT_GATE.isolatedMargin)) {
       return {};
     }
-    const { calls } = session.next;
-    const marginModes: Record<string, MarketMarginRead> = {};
-    const exitsHeld: Record<string, number> = {};
-    for (const binding of bindings.values()) {
-      const held =
-        calls.exitHandles(binding.numericId, "takeProfit").length +
-        calls.exitHandles(binding.numericId, "stopLoss").length;
-      if (held > 0) exitsHeld[binding.marketId] = held;
-      if (!binding.isPerp) continue;
-      const isolated = slotIsolated(positionOn(seat, binding.numericId).slot, read.isolatedMask);
-      const cash = read.bucketCash.get(binding.numericId);
-      marginModes[binding.marketId] = {
-        mode: isolated ? "isolated" : "cross",
-        bucketMargin: isolated && cash !== undefined ? quoteAtomsToAmount(cash) : null,
-      };
-    }
-    return {
-      marginModes,
-      freeDirectSlots: Math.max(0, NEXT_INLINE_SLOTS - seat.positions.length),
-      exitsHeld,
-    };
+    return nextAccountFigures(read, session.next.calls, seat, bindings.values());
   }
 
   async chainMarkets(wallet: WalletIdentity): Promise<ChainMarkets | null> {
@@ -2764,28 +2705,7 @@ export class RollupTradingClient implements TradingClient {
         // The markets as last read stand until the next read.
       }
       const aheadMs = ((await this.clockOffsetSeconds(session)) ?? 0) * 1000;
-      const markets: Record<string, ChainMarketState> = {};
-      for (const [symbol, binding] of this.bindings(session)) {
-        const market = read.get(binding.numericId);
-        if (!market) continue;
-        markets[symbol] = {
-          session: market.session,
-          funding: market.funding && {
-            ...market.funding,
-            nextStepAtMs: market.funding.nextStepAtMs - aheadMs,
-          },
-          positionCap: lotsToSize(binding.units, market.positionCap, binding.sizeDecimals),
-          openInterestCap: lotsToSize(binding.units, market.openInterestCap, binding.sizeDecimals),
-          settledAtMs: market.settledAt > 0n ? Number(market.settledAt) * 1000 - aheadMs : 0,
-        };
-      }
-      return {
-        markets,
-        profitWaitSeconds: next.profitWaitSeconds,
-        isolatedMargin: gateOpen(next.gates, NEXT_GATE.isolatedMargin),
-        sessions: gateOpen(next.gates, NEXT_GATE.sessions),
-        exitLimit: gateOpen(next.gates, NEXT_GATE.attachedExits) ? NEXT_EXIT_LIMIT : 0,
-      };
+      return chainMarketsOf(next, read, this.bindings(session), aheadMs);
     });
   }
 
@@ -3017,19 +2937,9 @@ async function cancelAttempt(
 
 const marginRefused = (reason: string): MarginCallResult => ({ ok: false, reason });
 
-const isRefused = (result: OrderResult): boolean => result.status === RESULT_STATUS_CODE.refused;
-
-/** An order refused on this device, before anything was signed. */
-function rejectedUnsent(reason: string): PlaceOrderResult {
-  return {
-    orderId: "",
-    tag: "",
-    status: "rejected",
-    filledSize: "0",
-    remainingSize: "0",
-    reason,
-  };
-}
+/** Which layout the exchange account says trading runs on, read again once the last read ages; unknown when it cannot be read. */
+const freshLayout = async (session: RollupSession): Promise<ExchangeLayout> =>
+  (await session.layout?.fresh()) ?? "unknown";
 
 function refusedTrigger(reason: string): TriggerResult {
   return { kind: "refused", reason };

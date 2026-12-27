@@ -15,6 +15,11 @@ export function layoutOfWord(word: number | null | undefined): ExchangeLayout {
   return "unknown";
 }
 
+/** The layout a session's calls were built for: the next one when it holds the next layout's half. */
+export function layoutOfSession(session: { next?: unknown }): "current" | "next" {
+  return session.next ? "next" : "current";
+}
+
 /** How long one read of the layout is trusted before the next send reads it again. */
 export const LAYOUT_FRESH_MS = 15_000;
 

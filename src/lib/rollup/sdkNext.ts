@@ -17,6 +17,7 @@ import {
   Instructions,
   InstructionsV4,
   LAUNCH_MARKETS,
+  LAYOUT_ERROR,
   LAYOUT_FROZEN,
   MAX_COMPUTE_UNITS,
   MAX_ROLLUP_TRANSACTION_BYTES,
@@ -58,7 +59,7 @@ import {
   type View,
 } from "@noirwire/orderbook";
 
-export type { MarketExt, RiskRow, Root4 };
+export type { MarketExt, RiskRow };
 
 /** The exchange account's layout words: the layout trading runs on now, the one it moves to, and the frozen word it holds while it moves. */
 export const LAYOUT_WORD = {
@@ -66,6 +67,9 @@ export const LAYOUT_WORD = {
   next: EXCHANGE_LAYOUT_NEXT,
   moving: LAYOUT_FROZEN,
 } as const;
+
+/** A failed transaction's code when its call is one the layout the exchange now runs has closed. */
+export const LAYOUT_ALREADY_ACTIVE_CODE = LAYOUT_ERROR.layoutAlreadyActive;
 
 /** The root record's feature switches the terminal reads. */
 export const NEXT_GATE = {
@@ -86,18 +90,23 @@ export const NEXT_RESULT_KIND = {
   moveIsolated: RESULT_MOVE_ISOLATED,
 } as const;
 
-export function decodeNextRoot(data: Uint8Array): Root4 {
-  return decodeRoot4(data);
+/** What the root record states for a trader's calls. */
+export interface NextRoot {
+  /** The feature switches (`NEXT_GATE`). */
+  gates: number;
+  pages: NextPages;
+  /** How long profit above a seat's principal waits after the last market settles. */
+  profitWaitSeconds: number;
 }
 
-/** The markets with an extension, read from the root record's raw bytes. */
-export function nextMarketsWithExt(rootData: Uint8Array): number[] {
-  return marketsWithExt(rootData);
-}
-
-/** How long profit above a seat's principal waits after the last perp market settles, in seconds, from the root record's raw bytes. */
-export function profitWaitSeconds(rootData: Uint8Array): number {
-  return lossSettingsOf(rootData).profitWait;
+/** The root record's switches, pages and profit wait, from its raw bytes. */
+export function nextRootOf(rootData: Uint8Array): NextRoot {
+  const root = decodeRoot4(rootData);
+  return {
+    gates: root.gates,
+    pages: nextPagesOf(root, marketsWithExt(rootData)),
+    profitWaitSeconds: lossSettingsOf(rootData).profitWait,
+  };
 }
 
 /** The rows of one risk page, by market id; a missing row is left out. */
@@ -119,21 +128,20 @@ export function nextAddresses(programId: PublicKey) {
   const next = new AddressesV4(programId);
   return {
     root: next.root4,
-    sidecar: next.sidecar,
     riskPage: (page: number) => next.riskPage(page),
     marketExt: (marketId: number) => marketExtAddress(programId, marketId),
   };
 }
 
 /** The perp market ids a root record's 56-bit mask names, in rising order. */
-export function perpIdsOf(mask: bigint): number[] {
+function perpIdsOf(mask: bigint): number[] {
   const ids: number[] = [];
   for (let id = 0; id < 64; id += 1) if ((mask >> BigInt(id)) & 1n) ids.push(id);
   return ids;
 }
 
 /** The risk pages that hold the rows of `perpIds`, each once, in rising order. */
-export function riskPagesOf(perpIds: readonly number[]): number[] {
+function riskPagesOf(perpIds: readonly number[]): number[] {
   return [...new Set(perpIds.map((id) => Math.floor(id / RISK_ROWS_PER_PAGE)))].sort(
     (a, b) => a - b,
   );
@@ -153,7 +161,7 @@ export interface NextPages {
   principal: boolean;
 }
 
-export function nextPagesOf(
+function nextPagesOf(
   root: Pick<Root4, "perpMask" | "homePages" | "gates">,
   withExt: readonly number[],
 ): NextPages {
@@ -178,7 +186,7 @@ export interface NextExit {
   secret: Uint8Array;
 }
 
-export function exitSpecOf(exit: NextExit): ExitSpec {
+function exitSpecOf(exit: NextExit): ExitSpec {
   return {
     kind: EXIT_KIND[exit.kind],
     flags: exit.size === 0n ? EXIT_WHOLE : 0,
@@ -602,16 +610,6 @@ export function nextWithdrawInstruction(
   );
 }
 
-/** The cash of the isolated bucket of the market the view last synced, or null when that market is held in cross margin or not at all. */
-export function bucketCashOfView(viewData: Uint8Array): { marketId: number; cash: bigint } | null {
-  return viewBucketCash(viewData);
-}
-
-/** The view's isolated byte: bit `k` says inline slot `k` is held in isolated margin. */
-export function isolatedMaskOfView(viewData: Uint8Array): number {
-  return isolatedMaskAt(viewData, VIEW_SEAT_AT);
-}
-
 /** The slots a seat holds positions in directly; only these can be held in isolated margin. */
 export const NEXT_INLINE_SLOTS = BUCKETS;
 
@@ -629,8 +627,8 @@ export interface NextViewRead {
 export function decodeNextView(viewData: Uint8Array): NextViewRead {
   return {
     view: decodeView(viewData),
-    isolatedMask: isolatedMaskOfView(viewData),
-    bucketCash: bucketCashOfView(viewData),
+    isolatedMask: isolatedMaskAt(viewData, VIEW_SEAT_AT),
+    bucketCash: viewBucketCash(viewData),
     pooledPositions: viewOverflow(viewData).overflowCount,
   };
 }

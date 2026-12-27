@@ -10,7 +10,7 @@ import {
   describeProgramError,
   describeTransactionError,
   PROGRAM_ERROR,
-  WIRE_ERROR_OFFSET,
+  programNumberOf,
   type RefusalContext,
 } from "./refusals";
 import { isKeysRecovering, keysRecoveringText } from "./recovering";
@@ -71,8 +71,7 @@ export const UNCONFIRMED_PLACE_RESULT: PlaceOrderResult = {
 
 /** A failed transaction's refusal, or one written to the result ring, carrying the program's number; null for anything else. */
 export function refusalNumberOf(error: unknown): number | null {
-  if (!(error instanceof TransactionFailed) || error.code === null) return null;
-  return error.code >= WIRE_ERROR_OFFSET ? error.code - WIRE_ERROR_OFFSET : null;
+  return error instanceof TransactionFailed ? programNumberOf(error.code) : null;
 }
 
 /** The program's number when a result is a refusal, else null. */

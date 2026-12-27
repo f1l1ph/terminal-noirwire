@@ -1,16 +1,16 @@
 import type { PublicKey } from "@solana/web3.js";
 import {
   decodeNextMarketExt,
-  decodeNextRoot,
   nextAddresses,
-  nextMarketsWithExt,
-  nextPagesOf,
-  profitWaitSeconds,
+  nextRootOf,
   riskRowsOf,
   type MarketExt,
   type NextPages,
+  type NextRoot,
   type RiskRow,
 } from "./sdkNext";
+
+export type { NextRoot };
 
 interface StoredAccount {
   data: Uint8Array;
@@ -22,27 +22,13 @@ export interface AccountReads {
   getMultipleAccountsInfo(addresses: PublicKey[]): Promise<(StoredAccount | null)[]>;
 }
 
-/** What the root record states for a trader's calls. */
-export interface NextRoot {
-  /** The feature switches (`NEXT_GATE`). */
-  gates: number;
-  pages: NextPages;
-  /** How long profit above a seat's principal waits after the last market settles. */
-  profitWaitSeconds: number;
-}
-
 export async function readNextRoot(
   connection: AccountReads,
   programId: PublicKey,
 ): Promise<NextRoot> {
   const account = await connection.getAccountInfo(nextAddresses(programId).root);
   if (!account) throw new Error("the exchange's root record is not readable here");
-  const root = decodeNextRoot(account.data);
-  return {
-    gates: root.gates,
-    pages: nextPagesOf(root, nextMarketsWithExt(account.data)),
-    profitWaitSeconds: profitWaitSeconds(account.data),
-  };
+  return nextRootOf(account.data);
 }
 
 /** Each market's risk row and extension, by market id. One that is missing or does not decode is left out. */

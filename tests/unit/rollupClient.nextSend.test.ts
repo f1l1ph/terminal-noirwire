@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { Keypair } from "@solana/web3.js";
 import { LAYOUT_CHANGED_REASON } from "@/lib/rollup/layout";
 import { loadExitHandles } from "@/lib/rollup/exitHandleStore";
 import { NEXT_PROGRAM_ERROR } from "@/lib/rollup/nextRefusals";
@@ -13,7 +12,6 @@ import {
   PACKAGE_PROGRAM_ID,
   RESULT_STATUS_CODE,
   TRIGGER_KIND_CODE,
-  type OrderKeyCall,
   type OrderResult,
   type Placed,
 } from "@/lib/rollup/sdk";
@@ -23,6 +21,8 @@ import {
   ALL_GATES,
   NEXT_PAGES,
   NEXT_WALLET,
+  nextKeyCall,
+  nextOrderInput,
   nextRead,
   nextResult,
   nextSetup,
@@ -56,17 +56,7 @@ const ORDER: NewOrderInput = {
   ],
 };
 
-const keyCall = (): OrderKeyCall => {
-  const key = Keypair.generate().publicKey;
-  return {
-    orderKey: key,
-    owner: key,
-    expiresAt: 0n,
-    replacement: key,
-    clientOrderId: ORDER_ID,
-    marketId: 0,
-  };
-};
+const keyCall = () => nextKeyCall({ clientOrderId: ORDER_ID });
 
 const exitResult = (over: Partial<OrderResult>) =>
   nextResult({ clientOrderId: ORDER_ID, kind: NEXT_RESULT_KIND.setTrigger, ...over });
@@ -108,15 +98,7 @@ describe("an order sent with exits on the next layout", () => {
       exitResult({ orderSeq: 11n }),
     ]);
     await rollup.placeOrder(NEXT_WALLET, ORDER);
-    const bare = calls.placeOrder(keyCall(), {
-      side: 0,
-      orderType: 0,
-      price: 1n,
-      size: 1n,
-      reduceOnly: false,
-      secret: new Uint8Array(16),
-      expiry: 0n,
-    }).data.length;
+    const bare = calls.placeOrder(keyCall(), nextOrderInput()).data.length;
     expect(sizes[0]).toBeGreaterThan(bare);
     await rollup.placeOrder(NEXT_WALLET, { ...ORDER, exits: undefined });
     expect(sizes[1]).toBe(bare);
@@ -454,15 +436,7 @@ describe("an order on a spot market on the next layout", () => {
       riskPages: [0, 1],
       perps,
     });
-    const order = {
-      side: 0,
-      orderType: 0,
-      price: 1n,
-      size: 1n,
-      reduceOnly: false,
-      secret: new Uint8Array(16),
-      expiry: 0n,
-    };
+    const order = nextOrderInput();
     const spot = { ...keyCall(), marketId: 9 };
     const expected = new InstructionsV4(PACKAGE_PROGRAM_ID).placeOrder(
       { ...spot, riskPages: [1], withExt: false },

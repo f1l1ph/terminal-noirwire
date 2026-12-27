@@ -1,7 +1,7 @@
 import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { z } from "zod";
-import { programInstructions } from "./sdk";
+import { ownerCallsOn } from "./sdk";
 
 /** The invite pattern the service accepts on `/v1/open/prepare`. */
 const INVITE_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -132,9 +132,9 @@ export interface ExpectedOpen {
  * Why a prepared open transaction must not be signed, or null when it is
  * exactly what this flow asks for: the gate pays the fee, and the one
  * instruction is `open_trader` (`open_trader_v4` on the next layout) to this
- * build's own program, equal in every
- * account (with its signer and writable flags) and every data byte to the
- * one built here for this owner and exactly these four order keys. In that
+ * build's own program, equal in every account (with its signer and writable
+ * flags) and every data byte to the one built here for this owner and
+ * exactly these four order keys. In that
  * builder the owner is a signer and not writable, so the owner's signature
  * cannot authorise moving anything out of the owner's own account. The
  * service has already signed as the gate (a wallet leaves a transaction that
@@ -169,10 +169,7 @@ export function isExpectedOpen(
   if (!nacl.sign.detached.verify(transaction.serializeMessage(), gateSignature, gate.toBytes())) {
     return "the gate's signature does not verify over the transaction";
   }
-  const expected = programInstructions(
-    programId,
-    next ? { principal: false } : undefined,
-  ).openTrader(gate, owner, [...orderKeys]);
+  const expected = ownerCallsOn(programId, next).openTrader(gate, owner, [...orderKeys]);
   // The fee payer is writable once the message is compiled, though the builder marks the gate a plain signer.
   expected.keys[0] = { ...expected.keys[0], isWritable: true };
   if (!sameInstruction(transaction.instructions[0], expected)) {

@@ -81,6 +81,10 @@ export function positionFundingLine(params: {
 
 const NEXT_RATE_MAY_DIFFER = "The next step may charge a different rate.";
 
+/** The last step's rate and when the next step comes, as the header and the phone ticket both word it after "last". */
+const rateAndNextStep = (state: MarketFundingState, now: number) =>
+  `${fundingRateLine(state.ratePerHourPpm)}, next ${fundingCountdown(state.nextStepAtMs, now)}`;
+
 /** The market header's funding figure: the last step's rate and when the next step comes, or that funding is paused. */
 export function fundingBarText(
   state: MarketFundingState,
@@ -90,7 +94,7 @@ export function fundingBarText(
     return { value: "Paused, market closed", title: FUNDING_CLOSED_NOTE, note: "" };
   }
   return {
-    value: `Last ${fundingRateLine(state.ratePerHourPpm)}, next ${fundingCountdown(state.nextStepAtMs, now)}`,
+    value: `Last ${rateAndNextStep(state, now)}`,
     title: `${fundingPayer(state.ratePerHourPpm)} at the last step's rate. ${NEXT_RATE_MAY_DIFFER}`,
     note: fundingPayer(state.ratePerHourPpm),
   };
@@ -99,7 +103,7 @@ export function fundingBarText(
 /** The phone ticket's funding line, which stands in for the header a phone does not show; null while the market is closed. */
 export function ticketFundingText(state: MarketFundingState, now: number): string | null {
   if (!state.sessionOpen) return null;
-  return `Funding: last ${fundingRateLine(state.ratePerHourPpm)}, next ${fundingCountdown(state.nextStepAtMs, now)}. ${fundingPayer(state.ratePerHourPpm)}.`;
+  return `Funding: last ${rateAndNextStep(state, now)}. ${fundingPayer(state.ratePerHourPpm)}.`;
 }
 
 /**

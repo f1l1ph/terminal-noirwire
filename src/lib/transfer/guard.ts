@@ -37,11 +37,8 @@ import {
   returnSponsoredInstructions,
 } from "./depositKey";
 import { associatedTokenAddress, createAssociatedTokenAccountIdempotentIx } from "./tokenAccounts";
-import {
-  nextKeyDepositInstruction,
-  nextSeatWithdrawInstruction,
-  type NextTransferPages,
-} from "./nextLayout";
+import { nextDepositInstruction, nextWithdrawInstruction } from "../rollup/sdkNext";
+import type { NextTransferPages } from "./nextLayout";
 
 /** What the app pins: the order book program, the quote token and the rollup validator. */
 export interface TransferPins {
@@ -190,16 +187,53 @@ function sameBudgeted(actual: TransactionInstruction[], expected: TransactionIns
   );
 }
 
+/** The deposit key's collateral deposit into the owner's seat, out of the key's rollup balance; the key signs it and pays for it. */
+export function seatDepositByKey(
+  { pins, owner, token, next }: ShapeContext,
+  key: PublicKey,
+  atoms: bigint,
+): TransactionInstruction {
+  const from = depositKeyAccount(key, pins.mint);
+  return next
+    ? nextDepositInstruction(pins.programId, key, from, token, owner, atoms, next.principal)
+    : programInstructions(pins.programId).deposit(
+        key,
+        from,
+        token,
+        owner,
+        { collateral: true },
+        atoms,
+      );
+}
+
+/** The owner's collateral withdrawal into their own token account in the rollup. On the next layout it names the risk pages, not `marketIds`. */
+export function seatWithdrawal(
+  { pins, owner, token, next }: ShapeContext,
+  atoms: bigint,
+  marketIds: number[],
+): TransactionInstruction {
+  const to = associatedTokenAddress(owner, pins.mint);
+  return next
+    ? nextWithdrawInstruction(pins.programId, owner, to, token, atoms, next)
+    : programInstructions(pins.programId).withdraw(
+        owner,
+        to,
+        token,
+        { collateral: true },
+        atoms,
+        marketIds,
+      );
+}
+
 /** Every transaction the shape can be, built fresh from the pins, the owner and the amount. */
 async function expectedTransactions(
   context: ShapeContext,
   shape: TransferShape,
   shuttleId: number | undefined,
 ): Promise<TransactionInstruction[][]> {
-  const { pins, owner, token, next } = context;
+  const { pins, owner } = context;
   const balance = deriveEphemeralAta(owner, pins.mint)[0];
   const wallet = associatedTokenAddress(owner, pins.mint);
-  const program = programInstructions(pins.programId);
   switch (shape.kind) {
     case "sponsored-fund":
       return [
@@ -237,20 +271,7 @@ async function expectedTransactions(
         ),
       ];
     case "key-deposit":
-      return [
-        [
-          next
-            ? nextKeyDepositInstruction(context, shape.key, shape.atoms, next)
-            : program.deposit(
-                shape.key,
-                depositKeyAccount(shape.key, pins.mint),
-                token,
-                owner,
-                { collateral: true },
-                shape.atoms,
-              ),
-        ],
-      ];
+      return [[seatDepositByKey(context, shape.key, shape.atoms)]];
     case "key-fund":
       return [
         withComputeBudget(
@@ -308,20 +329,7 @@ async function expectedTransactions(
         ),
       ];
     case "seat-withdraw":
-      return [
-        [
-          next
-            ? nextSeatWithdrawInstruction(context, shape.atoms, next)
-            : program.withdraw(
-                owner,
-                wallet,
-                token,
-                { collateral: true },
-                shape.atoms,
-                shape.marketIds,
-              ),
-        ],
-      ];
+      return [[seatWithdrawal(context, shape.atoms, shape.marketIds)]];
     case "exit":
       return [
         withComputeBudget(

@@ -129,6 +129,11 @@ export function programInstructions(programId: PublicKey, next?: NextAccountLayo
   return next ? new NextAccountCalls(programId, next.principal) : new Instructions(programId);
 }
 
+/** The builder of an owner's open and key replacement, the next layout's forms when `onNext`; neither names the principal. */
+export function ownerCallsOn(programId: PublicKey, onNext: boolean): Instructions {
+  return programInstructions(programId, onNext ? { principal: false } : undefined);
+}
+
 export function decodeMarketAccount(data: Uint8Array) {
   return decodeMarket(data);
 }
@@ -146,10 +151,10 @@ export async function installOrderKeys(
   programId: PublicKey,
   onNext = false,
 ): Promise<void> {
-  const instruction = programInstructions(
-    programId,
-    onNext ? { principal: false } : undefined,
-  ).setOrderKeys(owner.publicKey, keys.publicKeys);
+  const instruction = ownerCallsOn(programId, onNext).setOrderKeys(
+    owner.publicKey,
+    keys.publicKeys,
+  );
   await sendOwnerSigned(connection, [instruction], owner);
 }
 
@@ -207,7 +212,7 @@ export function signedKeyReplacement(
 ): Promise<{ raw: Uint8Array; signature: string }> {
   return replaceKeysSignedTransaction(
     connection,
-    programInstructions(programId, onNext ? { principal: false } : undefined),
+    ownerCallsOn(programId, onNext),
     feePayer,
     replacement,
   );

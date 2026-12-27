@@ -302,10 +302,6 @@ interface ExchangeTokens {
   layout: ExchangeLayout;
 }
 
-/**
- * The Exchange account's registered tokens (public). Read at the program's
- * own Exchange address, not the one `/v1/deployment` names.
- */
 /** Takes the root record's switches and pages into a live session's next-layout half, in place, its call builder too. */
 function takeNextRoot(next: NextLayoutSession, root: NextRoot): void {
   next.gates = root.gates;
@@ -314,6 +310,10 @@ function takeNextRoot(next: NextLayoutSession, root: NextRoot): void {
   next.calls.setPages(root.pages);
 }
 
+/**
+ * The Exchange account's registered tokens (public). Read at the program's
+ * own Exchange address, not the one `/v1/deployment` names.
+ */
 async function readExchangeTokens(
   connection: Connection,
   exchangeAddress: PublicKey,
@@ -602,6 +602,8 @@ async function buildSession(
   // A plain, unsigned connection, for reads that are genuinely public
   // (DESIGN.md section 2: "everyone" - here, only the Exchange account).
   const anonymous = connectionTo(described.rollupRpcUrl, described.rollupWsUrl);
+  const readExchangeLayoutWord = () =>
+    readLayoutWord(anonymous, programAddresses(programId).exchange);
   const storage = browserLocalStorage();
   const checkpoint = loadCheckpoint(storage, ownerAddress);
   const report = deps.onOrderKeys ?? (() => {});
@@ -623,9 +625,7 @@ async function buildSession(
   // Read again at each install: the program takes only the replacement of the
   // layout it runs now, which may have changed since the session was built.
   const installOn = async (reader: Connection, fresh: OrderKeyManager): Promise<void> => {
-    const layout = layoutOfWord(
-      await readLayoutWord(anonymous, programAddresses(programId).exchange),
-    );
+    const layout = layoutOfWord(await readExchangeLayoutWord());
     if (layout === "moving") throw new Error(MOVING_REASON);
     const next = layout === "next";
     return usesOwnerMessages(described)
@@ -798,7 +798,7 @@ async function buildSession(
     get triggersLive() {
       return next ? gateOpen(next.gates, NEXT_GATE.attachedExits) : exchangeTokens.layoutLive;
     },
-    layout: watchLayout(() => readLayoutWord(anonymous, programAddresses(programId).exchange)),
+    layout: watchLayout(readExchangeLayoutWord),
     maxPriceAgeSeconds: matching.maxPriceAgeSeconds,
     maintenanceMarginBps: matching.maintenanceMarginBps,
     limits: matching.limits,

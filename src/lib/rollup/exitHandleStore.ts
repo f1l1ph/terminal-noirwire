@@ -1,7 +1,5 @@
 import { ownerDataKeys, type KeyValueStore } from "../wallet/index";
-import type { ExitSource } from "./sdkNext";
-
-export type ExitHandleKind = "takeProfit" | "stopLoss";
+import type { ExitKindName as ExitHandleKind, ExitSource, NextLayoutCalls } from "./sdkNext";
 
 /** One exit this device set: the market, its kind, the handle the exchange cancels it by, and whether it was set on the position or carried by an order. */
 export interface KeptExitHandle {
@@ -116,4 +114,60 @@ export function forgetExitHandle(
     program,
     kept.filter((entry) => !same(entry, marketId, kind, handle)),
   );
+}
+
+type ExitBuilder = Pick<
+  NextLayoutCalls,
+  "programId" | "rememberExit" | "forgetExit" | "exitHandles"
+>;
+
+const programOf = (calls: ExitBuilder) => calls.programId.toBase58();
+
+/** Hands a session's builder every exit this device kept for `ownerAddress` on its program. */
+export function restoreExitHandles(
+  storage: KeyValueStore,
+  ownerAddress: string,
+  calls: ExitBuilder,
+): void {
+  for (const kept of loadExitHandles(storage, ownerAddress, programOf(calls))) {
+    calls.rememberExit(kept.marketId, kept.kind, kept.handle, kept.source);
+  }
+}
+
+/** Keeps an exit's handle in the session's builder and in storage both. */
+export function keepExit(
+  storage: KeyValueStore,
+  ownerAddress: string,
+  calls: ExitBuilder,
+  { marketId, kind, handle, source }: KeptExitHandle,
+): void {
+  calls.rememberExit(marketId, kind, handle, source);
+  rememberExitHandle(storage, ownerAddress, programOf(calls), marketId, kind, handle, source);
+}
+
+/** Lets go of an exit's handle in the session's builder and in storage both. */
+export function dropExit(
+  storage: KeyValueStore,
+  ownerAddress: string,
+  calls: ExitBuilder,
+  marketId: number,
+  kind: ExitHandleKind,
+  handle: bigint,
+): void {
+  calls.forgetExit(marketId, kind, handle);
+  forgetExitHandle(storage, ownerAddress, programOf(calls), marketId, kind, handle);
+}
+
+/** The handles of `kind` on `marketId` kept in the session's builder and in storage, each once. */
+export function keptHandlesOn(
+  storage: KeyValueStore,
+  ownerAddress: string,
+  calls: ExitBuilder,
+  marketId: number,
+  kind: ExitHandleKind,
+): bigint[] {
+  const stored = loadExitHandles(storage, ownerAddress, programOf(calls))
+    .filter((kept) => kept.marketId === marketId && kept.kind === kind)
+    .map((kept) => kept.handle);
+  return [...new Set([...calls.exitHandles(marketId, kind), ...stored])];
 }

@@ -1,21 +1,12 @@
-import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import type { PublicKey } from "@solana/web3.js";
 import {
   readNextMarketState,
   readNextRoot,
   type AccountReads,
   type NextRoot,
 } from "../rollup/nextLayoutRead";
-import type { CustodyToken } from "../rollup/sdk";
-import {
-  nextDepositInstruction,
-  nextWithdrawInstruction,
-  type NextPages,
-  type RiskRow,
-} from "../rollup/sdkNext";
-import { depositKeyAccount } from "./depositKey";
-import type { TransferPins } from "./guard";
+import type { NextPages, RiskRow } from "../rollup/sdkNext";
 import type { SolanaRpc } from "./solanaRpc";
-import { associatedTokenAddress } from "./tokenAccounts";
 
 /** The pages a collateral deposit or withdrawal names on the next layout, and whether it moves the seat's principal. */
 export type NextTransferPages = Pick<NextPages, "riskPages" | "poolPages" | "principal">;
@@ -57,45 +48,4 @@ export async function readNextTransferLayout(
     withExt: [],
   });
   return nextTransferLayoutOf(root, rows);
-}
-
-/** Who a collateral transfer is between: the program and its token, and the owner whose seat it credits or debits. */
-export interface TransferParties {
-  pins: Pick<TransferPins, "programId" | "mint">;
-  owner: PublicKey;
-  token: CustodyToken;
-}
-
-/** The deposit key's collateral deposit into the owner's seat on the next layout, out of the key's rollup balance. */
-export function nextKeyDepositInstruction(
-  { pins, owner, token }: TransferParties,
-  key: PublicKey,
-  atoms: bigint,
-  pages: NextTransferPages,
-): TransactionInstruction {
-  return nextDepositInstruction(
-    pins.programId,
-    key,
-    depositKeyAccount(key, pins.mint),
-    token,
-    owner,
-    atoms,
-    pages.principal,
-  );
-}
-
-/** The owner's collateral withdrawal on the next layout, into their own token account in the rollup. */
-export function nextSeatWithdrawInstruction(
-  { pins, owner, token }: TransferParties,
-  atoms: bigint,
-  pages: NextTransferPages,
-): TransactionInstruction {
-  return nextWithdrawInstruction(
-    pins.programId,
-    owner,
-    associatedTokenAddress(owner, pins.mint),
-    token,
-    atoms,
-    pages,
-  );
 }
