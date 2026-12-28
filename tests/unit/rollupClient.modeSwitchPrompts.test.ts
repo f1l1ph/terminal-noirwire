@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { MAINNET_PINS } from "@/lib/rollup/pins";
 import { keypairOwnerSigner } from "@/lib/wallet/ownerSigner";
@@ -34,6 +34,13 @@ const PERP = {
   lotSize: "1000000",
   tick: "100",
 };
+
+beforeAll(async () => {
+  await import("@/lib/rollup/sdk");
+  await import("@/lib/trading/rollupClient");
+  await import("@/lib/rollup/mainnetOwner");
+  vi.resetModules();
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
