@@ -1,7 +1,7 @@
 import { closedTicketText, type SessionNow } from "../market-data/session";
 import { QUOTE_DECIMALS } from "../rollup/markets";
-import { FIXED_POINT_SCALE, fromFixedPoint, toFixedPoint } from "./decimal";
-import { ASSUMED_TAKER_FEE_BPS, estimateOrderCost, impliedInitialMarginBps } from "./risk";
+import { abs, FIXED_POINT_SCALE, fromFixedPoint, toFixedPoint } from "./decimal";
+import { ASSUMED_TAKER_FEE_BPS, estimateOrderCost, orderMarginBps } from "./risk";
 import type { OpenOrder, Side } from "./types";
 
 export interface FundsShortfall {
@@ -46,10 +46,6 @@ export function marketExposure(
     openBids: fromFixedPoint(resting("buy"), 9),
     openAsks: fromFixedPoint(resting("sell"), 9),
   };
-}
-
-function abs(value: bigint): bigint {
-  return value < 0n ? -value : value;
 }
 
 /** The larger of the position plus every resting buy and the position minus every resting sell, in absolute terms, fixed-point. */
@@ -176,7 +172,7 @@ function perpFunds(params: {
   }
   const price = toFixedPoint(params.price);
   const mark = toFixedPoint(params.markPrice ?? params.price);
-  const marginBps = BigInt(params.imBps ?? impliedInitialMarginBps(params.maxLeverage) ?? 10_000);
+  const marginBps = BigInt(orderMarginBps(params.imBps, params.maxLeverage));
   const marginQuote = ceilDiv(grown * mark * marginBps, FIXED_POINT_SCALE * BPS);
   const notional = ceilDiv(quantity * price, FIXED_POINT_SCALE);
   const feeBps = BigInt(params.takerFeeBps ?? ASSUMED_TAKER_FEE_BPS);

@@ -22,6 +22,11 @@ export function impliedInitialMarginBps(maxLeverage: number): number | null {
   return Math.round(10_000 / maxLeverage);
 }
 
+/** The initial margin an order holds, in basis points: the market's own where it was read, else what its most leverage implies, else all of it. */
+export function orderMarginBps(imBps: number | undefined, maxLeverage: number): number {
+  return imBps ?? impliedInitialMarginBps(maxLeverage) ?? 10_000;
+}
+
 /** Maintenance margin ratio assumed (5%), in basis points, until the market account's own is known. */
 export const MAINTENANCE_MARGIN_BPS = 500;
 

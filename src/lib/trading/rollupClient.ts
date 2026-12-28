@@ -33,6 +33,7 @@ import {
   KEYS_AWAY_REASON,
   KEYS_IN_USE_ELSEWHERE_REASON,
   KEYS_REBUILD_FAILED_REASON,
+  notPlaced,
   placedToResult,
   placeUnknownToResult,
   POSITION_ALREADY_REDUCED_REASON,
@@ -174,6 +175,8 @@ import type {
   TriggerStatuses,
   WalletIdentity,
 } from "./types";
+import { abs } from "./decimal";
+import { settledTrigger, TRIGGER_NAME, type SettledTrigger } from "./triggers";
 import { OrderOutcomeUnknownError } from "./unknownOutcome";
 import {
   NotDispatched,
@@ -243,14 +246,7 @@ interface ExitWatch {
 }
 
 /** Returned when the session picked for a send carries chain limits the reviewed order no longer meets. */
-const SETTINGS_CHANGED_RESULT: PlaceOrderResult = {
-  orderId: "",
-  tag: "",
-  status: "rejected",
-  filledSize: "0",
-  remainingSize: "0",
-  reason: "The market settings changed. Review the order again.",
-};
+const SETTINGS_CHANGED_RESULT = notPlaced("The market settings changed. Review the order again.");
 /** Shown when the package gave up before it sent anything: no hold, the form is free to try again. */
 const NOT_SENT_REASON = "Nothing was sent. The order could not be prepared just now. Try again.";
 const EXITS_NOT_CARRIED_REASON =
@@ -267,10 +263,11 @@ const MARGIN_UNCERTAIN_REASON =
   "Checking with the exchange whether this went through. Do not send it again yet.";
 const EXITS_UNREAD_REASON =
   "Your take profit and stop loss could not be read from the exchange just now. Nothing was changed. Try again.";
-const EXIT_NAME: Record<TriggerKind, string> = { takeProfit: "take profit", stopLoss: "stop loss" };
 /** An edit set its new exit, but another of its kind is still held: the exchange keeps both until one is removed. */
-export const earlierExitKept = (kind: TriggerKind) =>
-  `The new ${EXIT_NAME[kind]} is set, but the earlier ${EXIT_NAME[kind]} could not be removed and may still close the position at its old price. Open Edit TP/SL, remove the ${EXIT_NAME[kind]} and save, then set it again.`;
+export const earlierExitKept = (kind: TriggerKind) => {
+  const name = TRIGGER_NAME[kind].toLowerCase();
+  return `The new ${name} is set, but the earlier ${name} could not be removed and may still close the position at its old price. Open Edit TP/SL, remove the ${name} and save, then set it again.`;
+};
 const OPEN_MODE_CHANGED_REASON =
   "Opening accounts changed while this page was open. Reload the page and try again.";
 const OPEN_MODE_RETRY_REASON =
@@ -331,16 +328,8 @@ const keySetOf = (view: Pick<View, "orderKeys">): string =>
   view.orderKeys.map((key) => key.toBase58()).join(",");
 
 /** An order that was not placed, with its reason; what the attempt carried (its tag, say) is kept. */
-const orderRefusedWith = (reason: string, attempted?: PlaceOrderResult): PlaceOrderResult => ({
-  ...(attempted ?? {
-    orderId: "",
-    tag: "",
-    status: "rejected",
-    filledSize: "0",
-    remainingSize: "0",
-  }),
-  reason,
-});
+const orderRefusedWith = (reason: string, attempted?: PlaceOrderResult): PlaceOrderResult =>
+  attempted ? { ...attempted, reason } : notPlaced(reason);
 
 /** A cancel that did not go through, with its reason; what the attempt carried is kept. */
 const cancelRefusedWith = (reason: string, attempted?: CancelResult): CancelResult => ({
@@ -1120,6 +1109,18 @@ export class RollupTradingClient implements TradingClient {
 
   private bindings(session: RollupSession): Map<string, MarketBinding> {
     return bindMarkets(session, this.options.marketSettingsLookup);
+  }
+
+  /** `market` as the session's chain binds it; a market it does not bind is an error. */
+  private boundMarket(session: RollupSession, market: string): MarketBinding {
+    const binding = this.bindings(session).get(market);
+    if (!binding) throw new Error(`${market} was not found on chain`);
+    return binding;
+  }
+
+  /** When a keyed call sent now can no longer run, on this device's clock. */
+  private expiresAtMs(): number {
+    return this.now() + DEFAULT_EXPIRY_SECONDS * 1000;
   }
 
   /** Whether the owner's view exists, as the session's reader sees it: absent only on the SDK's own "not readable" answer. */
@@ -1951,8 +1952,7 @@ export class RollupTradingClient implements TradingClient {
     session: RollupSession,
     order: NewOrderInput,
   ): Promise<KeyedAttempt<PlaceOrderResult>> {
-    const binding = this.bindings(session).get(order.market);
-    if (!binding) throw new Error(`${order.market} was not found on chain`);
+    const binding = this.boundMarket(session, order.market);
     const price = priceToChainAtoms(binding.units, order.price);
     const size = this.sizeToSend(session, binding, order, price);
     // The session picked for this send may be a newer one than the form
@@ -1965,7 +1965,7 @@ export class RollupTradingClient implements TradingClient {
     const secret = randomSecret();
     const offsetSeconds = (await this.clockOffsetSeconds(session)) ?? 0;
     const expiry = expiryFor(order.goodFor, Math.floor(this.now() / 1000) + offsetSeconds);
-    const expiresAtMs = this.now() + DEFAULT_EXPIRY_SECONDS * 1000;
+    const expiresAtMs = this.expiresAtMs();
     const chain = session.limits?.get(binding.numericId);
     const refusalContext = {
       maxPriceAgeSeconds: session.maxPriceAgeSeconds?.get(binding.numericId),
@@ -2115,9 +2115,8 @@ export class RollupTradingClient implements TradingClient {
     orderId: string,
   ): Promise<CancelResult> {
     return this.keyedPath(wallet, cancelRefusedWith, async (session, send) => {
-      const binding = this.bindings(session).get(market);
-      if (!binding) throw new Error(`${market} was not found on chain`);
-      const expiresAtMs = this.now() + DEFAULT_EXPIRY_SECONDS * 1000;
+      const binding = this.boundMarket(session, market);
+      const expiresAtMs = this.expiresAtMs();
       const attempt = await send((live) =>
         cancelAttempt(live, expiresAtMs, () =>
           live.client.cancelOrder(binding.numericId, BigInt(orderId), DEFAULT_EXPIRY_SECONDS),
@@ -2142,9 +2141,8 @@ export class RollupTradingClient implements TradingClient {
 
   async cancelAllInMarket(wallet: WalletIdentity, market: string): Promise<CancelResult> {
     return this.keyedPath(wallet, cancelRefusedWith, async (session, send) => {
-      const binding = this.bindings(session).get(market);
-      if (!binding) throw new Error(`${market} was not found on chain`);
-      const expiresAtMs = this.now() + DEFAULT_EXPIRY_SECONDS * 1000;
+      const binding = this.boundMarket(session, market);
+      const expiresAtMs = this.expiresAtMs();
       const attempt = await send((live) =>
         cancelAttempt(live, expiresAtMs, () =>
           live.client.cancelAll(binding.numericId, DEFAULT_EXPIRY_SECONDS),
@@ -2178,8 +2176,7 @@ export class RollupTradingClient implements TradingClient {
       if (unavailable || !session.client.setTrigger) {
         return unavailable ?? refusedTrigger(TRIGGERS_NOT_LIVE_REASON);
       }
-      const binding = this.bindings(session).get(market);
-      if (!binding) throw new Error(`${market} was not found on chain`);
+      const binding = this.boundMarket(session, market);
       let triggerPrice: bigint;
       let worstPrice: bigint;
       let size: bigint;
@@ -2193,7 +2190,7 @@ export class RollupTradingClient implements TradingClient {
         );
       }
       const secret = randomSecret();
-      const expiresAtMs = this.now() + DEFAULT_EXPIRY_SECONDS * 1000;
+      const expiresAtMs = this.expiresAtMs();
       // On the next layout the exits are read first: an edit replaces the
       // position's own exit of this kind in place, by the id the list shows,
       // and the others of this kind go once the edit holds.
@@ -2316,7 +2313,7 @@ export class RollupTradingClient implements TradingClient {
     let live = session;
     const removed = new Set<bigint>();
     for (const [index, handle] of handles.entries()) {
-      const expiresAtMs = this.now() + DEFAULT_EXPIRY_SECONDS * 1000;
+      const expiresAtMs = this.expiresAtMs();
       const attempt = await this.sendKeyed(wallet, live, refusedTrigger, (current) =>
         this.sendTrigger(
           current,
@@ -2364,10 +2361,9 @@ export class RollupTradingClient implements TradingClient {
       if (unavailable || !session.client.cancelTrigger) {
         return unavailable ?? refusedTrigger(TRIGGERS_NOT_LIVE_REASON);
       }
-      const binding = this.bindings(session).get(market);
-      if (!binding) throw new Error(`${market} was not found on chain`);
+      const binding = this.boundMarket(session, market);
       if (session.next) return this.removeListedExits(wallet, session, send, binding, kind);
-      const expiresAtMs = this.now() + DEFAULT_EXPIRY_SECONDS * 1000;
+      const expiresAtMs = this.expiresAtMs();
       const attempt = await send((live) =>
         this.sendTrigger(
           live,
@@ -2411,7 +2407,7 @@ export class RollupTradingClient implements TradingClient {
     this.exitsChangedHere(session, binding, false);
     const cancelExits = session.client.cancelExits;
     if (cancelExits && ofKind.length === listed.length) {
-      const expiresAtMs = this.now() + DEFAULT_EXPIRY_SECONDS * 1000;
+      const expiresAtMs = this.expiresAtMs();
       const attempt = await send((live) =>
         this.sendTrigger(
           live,
@@ -2549,8 +2545,7 @@ export class RollupTradingClient implements TradingClient {
   ): Promise<MarginCallResult> {
     return this.keyedPath(wallet, marginRefused, async (_session, send) => {
       const attempt = await send(async (live) => {
-        const binding = this.bindings(live).get(market);
-        if (!binding) throw new Error(`${market} was not found on chain`);
+        const binding = this.boundMarket(live, market);
         const { next } = live;
         const allowed = next && (!isolates || gateOpen(next.gates, NEXT_GATE.isolatedMargin));
         const sending = allowed
@@ -2643,7 +2638,7 @@ export class RollupTradingClient implements TradingClient {
       const spot = [...this.bindings(session).values()].find((binding) => !binding.isPerp);
       const quoteIndex = spot ? session.tokenIndexBySymbol.get(spot.quoteTokenSymbol) : undefined;
       if (!spot || quoteIndex === undefined) return withReason("No spot market to transfer into.");
-      const expiresAtMs = this.now() + DEFAULT_EXPIRY_SECONDS * 1000;
+      const expiresAtMs = this.expiresAtMs();
       const attempt = await send(async (live): Promise<KeyedAttempt<TransferResult>> => {
         try {
           const result = await live.client.transferBetweenBalances(
@@ -2709,8 +2704,7 @@ export class RollupTradingClient implements TradingClient {
    */
   async checkPrivacy(wallet: WalletIdentity, market: string): Promise<PrivacyCheck> {
     return this.withSession(wallet, async (session) => {
-      const binding = this.bindings(session).get(market);
-      if (!binding) throw new Error(`${market} was not found on chain`);
+      const binding = this.boundMarket(session, market);
       const addresses = programAddresses(new PublicKey(session.deployment.programId));
       const anonymous = connectionTo(
         session.deployment.rollupRpcUrl,
@@ -2910,9 +2904,9 @@ export class RollupTradingClient implements TradingClient {
     if (!watch || !gone) return;
     const { baseBefore } = gone;
     const sameSide = base === 0n || base > 0n === baseBefore > 0n;
-    if (baseBefore === 0n || !sameSide || absBigint(base) >= absBigint(baseBefore)) return;
+    if (baseBefore === 0n || !sameSide || abs(base) >= abs(baseBefore)) return;
     delete watch.gone;
-    const closedLots = absBigint(baseBefore) - absBigint(base);
+    const closedLots = abs(baseBefore) - abs(base);
     const fits = gone.exits.filter((exit) =>
       exit.lots === null
         ? base === 0n
@@ -2952,11 +2946,8 @@ export class RollupTradingClient implements TradingClient {
 
   /** The market's mark in chain atoms while it is fresh, else null. */
   private freshMarkAtoms(binding: MarketBinding): bigint | null {
-    const settings = this.options.marketSettingsLookup(binding.marketId);
-    const price = settings?.markPrice;
-    if (price == null || isStale(settings?.markPriceUpdatedAtMs, this.now(), STALE_MARK_MS)) {
-      return null;
-    }
+    const price = freshMarkOf(this.options.marketSettingsLookup(binding.marketId), this.now());
+    if (price === null) return null;
     try {
       return priceToChainAtoms(binding.units, price);
     } catch {
@@ -3054,10 +3045,7 @@ export class RollupTradingClient implements TradingClient {
         continue;
       }
       const settings = this.options.marketSettingsLookup(binding.marketId);
-      const freshMark =
-        settings?.markPrice != null && !isStale(settings.markPriceUpdatedAtMs, now, STALE_MARK_MS)
-          ? settings.markPrice
-          : null;
+      const freshMark = freshMarkOf(settings, now);
       if (
         hasExposure &&
         !isolated &&
@@ -3080,19 +3068,15 @@ export class RollupTradingClient implements TradingClient {
         isolated,
       });
       if (slot.base === 0n) continue;
-      const entryPrice =
-        slot.base === 0n
-          ? "0"
-          : chainAtomsToPrice(
-              binding.units,
-              absBigint(slot.quote) / absBigint(slot.base),
-              binding.priceDecimals,
-            );
       positions[binding.marketId] = {
         market: binding.marketId,
         size: lotsToSize(binding.units, slot.base, binding.sizeDecimals),
         sizeDecimals: binding.sizeDecimals,
-        entryPrice,
+        entryPrice: chainAtomsToPrice(
+          binding.units,
+          abs(slot.quote) / abs(slot.base),
+          binding.priceDecimals,
+        ),
         quote: quoteAtomsToAmount(slot.quote),
         maintenanceMarginBps: session.maintenanceMarginBps?.get(binding.numericId),
       };
@@ -3133,11 +3117,11 @@ export class RollupTradingClient implements TradingClient {
         : {}),
     };
 
-    const openOrders = this.restingOrders(session.owner.publicKey.toBase58(), view, bindings);
-    const triggers = this.triggersOf(session.owner.publicKey.toBase58(), view, bindings, positions);
+    const openOrders = this.restingOrders(address, view, bindings);
+    const triggers = this.triggersOf(address, view, bindings, positions);
 
     return {
-      trader: session.owner.publicKey.toBase58(),
+      trader: address,
       equity: margin.kind === "known" ? quoteAtomsToAmount(margin.equity) : null,
       balances,
       collateral,
@@ -3263,8 +3247,6 @@ function transferRefused(refusal: number, toSpot: boolean): TransferResult {
   };
 }
 
-type SettledTrigger = Exclude<TriggerResult, { kind: "pending" }>;
-
 /** `result` once it settles into what `then` makes of it; at once when it already has. */
 function thenTrigger(
   result: TriggerResult,
@@ -3278,10 +3260,6 @@ function thenTrigger(
       settled: result.pending.settled.then((next) => thenTrigger(next, then)),
     },
   };
-}
-
-async function settledTrigger(result: TriggerResult): Promise<SettledTrigger> {
-  return result.kind === "pending" ? settledTrigger(await result.pending.settled) : result;
 }
 
 /**
@@ -3359,6 +3337,14 @@ function expiryFor(
   return BigInt(rollupNowSeconds) + GOOD_FOR_SECONDS[goodFor];
 }
 
+/** A market's mark while it is fresh at `now`, else null. */
+function freshMarkOf(settings: ReturnType<MarketSettingsLookup>, now: number): string | null {
+  const price = settings?.markPrice;
+  return price != null && !isStale(settings?.markPriceUpdatedAtMs, now, STALE_MARK_MS)
+    ? price
+    : null;
+}
+
 function spotAssetsOf(deployment: PublicDeployment): Record<string, SpotAssets> {
   const assets: Record<string, SpotAssets> = {};
   for (const market of deployment.markets) {
@@ -3366,10 +3352,6 @@ function spotAssetsOf(deployment: PublicDeployment): Record<string, SpotAssets> 
     assets[market.symbol] = { base: market.baseToken.symbol, quote: market.quoteToken.symbol };
   }
   return assets;
-}
-
-function absBigint(value: bigint): bigint {
-  return value < 0n ? -value : value;
 }
 
 function atomsToAmount(atoms: bigint, decimals: number): string {

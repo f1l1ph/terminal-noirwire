@@ -105,19 +105,6 @@ export function describeNextLayoutError(number: number): string | null {
   return SENTENCES[number] ?? null;
 }
 
-/**
- * When profit stops waiting: `profitWaitSeconds` after the latest time a perp
- * market was found unsettled. Null while no market has such a time.
- */
-export function profitFreesAtMs(
-  settledAt: readonly bigint[],
-  profitWaitSeconds: number,
-): number | null {
-  const latest = settledAt.reduce((most, at) => (at > most ? at : most), 0n);
-  if (latest <= 0n) return null;
-  return (Number(latest) + profitWaitSeconds) * 1000;
-}
-
 /** The refusal of a withdrawal that would take out profit while it waits, with when it frees up where that is known and still ahead. */
 export function profitWaitingText(freesAtMs: number | null, now: number): string {
   const lead =

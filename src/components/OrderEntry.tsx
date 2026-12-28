@@ -39,7 +39,7 @@ import {
 } from "@/lib/trading/uiRules";
 import { fromFixedPoint, parseFixed, toFixedPoint, withoutSign } from "@/lib/trading/decimal";
 import { marketOrderBound } from "@/lib/trading/marketBound";
-import { displayOrderCost, estimateOrderCost, impliedInitialMarginBps } from "@/lib/trading/risk";
+import { displayOrderCost, estimateOrderCost, orderMarginBps } from "@/lib/trading/risk";
 import {
   orderFunds,
   keptSettingsBlock,
@@ -755,7 +755,7 @@ export function OrderEntry({
         room: topUpRoom,
         funds,
         leverage: effectiveLeverage,
-        imBps: limits?.imBps ?? impliedInitialMarginBps(market.maxLeverage) ?? 10_000,
+        imBps: orderMarginBps(limits?.imBps, market.maxLeverage),
       })
     : null;
   const coveringTopUp = topUp?.covers ? topUp : null;

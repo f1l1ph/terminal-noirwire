@@ -2,6 +2,7 @@ import {
   abs,
   ceilDiv,
   ceilToTick,
+  CENT,
   FIXED_POINT_SCALE,
   floorToTick,
   fromFixedPoint,
@@ -10,7 +11,6 @@ import {
 import type { MarketFundingState } from "./marginAdapter";
 
 const PPM = 1_000_000n;
-const CENT = FIXED_POINT_SCALE / 100n;
 
 export const FUNDING_CLOSED_NOTE =
   "This market is closed. Funding is paused, and only orders that reduce a position are accepted.";

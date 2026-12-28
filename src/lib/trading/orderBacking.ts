@@ -1,10 +1,9 @@
-import { ceilDiv, FIXED_POINT_SCALE, fromFixedPoint, parseFixed, toFixedPoint } from "./decimal";
-import { isolatedEquity } from "./marginMode";
+import { FIXED_POINT_SCALE, fromFixedPoint, parseFixed, toFixedPoint } from "./decimal";
+import { initialMarginRequirement, isolatedEquity } from "./marginMode";
 import type { PositionMargin } from "./positionRisk";
-import { impliedInitialMarginBps } from "./risk";
+import { orderMarginBps } from "./risk";
 import { worstCaseLots, type MarketExposure } from "./sizing";
 
-const BPS = 10_000n;
 const QUOTE_ATOM = FIXED_POINT_SCALE / 1_000_000n;
 
 /** Where an order's margin and fee come from: the account's shared collateral, or an isolated market's own margin. */
@@ -58,9 +57,8 @@ export function orderBacking(params: {
     toFixedPoint(exposure.openAsks ?? "0"),
   );
   if (worstCase > 0n && params.mark === null) return UNKNOWN_OWN_MARGIN;
-  const marginBps = BigInt(params.imBps ?? impliedInitialMarginBps(params.maxLeverage) ?? 10_000);
-  const held = ceilDiv(worstCase * (params.mark ?? 0n) * marginBps, FIXED_POINT_SCALE * BPS);
-  const free = equity - held;
+  const marginBps = orderMarginBps(params.imBps, params.maxLeverage);
+  const free = equity - initialMarginRequirement(worstCase, params.mark ?? 0n, marginBps);
   const atoms = free > 0n ? (free / QUOTE_ATOM) * QUOTE_ATOM : 0n;
   return { source: "ownMargin", available: fromFixedPoint(atoms, 6), unknown: false };
 }

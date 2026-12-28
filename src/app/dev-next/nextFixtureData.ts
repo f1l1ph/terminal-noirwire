@@ -19,21 +19,7 @@ import type {
   Position,
 } from "@/lib/trading/types";
 
-export type NextScenario =
-  | "closed"
-  | "isolated"
-  | "besideIsolated"
-  | "exits"
-  | "edit"
-  | "moving"
-  | "upgraded"
-  | "empty"
-  | "refusals"
-  | "ticket"
-  | "fillLimit"
-  | "windingDown";
-
-export const NEXT_SCENARIOS: readonly NextScenario[] = [
+export const NEXT_SCENARIOS = [
   "closed",
   "isolated",
   "besideIsolated",
@@ -46,7 +32,9 @@ export const NEXT_SCENARIOS: readonly NextScenario[] = [
   "ticket",
   "fillLimit",
   "windingDown",
-];
+] as const;
+
+export type NextScenario = (typeof NEXT_SCENARIOS)[number];
 
 /** Saturday 2026-12-26, 14:00 UTC: crypto trades, stocks, the index and the metals are shut for the weekend. */
 export const NOW = Date.UTC(2026, 11, 26, 14, 0);
@@ -424,6 +412,24 @@ export const FILL_LIMIT_TICKET: TicketSize = {
   limitPrice: null,
 };
 
+/** One SOL position with exits, held in cross margin. */
+const SOL_EXITS: ScenarioData = {
+  selected: "NSOL-PERP",
+  positions: [SOL_WITH_EXITS],
+  collateral: funded("2400.00", "1860.00"),
+  marginStates: { "NSOL-PERP": crossHolding(true) },
+  isolated: {},
+};
+
+/** No position anywhere, `total` of collateral all free, SOL on the ticket. */
+const flatOnSol = (total: string): ScenarioData => ({
+  selected: "NSOL-PERP",
+  positions: [],
+  collateral: funded(total, total),
+  marginStates: {},
+  isolated: {},
+});
+
 const SCENARIOS: Record<NextScenario, ScenarioData> = {
   closed: {
     selected: "NNVDA-PERP",
@@ -459,26 +465,10 @@ const SCENARIOS: Record<NextScenario, ScenarioData> = {
       "NETH-PERP": isolatedOf(ETH_ISOLATED, "900"),
     },
   },
-  exits: {
-    selected: "NSOL-PERP",
-    positions: [SOL_WITH_EXITS],
-    collateral: funded("2400.00", "1860.00"),
-    marginStates: { "NSOL-PERP": crossHolding(true) },
-    isolated: {},
-  },
-  edit: {
-    selected: "NSOL-PERP",
-    positions: [SOL_WITH_EXITS],
-    collateral: funded("2400.00", "1860.00"),
-    marginStates: { "NSOL-PERP": crossHolding(true) },
-    isolated: {},
-  },
+  exits: SOL_EXITS,
+  edit: SOL_EXITS,
   moving: {
-    selected: "NSOL-PERP",
-    positions: [SOL_WITH_EXITS],
-    collateral: funded("2400.00", "1860.00"),
-    marginStates: { "NSOL-PERP": crossHolding(true) },
-    isolated: {},
+    ...SOL_EXITS,
     openOrders: [
       {
         orderId: "41",
@@ -501,36 +491,10 @@ const SCENARIOS: Record<NextScenario, ScenarioData> = {
     marginStates: { "NSOL-PERP": crossHolding(true), "NNVDA-PERP": crossHolding(true) },
     isolated: {},
   },
-  empty: {
-    selected: "NSOL-PERP",
-    positions: [],
-    collateral: funded("0", "0"),
-    marginStates: {},
-    isolated: {},
-  },
-  refusals: {
-    selected: "NSOL-PERP",
-    positions: [],
-    collateral: funded("500.00", "500.00"),
-    marginStates: {},
-    isolated: {},
-  },
-  ticket: {
-    selected: "NSOL-PERP",
-    positions: [],
-    collateral: funded("2400.00", "2400.00"),
-    marginStates: {},
-    isolated: {},
-  },
-  fillLimit: {
-    selected: "NSOL-PERP",
-    positions: [],
-    collateral: funded("2400.00", "2400.00"),
-    marginStates: {},
-    isolated: {},
-    priceCurve: TEN_DEEP,
-    placed: ENDED_AT_FILL_LIMIT,
-  },
+  empty: flatOnSol("0"),
+  refusals: flatOnSol("500.00"),
+  ticket: flatOnSol("2400.00"),
+  fillLimit: { ...flatOnSol("2400.00"), priceCurve: TEN_DEEP, placed: ENDED_AT_FILL_LIMIT },
   windingDown: {
     selected: "NHYPE-PERP",
     positions: [HYPE_LONG, BTC_SMALL],

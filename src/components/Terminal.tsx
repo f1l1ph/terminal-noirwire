@@ -292,56 +292,42 @@ export function Terminal() {
     descriptor: OrderDescriptor,
     baseSteps: RailStep[],
   ): OrderSession {
+    const settled = (
+      steps: RailStep[],
+      trackedOrderId: string | null,
+      trackedTag: string | null,
+    ): OrderSession => ({
+      market: descriptor.market,
+      descriptor,
+      baseSteps: steps,
+      trackedOrderId,
+      trackedTag,
+      pendingPlace: null,
+    });
     if (result.status === "rejected") {
-      return {
-        market: descriptor.market,
-        descriptor,
-        baseSteps: appendStep(baseSteps, "rejected", Date.now(), rejectionDetail(result.reason)),
-        trackedOrderId: null,
-        trackedTag: null,
-        pendingPlace: null,
-      };
+      const reason = rejectionDetail(result.reason);
+      return settled(appendStep(baseSteps, "rejected", Date.now(), reason), null, null);
     }
     const confirmedSteps = appendStep(baseSteps, "confirmed", Date.now());
     const partial = partialFillStep(result);
     if (partial) {
-      return {
-        market: descriptor.market,
-        descriptor,
-        baseSteps: appendStep(confirmedSteps, partial.type, Date.now(), partial.detail),
-        trackedOrderId: null,
-        trackedTag: result.tag,
-        pendingPlace: null,
-      };
+      const steps = appendStep(confirmedSteps, partial.type, Date.now(), partial.detail);
+      return settled(steps, null, result.tag);
     }
     if (result.status === "cancelled") {
-      return {
-        market: descriptor.market,
-        descriptor,
-        baseSteps: appendStep(
-          confirmedSteps,
-          "cancelled",
-          Date.now(),
-          result.reason ?? "Nothing filled. The order did not match and was cancelled.",
-        ),
-        trackedOrderId: null,
-        trackedTag: null,
-        pendingPlace: null,
-      };
+      const steps = appendStep(
+        confirmedSteps,
+        "cancelled",
+        Date.now(),
+        result.reason ?? "Nothing filled. The order did not match and was cancelled.",
+      );
+      return settled(steps, null, null);
     }
-    return {
-      market: descriptor.market,
-      descriptor,
-      // The venue's own result already says the order filled; the rail does
-      // not wait for the public tape to say it again.
-      baseSteps:
-        result.status === "filled"
-          ? appendStep(confirmedSteps, "filled", Date.now())
-          : confirmedSteps,
-      trackedOrderId: result.orderId,
-      trackedTag: result.tag,
-      pendingPlace: null,
-    };
+    // The venue's own result already says the order filled; the rail does
+    // not wait for the public tape to say it again.
+    const filled = result.status === "filled";
+    const steps = filled ? appendStep(confirmedSteps, "filled", Date.now()) : confirmedSteps;
+    return settled(steps, result.orderId, result.tag);
   }
 
   function handleOrderPlaced(outcome: PlacedOrderOutcome, descriptor: OrderDescriptor): void {

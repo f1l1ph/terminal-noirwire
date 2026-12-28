@@ -65,14 +65,25 @@ export const KEYS_REBUILD_FAILED_REASON =
 export const POSITION_ALREADY_REDUCED_REASON =
   "Your position was already closed or reduced, possibly by liquidation, so this order did not run. Check your positions and balance.";
 
-export const UNCONFIRMED_PLACE_RESULT: PlaceOrderResult = {
-  orderId: "",
-  tag: "",
-  status: "rejected",
-  filledSize: "0",
-  remainingSize: "0",
-  reason: UNCONFIRMED_OUTCOME_REASON,
-};
+/** An order that did not run, with the sentence saying why. */
+export function notPlaced(reason: string): PlaceOrderResult {
+  return { orderId: "", tag: "", status: "rejected", filledSize: "0", remainingSize: "0", reason };
+}
+
+/** An order that may still run, so it is not sent again: `pending` settles into what it did. */
+function stillChecking(pending: NonNullable<PlaceOrderResult["pending"]>): PlaceOrderResult {
+  return {
+    orderId: "",
+    tag: "",
+    status: "open",
+    filledSize: "0",
+    remainingSize: "0",
+    reason: "Checking with the venue. Do not resend yet.",
+    pending,
+  };
+}
+
+export const UNCONFIRMED_PLACE_RESULT = notPlaced(UNCONFIRMED_OUTCOME_REASON);
 
 /** A failed transaction's refusal, or one written to the result ring, carrying the program's number; null for anything else. */
 export function refusalNumberOf(error: unknown): number | null {
@@ -114,21 +125,13 @@ export function placedToResult(
 ): PlaceOrderResult {
   if (placed.outcome === "unknown") {
     const unknownAtMs = Date.now();
-    return {
-      orderId: "",
-      tag: "",
-      status: "open",
-      filledSize: "0",
-      remainingSize: "0",
-      reason: "Checking with the venue. Do not resend yet.",
-      sentAtMs: placed.sentAt,
-      pending: {
-        expiresAtMs: expiresAtMs ?? Date.now(),
-        settled: placed.settled
-          .then((settled) => settledToResult(settled, units, sizeDecimals, market, unknownAtMs))
-          .catch(() => UNCONFIRMED_PLACE_RESULT),
-      },
-    };
+    const checking = stillChecking({
+      expiresAtMs: expiresAtMs ?? Date.now(),
+      settled: placed.settled
+        .then((settled) => settledToResult(settled, units, sizeDecimals, market, unknownAtMs))
+        .catch(() => UNCONFIRMED_PLACE_RESULT),
+    });
+    return { ...checking, sentAtMs: placed.sentAt };
   }
   return settledToResult(placed, units, sizeDecimals, market);
 }
@@ -146,15 +149,7 @@ function settledToResult(
   unknownAtMs?: number,
 ): PlaceOrderResult {
   if (settled.outcome === "expired") {
-    return {
-      orderId: "",
-      tag: "",
-      status: "rejected",
-      filledSize: "0",
-      remainingSize: "0",
-      reason: EXPIRED_NOT_PLACED_REASON,
-      sentAtMs: settled.sentAt,
-    };
+    return { ...notPlaced(EXPIRED_NOT_PLACED_REASON), sentAtMs: settled.sentAt };
   }
   return ranToResult(settled.result, settled, units, sizeDecimals, market, unknownAtMs);
 }
@@ -225,49 +220,16 @@ export function thrownToResult(
   error: unknown,
   market: RefusalContext = {},
 ): PlaceOrderResult | null {
-  if (error instanceof OrderInvalid) {
-    return {
-      orderId: "",
-      tag: "",
-      status: "rejected",
-      filledSize: "0",
-      remainingSize: "0",
-      reason: describeOrderInvalid(error.reason),
-    };
-  }
+  if (error instanceof OrderInvalid) return notPlaced(describeOrderInvalid(error.reason));
   if (error instanceof TransactionFailed) {
-    return {
-      orderId: "",
-      tag: "",
-      status: "rejected",
-      filledSize: "0",
-      remainingSize: "0",
-      reason:
-        error.code === null
-          ? "Refused by the venue. No fill occurred."
-          : (describeTransactionError(error.code, market) ?? ORDER_REFUSED_REASON),
-    };
+    return notPlaced(
+      error.code === null
+        ? "Refused by the venue. No fill occurred."
+        : (describeTransactionError(error.code, market) ?? ORDER_REFUSED_REASON),
+    );
   }
-  if (isAllKeysBusy(error)) {
-    return {
-      orderId: "",
-      tag: "",
-      status: "rejected",
-      filledSize: "0",
-      remainingSize: "0",
-      reason: ALL_SLOTS_BUSY_REASON,
-    };
-  }
-  if (isKeysRecovering(error)) {
-    return {
-      orderId: "",
-      tag: "",
-      status: "rejected",
-      filledSize: "0",
-      remainingSize: "0",
-      reason: keysRecoveringText(error.readyAtMs, Date.now()),
-    };
-  }
+  if (isAllKeysBusy(error)) return notPlaced(ALL_SLOTS_BUSY_REASON);
+  if (isKeysRecovering(error)) return notPlaced(keysRecoveringText(error.readyAtMs, Date.now()));
   return null;
 }
 
@@ -287,32 +249,16 @@ export function placeUnknownToResult(
 ): PlaceOrderResult | null {
   if (!(error instanceof OutcomeUnknown)) return null;
   const unknownAtMs = Date.now();
-  return {
-    orderId: "",
-    tag: "",
-    status: "open",
-    filledSize: "0",
-    remainingSize: "0",
-    reason: "Checking with the venue. Do not resend yet.",
-    pending: {
-      expiresAtMs,
-      settled: error.settled
-        .then((result): PlaceOrderResult => {
-          if (!result) {
-            return {
-              orderId: "",
-              tag: "",
-              status: "rejected",
-              filledSize: "0",
-              remainingSize: "0",
-              reason: EXPIRED_NOT_PLACED_REASON,
-            };
-          }
-          return ranToResult(result, result, units, sizeDecimals, market, unknownAtMs);
-        })
-        .catch(() => UNCONFIRMED_PLACE_RESULT),
-    },
-  };
+  return stillChecking({
+    expiresAtMs,
+    settled: error.settled
+      .then((result) =>
+        result
+          ? ranToResult(result, result, units, sizeDecimals, market, unknownAtMs)
+          : notPlaced(EXPIRED_NOT_PLACED_REASON),
+      )
+      .catch(() => UNCONFIRMED_PLACE_RESULT),
+  });
 }
 
 function describeOrderInvalid(

@@ -3,6 +3,7 @@ import {
   abs,
   ceilDiv,
   ceilToTick,
+  CENT,
   FIXED_POINT_SCALE,
   floorDiv,
   floorToTick,
@@ -12,8 +13,6 @@ import {
 import { roomLevel, type LiquidationMove, type RoomLevel } from "./liquidationRoom";
 import type { IsolatedPositionState, MarginMode, MarketMarginState } from "./marginAdapter";
 import { worstCaseLots, type MarketExposure } from "./sizing";
-
-const CENT = FIXED_POINT_SCALE / 100n;
 
 export const MODE_LABEL: Record<MarginMode, string> = { cross: "Cross", isolated: "Isolated" };
 

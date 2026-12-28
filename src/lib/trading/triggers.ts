@@ -9,7 +9,7 @@ import {
 } from "./decimal";
 import { DEFAULT_SLIPPAGE_BPS } from "./marketBound";
 import type { LocalTrigger, LocalTriggers } from "./triggerStore";
-import type { TriggerChainState, TriggerKind } from "./types";
+import type { TriggerChainState, TriggerKind, TriggerResult } from "./types";
 import { MAX_LIMIT_PRICE_DEVIATION_BPS } from "./validation";
 
 /** The slippage a new trigger starts with: the same distance a market order's worst price sits from the mark by default. */
@@ -497,4 +497,11 @@ export function triggerExists(
 ): boolean {
   if (chain === null) return local !== undefined;
   return chain.state !== "gone" || local !== undefined;
+}
+
+export type SettledTrigger = Exclude<TriggerResult, { kind: "pending" }>;
+
+/** What a trigger call came to, once one still being checked has settled. */
+export async function settledTrigger(result: TriggerResult): Promise<SettledTrigger> {
+  return result.kind === "pending" ? settledTrigger(await result.pending.settled) : result;
 }

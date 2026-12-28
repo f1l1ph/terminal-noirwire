@@ -16,6 +16,7 @@ import {
   type MarketUnits,
 } from "../rollup/units";
 import { formatDecimal } from "../format";
+import { BPS_SCALE } from "./decimal";
 import type {
   ChainMarkets,
   ChainMarketState,
@@ -44,8 +45,6 @@ interface BoundMarket {
   priceDecimals: number;
 }
 
-const BPS = 10_000n;
-
 function listedStateOf(facts: ListedExitFacts): ListedExit["state"] {
   if (facts.unfillable) return "unfillable";
   if (facts.blocked) return "blockedByRestingOrders";
@@ -57,7 +56,7 @@ export function listedExitOf(facts: ListedExitFacts, market: BoundMarket): Liste
   const { trigger, worst } = facts;
   const distance = worst > trigger ? worst - trigger : trigger - worst;
   const slippage =
-    worst === 0n || trigger === 0n ? null : Number((distance * BPS + trigger / 2n) / trigger);
+    worst === 0n || trigger === 0n ? null : Number((distance * BPS_SCALE + trigger / 2n) / trigger);
   return {
     id: facts.handle.toString(),
     kind: facts.kind,

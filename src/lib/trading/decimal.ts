@@ -6,6 +6,9 @@
  */
 export const FIXED_POINT_SCALE = 1_000_000_000n;
 
+/** One cent of the quote asset, fixed-point. */
+export const CENT = FIXED_POINT_SCALE / 100n;
+
 const DECIMAL_PATTERN = /^-?\d+(\.\d+)?$/;
 
 export function toFixedPoint(decimalString: string): bigint {

@@ -3,6 +3,7 @@ import {
   bpsOfFixedPoint,
   ceilDiv,
   ceilToTick,
+  CENT,
   divFixedPoint,
   floorDiv,
   floorToTick,
@@ -16,7 +17,6 @@ import { ASSUMED_TAKER_FEE_BPS, MAINTENANCE_MARGIN_BPS, impliedInitialMarginBps 
 import type { Position, Side } from "./types";
 
 const ONE = toFixedPoint("1");
-const CENT = toFixedPoint("0.01");
 /** One quote atom (a millionth) at the fixed-point scale. */
 const ATOM = 1_000n;
 

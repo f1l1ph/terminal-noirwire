@@ -17,7 +17,12 @@ import {
 } from "@/lib/trading/triggerStore";
 import { filledExitLines, listedLocal, listedStatuses } from "@/lib/trading/listedExits";
 import type { OwnFillRecord } from "@/lib/trading/tags";
-import { describePartialFailure, positionIsLong, TRIGGER_NAME } from "@/lib/trading/triggers";
+import {
+  describePartialFailure,
+  positionIsLong,
+  settledTrigger,
+  TRIGGER_NAME,
+} from "@/lib/trading/triggers";
 import type {
   FilledExit,
   ListedExits,
@@ -96,9 +101,8 @@ const NO_STATUSES: Record<string, TriggerStatuses> = {};
 const NO_BOOK: LocalTriggerBook = {};
 const NO_LOCAL: LocalTriggers = {};
 
-async function settled(result: TriggerResult): Promise<TriggerResult> {
-  return result.kind === "pending" ? settled(await result.pending.settled) : result;
-}
+const stepKind = (step: TriggerStep): TriggerKind =>
+  step.op === "set" ? step.request.kind : step.kind;
 
 /** `book` with `market`'s entry of `kind` set to `entry`, or taken out when it is null. */
 function withEntry(
@@ -216,7 +220,7 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
         let result: TriggerResult;
         const sentAtMs = Date.now();
         try {
-          result = await settled(
+          result = await settledTrigger(
             step.op === "set"
               ? await setTrigger(market, step.request)
               : await cancelTrigger(market, step.kind),
@@ -233,7 +237,7 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
         }
         if (fromChain) {
           const shown = step.op === "set" ? { ...step.remember, setAtMs: sentAtMs, layout } : null;
-          const kind = step.op === "set" ? step.request.kind : step.kind;
+          const kind = stepKind(step);
           setPending((prev) => ({
             owner,
             entries: withEntry(prev.owner === owner ? prev.entries : {}, market, kind, shown),
@@ -254,10 +258,7 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
       }
       if (failure !== null && failedStep !== null && done.length > 0) {
         failure = describePartialFailure(
-          {
-            op: failedStep.op,
-            kind: failedStep.op === "set" ? failedStep.request.kind : failedStep.kind,
-          },
+          { op: failedStep.op, kind: stepKind(failedStep) },
           failure,
         );
         refresh(market, positions[market]?.size ?? "", true);
@@ -273,8 +274,8 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
 
   const upgraded = useCallback(
     (market: string, local: LocalTriggers) =>
-      exitsAfterUpgrade(local, stateStatuses[market] ?? null, layout),
-    [stateStatuses, layout],
+      exitsAfterUpgrade(local, fromChain ? null : (stateStatuses[market] ?? null), layout),
+    [fromChain, stateStatuses, layout],
   );
   const pendingEntries = pending.owner === owner ? pending.entries : NO_BOOK;
   const listedFor = useCallback(
@@ -303,11 +304,8 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
     [fromChain, upgraded, standing, listedFor, pendingEntries, positions],
   );
   const clearedFor = useCallback(
-    (market: string): TriggerKind[] =>
-      fromChain
-        ? exitsAfterUpgrade(entries[market] ?? NO_LOCAL, null, layout).cleared
-        : upgraded(market, entries[market] ?? NO_LOCAL).cleared,
-    [fromChain, upgraded, entries, layout],
+    (market: string): TriggerKind[] => upgraded(market, entries[market] ?? NO_LOCAL).cleared,
+    [upgraded, entries],
   );
   const forgetCleared = useCallback(
     (market: string) => {

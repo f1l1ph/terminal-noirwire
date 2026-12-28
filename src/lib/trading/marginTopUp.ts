@@ -2,17 +2,15 @@ import {
   BPS_SCALE,
   ceilDiv,
   ceilToTick,
+  CENT,
   floorToTick,
   fromFixedPoint,
   parseFixed,
-  toFixedPoint,
 } from "./decimal";
 import { UNCONFIRMED_OUTCOME_REASON } from "@/lib/rollup/outcome";
 import type { AdapterResult } from "./marginAdapter";
 import type { OrderBacking } from "./orderBacking";
 import type { OrderStatus, PlaceOrderResult } from "./types";
-
-const CENT = toFixedPoint("0.01");
 
 /**
  * The account's free funds an order on an isolated market may move into the
