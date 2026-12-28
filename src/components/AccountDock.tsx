@@ -42,6 +42,7 @@ import {
   UNAVAILABLE,
 } from "@/lib/format";
 import { isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
+import { TRIGGER_NAME } from "@/lib/trading/triggers";
 import { marketDisplayName } from "@/lib/market-data/displayName";
 import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { ASSUMED_TAKER_FEE_BPS, MAINTENANCE_MARGIN_BPS } from "@/lib/trading/risk";
@@ -862,6 +863,7 @@ function FillsTable({
               <td className="py-1.5">{marketDisplayName(fill.market)}</td>
               <td className={fill.side === "buy" ? "text-safe" : "text-danger"}>
                 {fill.side === "buy" ? "buy" : "sell"}
+                {fill.exit && <span className="text-dim"> · {TRIGGER_NAME[fill.exit]}</span>}
               </td>
               <td>{formatDecimal(fill.price, settings ? shownPriceDecimals(settings) : 2)}</td>
               <td>{formatDecimal(fill.size, settings ? sizeDecimalsOf(settings) : 4)}</td>

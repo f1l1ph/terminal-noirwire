@@ -83,8 +83,8 @@ import {
 import {
   EXIT_COVERS_NO_LOT,
   exitsOutcomeOf,
+  type CarriedExitResult,
   type OrderExit,
-  type OrderExitsOutcome,
 } from "./orderExits";
 import {
   loadHolds,
@@ -94,7 +94,14 @@ import {
   wasAccountOpened,
   type UnknownHold,
 } from "../rollup/accountMemory";
-import { trackSecret, unpinTriggerSecrets, untrackSecret } from "../rollup/secretStore";
+import {
+  pinExitSecrets,
+  releaseGoneExits,
+  trackExitSecrets,
+  trackSecret,
+  unpinTriggerSecrets,
+  untrackSecret,
+} from "../rollup/secretStore";
 import type { QuestQueue } from "../quests/queue";
 import { sharedQuestQueue } from "../quests/shared";
 import {
@@ -1685,12 +1692,15 @@ export class RollupTradingClient implements TradingClient {
     this.listedExits.set(owner, kept);
     const listing = `${owner}:${binding.numericId}`;
     this.listingExits.set(listing, (this.listingExits.get(listing) ?? 0) + 1);
+    const listedFromMs = this.now();
     try {
       const listed = await client.listExits(binding.numericId, DEFAULT_EXPIRY_SECONDS);
       session.saveKeyCheckpoint();
       if (resultRefusalNumber(listed) !== null) throw new Error("the list was refused");
       this.watchExits(session, binding, kept.get(binding.numericId), listed.exits);
       kept.set(binding.numericId, { facts: listed.exits, readAtMs: this.now() });
+      const handles = listed.exits.map((exit) => exit.handle);
+      releaseGoneExits(this.storage, owner, binding.marketId, handles, listedFromMs);
       return listed.exits;
     } catch {
       const last = kept.get(binding.numericId);
@@ -1748,33 +1758,6 @@ export class RollupTradingClient implements TradingClient {
       exits,
     );
     return { split: splitExitRows(order.exits, fit), carried: exits.slice(0, fit) };
-  }
-
-  /** What the exchange wrote for the exits an order carried. */
-  private carriedExitsOutcome(
-    split: SplitExits<OrderExit>,
-    placed: Extract<Placed, { outcome: "placed" }>,
-  ): OrderExitsOutcome {
-    const written = placed.view.results
-      .filter(
-        (entry) =>
-          entry.clientOrderId === placed.clientOrderId &&
-          entry.kind === NEXT_RESULT_KIND.setTrigger,
-      )
-      .reverse();
-    return exitsOutcomeOf(
-      split,
-      written.map((entry) => {
-        const refused = resultRefusalNumber(entry);
-        if (refused !== null) {
-          return { handle: null, refusal: describeProgramError(refused) ?? EXIT_REFUSED_REASON };
-        }
-        // A result that ran with no handle set no record: its share of what
-        // the order filled came to no whole lot.
-        const handle = exitHandleFrom(entry);
-        return { handle, refusal: handle === null ? EXIT_COVERS_NO_LOT : null };
-      }),
-    );
   }
 
   /**
@@ -1992,7 +1975,10 @@ export class RollupTradingClient implements TradingClient {
     }
     // Tracked before the send, so an order that lands after this call
     // gave up on it still has its fills recognised as this trader's own.
+    // Its exits' secrets too: each exit fires an order of its own carrying one.
     trackSecret(this.storage, wallet.address, order.market, secret);
+    const exitSecrets = exits?.carried.map((exit) => exit.secret) ?? [];
+    if (exits) trackExitSecrets(this.storage, wallet.address, order.market, exits.carried);
     this.exitsChangedHere(session, binding, true);
     // From here the order may be on the venue: it counts as sent, and the
     // market stays held, in storage too, until a result proves otherwise.
@@ -2007,7 +1993,7 @@ export class RollupTradingClient implements TradingClient {
       orderExpiresAtMs: expiry === undefined ? null : (Number(expiry) - offsetSeconds) * 1000,
     };
     if (!this.holdOrder(wallet, hold)) {
-      untrackSecret(this.storage, wallet.address, secret);
+      untrackSecret(this.storage, wallet.address, secret, ...exitSecrets);
       throw new Error("Could not record this order on this device first, so it was not sent.");
     }
     this.quests.enqueue(wallet.address, order.market, bytesToHex(secret));
@@ -2039,7 +2025,7 @@ export class RollupTradingClient implements TradingClient {
       // `OutcomeUnknown` or `TransactionFailed`. Anything else it throws
       // (a market or blockhash read, a refused signature, no connection)
       // came before the transaction left, so nothing is held for it.
-      if (!mapped) untrackSecret(this.storage, wallet.address, secret);
+      if (!mapped) untrackSecret(this.storage, wallet.address, secret, ...exitSecrets);
       refusal = refusalNumberOf(error);
       this.releaseUnknownOutcome(wallet, order.market);
       result = mapped ?? orderRefusedWith(NOT_SENT_REASON);
@@ -2047,6 +2033,7 @@ export class RollupTradingClient implements TradingClient {
       session.next?.calls.release(secret);
     }
     if (placed) {
+      let heldExits: HeldExit[] = [];
       // The order ran: failing to read its result back leaves the market held.
       try {
         result = placedToResult(
@@ -2059,15 +2046,17 @@ export class RollupTradingClient implements TradingClient {
         if (placed.outcome !== "unknown") this.emitState(session, placed.view);
         if (placed.outcome === "placed") refusal = resultRefusalNumber(placed.result);
         if (exits && placed.outcome === "placed" && result.status !== "rejected") {
-          result = {
-            ...result,
-            exits: this.carriedExitsOutcome(exits.split, placed),
-          };
+          const written = carriedExitResults(placed);
+          result = { ...result, exits: exitsOutcomeOf(exits.split, written) };
+          heldExits = heldExitsOf(exits.carried, written);
         }
       } catch {
         throw new OrderOutcomeUnknownError(hold);
       }
       this.releaseUnknownOutcome(wallet, order.market);
+      // Pinned before the exits are listed again, so a list that no longer
+      // holds one (it fired at once) releases it.
+      pinExitSecrets(this.storage, wallet.address, heldExits, this.now());
       if (placed.outcome === "placed") void this.relistExits(session, binding);
     }
     if (!result) throw new OrderOutcomeUnknownError(hold);
@@ -3352,6 +3341,41 @@ function spotAssetsOf(deployment: PublicDeployment): Record<string, SpotAssets> 
     assets[market.symbol] = { base: market.baseToken.symbol, quote: market.quoteToken.symbol };
   }
   return assets;
+}
+
+/** What the exchange wrote for each exit an order carried, in the order carried. */
+function carriedExitResults(placed: Extract<Placed, { outcome: "placed" }>): CarriedExitResult[] {
+  return placed.view.results
+    .filter(
+      (entry) =>
+        entry.clientOrderId === placed.clientOrderId && entry.kind === NEXT_RESULT_KIND.setTrigger,
+    )
+    .reverse()
+    .map((entry) => {
+      const refused = resultRefusalNumber(entry);
+      if (refused !== null) {
+        return { handle: null, refusal: describeProgramError(refused) ?? EXIT_REFUSED_REASON };
+      }
+      // A result that ran with no handle set no record: its share of what
+      // the order filled came to no whole lot.
+      const handle = exitHandleFrom(entry);
+      return { handle, refusal: handle === null ? EXIT_COVERS_NO_LOT : null };
+    });
+}
+
+/** An exit the exchange reported setting: the secret its fired order carries, and its handle. */
+type HeldExit = { secret: Uint8Array; handle: bigint };
+
+/** The exits the exchange holds of those carried; none when its results do not match them one for one. */
+function heldExitsOf(
+  carried: readonly NextExit[],
+  written: readonly CarriedExitResult[],
+): HeldExit[] {
+  if (written.length !== carried.length) return [];
+  return carried.flatMap((exit, index) => {
+    const { handle, refusal } = written[index];
+    return handle !== null && refusal === null ? [{ secret: exit.secret, handle }] : [];
+  });
 }
 
 function atomsToAmount(atoms: bigint, decimals: number): string {

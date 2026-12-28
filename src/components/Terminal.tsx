@@ -603,7 +603,7 @@ export function Terminal() {
   const balancesArray = Object.values(trading.state.balances);
   const ownFillsForMarket: OwnFillRecord[] =
     trading.client.mode === "rollup"
-      ? deriveRollupOwnFills(tape, trading.rollupSecrets)
+      ? deriveRollupOwnFills(tape, trading.rollupSecrets, trading.rollupExitKinds)
       : deriveOwnFills(tape, trading.ownTags);
   // The tape/chart's "yours" marking takes sequence numbers, not a tag or a
   // receipt: the one identifier that means the same thing in both modes.

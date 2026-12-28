@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { hexToBytes, ownerDataKeys } from "../wallet/index";
+import { ownerDataKeys } from "../wallet/index";
 import { isMainnetBuild } from "../network";
 import { userMessageLine } from "../userMessage";
 import type { PublicDeployment } from "../rollup/deployment";
@@ -9,6 +9,7 @@ import { LAYOUT_FRESH_MS, type ExchangeLayout } from "../rollup/layout";
 import type { MarginCalls } from "./chainAdapters";
 import { NOT_AVAILABLE } from "./marginAdapter";
 import { loadTrackedSecrets } from "../rollup/secretStore";
+import { NO_OWN_FILL_SECRETS, ownFillSecrets, type OwnFillSecrets } from "../rollup/ownFills";
 import { createTradingClient } from "./index";
 import { createLatestReads } from "./latestRead";
 import { createLimitsReads } from "./limitsRead";
@@ -183,7 +184,7 @@ export function useTrading(
     }));
   }, []);
   const [ownTags, setOwnTags] = useState<ReadonlySet<string>>(new Set());
-  const [rollupSecrets, setRollupSecrets] = useState<Uint8Array[]>([]);
+  const [rollupSecrets, setRollupSecrets] = useState<OwnFillSecrets>(NO_OWN_FILL_SECRETS);
   const [grantUsed, setGrantUsed] = useState(false);
   // A fact about the deployment, not the wallet: once the service says it
   // has no faucet, no wallet is offered test funds again, on this page or
@@ -235,11 +236,11 @@ export function useTrading(
     setOwnTags(new Set(ownTagsRef.current));
   }, []);
 
-  function readRollupSecrets(): Uint8Array[] {
-    if (!wallet || client.mode !== "rollup" || typeof window === "undefined") return [];
-    return loadTrackedSecrets(window.localStorage, wallet.address).map((entry) =>
-      hexToBytes(entry.secretHex),
-    );
+  function readRollupSecrets(): OwnFillSecrets {
+    if (!wallet || client.mode !== "rollup" || typeof window === "undefined") {
+      return NO_OWN_FILL_SECRETS;
+    }
+    return ownFillSecrets(loadTrackedSecrets(window.localStorage, wallet.address));
   }
 
   // Adjusting state during render (React's documented pattern for resetting
@@ -833,7 +834,9 @@ export function useTrading(
     accountLoaded: !!currentRead?.state,
     lastSyncedAtMs: effectiveLastSyncedAtMs,
     ownTags,
-    rollupSecrets,
+    rollupSecrets: rollupSecrets.secrets,
+    /** Which of `rollupSecrets` a take profit or stop loss fires with, by secret (hex). */
+    rollupExitKinds: rollupSecrets.exitKinds,
     grantUsed,
     noFaucet,
     /** Mainnet: the connected owner has no account yet and opens it through the invite list, by address or with an invite code. */

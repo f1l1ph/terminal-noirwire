@@ -8,8 +8,12 @@ export interface TrackedOrderSecret {
   placedAtMs: number;
   /** A trigger's secret: kept past the cap, because the trigger has no expiry and can fire much later. */
   pinned?: true;
-  /** Which trigger the pinned secret belongs to. */
+  /** Which trigger the secret belongs to: the order it places when it fires carries it. Kept once the pin goes, so a fill it fired still reads as that trigger. */
   trigger?: TrackedTriggerKind;
+  /** For an exit an order carried: the handle the exchange set it under, while it is pinned. */
+  handle?: string;
+  /** When the exchange was seen to hold that exit. */
+  heldAtMs?: number;
 }
 
 /** Bounds the store so it cannot grow without end; evicts oldest first (see BUILD-NOTES.md). */
@@ -80,16 +84,89 @@ export function trackSecret(
   return next;
 }
 
-/** Forgets a secret whose order was never sent, so it does not take the place of one that was. */
+/**
+ * The secrets of the exits an order carries, tracked before the order is sent
+ * as its own secret is, each named for its kind. One is pinned only once the
+ * exchange reports holding it (`pinExitSecrets`), so an exit that was never
+ * set ages out like an order's secret.
+ */
+export function trackExitSecrets(
+  storage: KeyValueStore,
+  ownerAddress: string,
+  market: string,
+  exits: readonly { kind: TrackedTriggerKind; secret: Uint8Array }[],
+): void {
+  if (exits.length === 0) return;
+  const placedAtMs = Date.now();
+  const added = exits.map((exit): TrackedOrderSecret => ({
+    market,
+    secretHex: bytesToHex(exit.secret),
+    placedAtMs,
+    trigger: exit.kind,
+  }));
+  const existing = loadTrackedSecrets(storage, ownerAddress);
+  storage.setItem(keyFor(ownerAddress), JSON.stringify(evictOldest([...existing, ...added])));
+}
+
+/** Pins the secrets of the exits the exchange reported setting, each under its handle, as held at `heldAtMs`. */
+export function pinExitSecrets(
+  storage: KeyValueStore,
+  ownerAddress: string,
+  held: readonly { secret: Uint8Array; handle: bigint }[],
+  heldAtMs: number,
+): void {
+  if (held.length === 0) return;
+  const handles = new Map(held.map((exit) => [bytesToHex(exit.secret), exit.handle.toString()]));
+  let changed = false;
+  const next = loadTrackedSecrets(storage, ownerAddress).map((entry): TrackedOrderSecret => {
+    const handle = handles.get(entry.secretHex);
+    if (handle === undefined) return entry;
+    changed = true;
+    return { ...entry, pinned: true, handle, heldAtMs };
+  });
+  if (changed) storage.setItem(keyFor(ownerAddress), JSON.stringify(next));
+}
+
+/** Forgets the secrets of an order that was never sent, so they do not take the place of one that was. */
 export function untrackSecret(
   storage: KeyValueStore,
   ownerAddress: string,
-  secret: Uint8Array,
+  ...secrets: Uint8Array[]
 ): void {
-  const secretHex = bytesToHex(secret);
+  const forgotten = new Set(secrets.map(bytesToHex));
   const existing = loadTrackedSecrets(storage, ownerAddress);
-  const next = existing.filter((entry) => entry.secretHex !== secretHex);
+  const next = existing.filter((entry) => !forgotten.has(entry.secretHex));
   if (next.length !== existing.length) storage.setItem(keyFor(ownerAddress), JSON.stringify(next));
+}
+
+/** A secret whose pin has gone: it ages out like an order's, still named for its trigger. */
+function released(entry: TrackedOrderSecret): TrackedOrderSecret {
+  return {
+    market: entry.market,
+    secretHex: entry.secretHex,
+    placedAtMs: entry.placedAtMs,
+    ...(entry.trigger ? { trigger: entry.trigger } : {}),
+  };
+}
+
+/**
+ * Releases the pins `gone` picks and moves those secrets to the newest end:
+ * a trigger that has just gone may have just fired, and its fill stays known
+ * for as long as a new order's would.
+ */
+function releasePins(
+  storage: KeyValueStore,
+  ownerAddress: string,
+  gone: (entry: TrackedOrderSecret) => boolean,
+): void {
+  const kept: TrackedOrderSecret[] = [];
+  const freed: TrackedOrderSecret[] = [];
+  for (const entry of loadTrackedSecrets(storage, ownerAddress)) {
+    if (entry.pinned && gone(entry)) freed.push(released(entry));
+    else kept.push(entry);
+  }
+  if (freed.length === 0) return;
+  storage.setItem(keyFor(ownerAddress), JSON.stringify(evictOldest([...kept, ...freed])));
 }
 
 /**
@@ -105,13 +182,34 @@ export function unpinTriggerSecrets(
   except?: Uint8Array,
 ): void {
   const keep = except ? bytesToHex(except) : null;
-  const existing = loadTrackedSecrets(storage, ownerAddress);
-  let changed = false;
-  const next = existing.map((entry): TrackedOrderSecret => {
-    if (!entry.pinned || entry.market !== market || entry.trigger !== trigger) return entry;
-    if (entry.secretHex === keep) return entry;
-    changed = true;
-    return { market: entry.market, secretHex: entry.secretHex, placedAtMs: entry.placedAtMs };
-  });
-  if (changed) storage.setItem(keyFor(ownerAddress), JSON.stringify(evictOldest(next)));
+  releasePins(
+    storage,
+    ownerAddress,
+    (entry) => entry.market === market && entry.trigger === trigger && entry.secretHex !== keep,
+  );
+}
+
+/**
+ * Releases the pins of the exits on `market` that a list of its exits, read
+ * from `listedFromMs`, no longer holds by handle. Only an exit the exchange
+ * was seen to hold before that read began counts as gone.
+ */
+export function releaseGoneExits(
+  storage: KeyValueStore,
+  ownerAddress: string,
+  market: string,
+  listed: readonly bigint[],
+  listedFromMs: number,
+): void {
+  const held = new Set(listed.map(String));
+  releasePins(
+    storage,
+    ownerAddress,
+    (entry) =>
+      entry.market === market &&
+      entry.handle !== undefined &&
+      entry.heldAtMs !== undefined &&
+      entry.heldAtMs <= listedFromMs &&
+      !held.has(entry.handle),
+  );
 }

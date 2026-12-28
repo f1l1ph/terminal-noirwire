@@ -1,5 +1,5 @@
 import type { PublicFill } from "../market-data/types";
-import type { Side } from "./types";
+import type { Side, TriggerKind } from "./types";
 
 /**
  * Recognising "yours" on the public tape, without a client-generated tag.
@@ -26,6 +26,8 @@ export interface OwnFillRecord {
   role: "taker" | "maker";
   /** This trader's own tag that matched (whichever of takerTag/makerTag was in `ownTags`), so a caller can narrow to one order's fills. */
   tag: string;
+  /** The take profit or stop loss whose order, placed when it fired, made this fill: known only where this device holds that exit's secret. */
+  exit?: TriggerKind;
 }
 
 export const opposite = (side: Side): Side => (side === "buy" ? "sell" : "buy");
