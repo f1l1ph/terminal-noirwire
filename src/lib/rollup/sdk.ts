@@ -68,7 +68,7 @@ import {
 } from "@noirwire/orderbook";
 
 import { isKeysRecovering, RECOVERING_AUTO_WAIT_MS } from "./recovering";
-import { NextAccountCalls } from "./sdkNext";
+import { exitFactsOf, NextAccountCalls, type ExitSpec, type ListedExitFacts } from "./sdkNext";
 
 export type {
   OrderKeyCall,
@@ -118,7 +118,7 @@ export function programAddresses(programId: PublicKey): Addresses {
 
 /** The layout facts an owner's account calls are built for: none on the current layout. */
 export interface NextAccountLayout {
-  /** The exchange waits out profit, so a collateral deposit names the seat's principal. */
+  /** The pool is on, so a collateral deposit names the seat's principal. */
   principal: boolean;
 }
 
@@ -360,40 +360,6 @@ type KeyedPath = (
   expirySeconds?: number,
 ) => Promise<OrderResult & Timing>;
 
-type KeyedBuild = (...call: unknown[]) => TransactionInstruction[];
-type KeyedSend = (
-  kind: unknown,
-  expirySeconds: unknown,
-  waits: unknown,
-  build: KeyedBuild,
-  now?: unknown,
-) => unknown;
-
-/**
- * Makes every order-key transaction `client` builds open with `before()`.
- * The package's client gives an order no way to ask for compute, so this
- * reaches the one place it builds every keyed transaction. False when this
- * package release has no such place, and then nothing is changed.
- */
-export function openKeyedCallsWith(
-  client: object,
-  before: () => TransactionInstruction[],
-): boolean {
-  const target = client as { keyedCall?: KeyedSend };
-  const send = target.keyedCall;
-  if (typeof send !== "function") return false;
-  target.keyedCall = (kind, expirySeconds, waits, build, now) =>
-    send.call(
-      client,
-      kind,
-      expirySeconds,
-      waits,
-      (...call: unknown[]) => [...before(), ...build(...call)],
-      now,
-    );
-  return true;
-}
-
 export class TraderClient {
   private readonly inner: SdkTraderClient;
   private readonly keys: OrderKeyManager;
@@ -407,18 +373,12 @@ export class TraderClient {
     options: {
       push?: boolean;
       instructions?: Instructions;
-      /** Instructions every order-key transaction opens with, such as a compute request. */
-      before?: () => TransactionInstruction[];
+      /** The compute every call signed with an order key asks for, the same whatever the call. Throws for a figure the package does not take. */
+      computeUnits?: number;
     } = {},
   ) {
-    const { before, ...sdkOptions } = options;
     this.keys = keys;
-    this.inner = new SdkTraderClient(connection, reader, owner, keys, programId, sdkOptions);
-    if (before && !openKeyedCallsWith(this.inner, before)) {
-      throw new Error(
-        "This package release gives orders no way to ask for compute, so they could run out of it. Nothing was sent.",
-      );
-    }
+    this.inner = new SdkTraderClient(connection, reader, owner, keys, programId, options);
   }
 
   /**
@@ -540,6 +500,30 @@ export class TraderClient {
     expirySeconds?: number,
   ): Promise<OrderResult & Timing> {
     return this.afterRecovery(() => this.inner.cancelTrigger(marketId, kind, expirySeconds));
+  }
+
+  /** The next layout's live exits of the position on `marketId`, listed into the owner's own view and read back. Throws when another call wrote over the view first. */
+  async listExits(
+    marketId: number,
+    expirySeconds?: number,
+  ): Promise<OrderResult & Timing & { exits: ListedExitFacts[] }> {
+    const listed = await this.afterRecovery(() => this.inner.listExits(marketId, expirySeconds));
+    return { ...listed, exits: listed.exits.map(exitFactsOf) };
+  }
+
+  /** Replaces the next layout's exit `handle` names with `spec`, of the same kind, in one call. May throw `OutcomeUnknown`; see `cancelOrder`. */
+  replaceExit(
+    marketId: number,
+    handle: bigint,
+    spec: ExitSpec,
+    expirySeconds?: number,
+  ): Promise<OrderResult & Timing> {
+    return this.afterRecovery(() => this.inner.replaceExit(marketId, handle, spec, expirySeconds));
+  }
+
+  /** Takes back every exit of the next layout's position on `marketId` in one call. May throw `OutcomeUnknown`; see `cancelOrder`. */
+  cancelExits(marketId: number, expirySeconds?: number): Promise<OrderResult & Timing> {
+    return this.afterRecovery(() => this.inner.cancelExits(marketId, expirySeconds));
   }
 
   /** May throw `OutcomeUnknown`; see `cancelOrder`. */

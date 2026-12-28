@@ -8,7 +8,7 @@ const WAIT_SECONDS = 3_600;
 const FREES_AT_MS = (Number(SETTLED_AT) + WAIT_SECONDS) * 1000;
 
 const LAYOUT: NextTransferLayout = {
-  pages: { riskPages: [0], poolPages: undefined, principal: true },
+  pages: { riskPages: [0], poolPages: undefined, principal: true, woundDown: [] },
   profitWaitSeconds: WAIT_SECONDS,
   settledAt: [0n, SETTLED_AT, SETTLED_AT - 50n],
 };

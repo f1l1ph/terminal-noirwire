@@ -360,6 +360,16 @@ export function describeTriggerLine(params: {
   const nextTry =
     chain.nextAttemptMs !== undefined ? `Next try ${formatTime(chain.nextAttemptMs)}.` : null;
   switch (chain.state) {
+    case "waiting":
+      return {
+        kind,
+        price,
+        setAtMs,
+        status: "Waits for its order to fill",
+        tone: "muted",
+        detail: null,
+        explain: "It starts once the order it was set with fills.",
+      };
     case "armed":
       return {
         kind,
@@ -433,13 +443,23 @@ export function describePartialFailure(
   return `${TRIGGER_NAME[step.kind]} was not ${verb}: ${body}`;
 }
 
-/** What one save will touch, in plain lines, so the shared size and slippage are never a guess. */
+const TRIGGER_PLURAL: Record<TriggerKind, string> = {
+  takeProfit: "take profits",
+  stopLoss: "stop losses",
+};
+
+/**
+ * What one save will touch, in plain lines, so the shared size and slippage
+ * are never a guess. `counts`, where the exchange lists every exit, says how
+ * many of each kind there are: a save of a kind leaves one, or none.
+ */
 export function describeSaveScope(params: {
   changes: TriggerChange[];
   exists: Record<TriggerKind, boolean>;
   local: LocalTriggers;
+  counts?: Record<TriggerKind, number>;
 }): string[] {
-  const { changes, exists, local } = params;
+  const { changes, exists, local, counts } = params;
   if (changes.length === 0) return [];
   const names = (kinds: TriggerKind[]) =>
     kinds.map((kind) => TRIGGER_NAME[kind].toLowerCase()).join(", ");
@@ -452,6 +472,15 @@ export function describeSaveScope(params: {
   const untouched = TRIGGER_KINDS.filter((kind) => !sets.includes(kind) && !cancels.includes(kind));
   const lines: string[] = [];
   if (cancels.length > 0) lines.push(`Removing: ${names(cancels)}.`);
+  if (counts) {
+    for (const kind of TRIGGER_KINDS) {
+      const count = counts[kind];
+      if (count < 2) continue;
+      if (sets.includes(kind)) lines.push(`Your ${count} ${TRIGGER_PLURAL[kind]} become this one.`);
+      if (cancels.includes(kind)) lines.push(`All ${count} ${TRIGGER_PLURAL[kind]} go.`);
+    }
+    return lines;
+  }
   const unknown = untouched.filter((kind) => exists[kind] && !local[kind]);
   for (const kind of unknown) {
     lines.push(

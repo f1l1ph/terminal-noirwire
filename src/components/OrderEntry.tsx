@@ -162,6 +162,7 @@ import {
   listedSessionUnder,
   sessionDecision,
   sessionNoticeText,
+  windDownText,
 } from "@/lib/trading/sessionOrders";
 import {
   editExitInput,
@@ -1680,6 +1681,18 @@ export function OrderEntry({
         className={`text-faint p-4 text-[13px] ${compact ? "bg-surface border-line-subtle rounded-panel border" : ""}`}
       >
         Loading market settings.
+      </div>
+    );
+  }
+
+  if (sessionState?.windDownPrice !== undefined) {
+    return (
+      <div
+        className={`p-3 ${compact ? "bg-surface border-line-subtle rounded-panel border" : "min-h-full"}`}
+      >
+        <p role="status" className="text-warning bg-surface-raised rounded-tile p-2 text-[12px]">
+          {windDownText(sessionState.windDownPrice)}
+        </p>
       </div>
     );
   }

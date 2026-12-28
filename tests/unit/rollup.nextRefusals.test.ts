@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   NEXT_PROGRAM_ERROR,
@@ -6,6 +8,7 @@ import {
   profitFreesAtMs,
 } from "@/lib/rollup/nextRefusals";
 import {
+  PROGRAM_ERROR,
   describeProgramError,
   describeTransactionError,
   describeTransferRefusal,
@@ -82,6 +85,93 @@ describe("the next layout's refusals", () => {
     expect(describeNextLayoutError(236)).toBe(
       "Isolated margin needs a free position slot, and all four of your account's slots are in use. Close a position first. Nothing was changed.",
     );
+  });
+});
+
+const PACKAGE_TYPES = path.join(import.meta.dirname, "../../node_modules/@noirwire/orderbook/dist");
+
+/** Every `.d.ts` file the package ships, by path, with its text. */
+function packageTypes(dir = PACKAGE_TYPES): Map<string, string> {
+  const files = new Map<string, string>();
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) for (const [at, text] of packageTypes(full)) files.set(at, text);
+    else if (entry.name.endsWith(".d.ts")) files.set(full, readFileSync(full, "utf8"));
+  }
+  return files;
+}
+
+/**
+ * The refusals the package's next-layout calls name in their own documentation:
+ * every name in backticks that reads like an error rather than one of the
+ * package's own types, classes or constants.
+ */
+function nextLayoutRefusalNames(): string[] {
+  const files = packageTypes();
+  const declared = new Set<string>();
+  for (const text of files.values()) {
+    for (const match of text.matchAll(
+      /\b(?:type|interface|class|enum|const|function)\s+([A-Z][A-Za-z0-9]*)/g,
+    )) {
+      declared.add(match[1]);
+    }
+  }
+  const named = new Set<string>();
+  for (const [file, text] of files) {
+    if (!file.includes(`${path.sep}v4${path.sep}`)) continue;
+    for (const match of text.matchAll(/`([A-Z][a-z][A-Za-z0-9]*)`/g)) {
+      if (!declared.has(match[1])) named.add(match[1]);
+    }
+  }
+  return [...named].sort();
+}
+
+/** The number the terminal knows a refusal by, from its name in either table; null for a name neither table has. */
+function numberByName(name: string): number | null {
+  const tables: Readonly<Record<string, number>>[] = [NEXT_PROGRAM_ERROR, PROGRAM_ERROR];
+  for (const table of tables) {
+    for (const [known, number] of Object.entries(table)) {
+      if (known.toLowerCase() === name.toLowerCase()) return number;
+    }
+  }
+  return null;
+}
+
+/** Refusals the package names that only the exchange's operators, keepers or own bots meet, never a trader's own call. */
+const OPERATORS_ONLY = new Set([
+  "FireNotAlone",
+  "HeapAuditRange",
+  "HeapCorrupt",
+  "VaultModeRefused",
+  "VaultOutOfBounds",
+  "WindDownEarly",
+  "WindDownPrice",
+  "WindDownState",
+  "WrongPriceAccount",
+]);
+
+describe("the package's next-layout refusals", () => {
+  const names = nextLayoutRefusalNames();
+
+  it("finds the refusals the package documents", () => {
+    expect(names).toContain("ExitNotFound");
+    expect(names).toContain("WindDownState");
+  });
+
+  it.each(names.filter((name) => !OPERATORS_ONLY.has(name)))(
+    "has plain words for %s, which a trader's own call can meet",
+    (name) => {
+      const number = numberByName(name);
+      expect(number, `${name} has no number in the terminal's refusal tables`).not.toBeNull();
+      const sentence = describeProgramError(number ?? -1);
+      expect(sentence, name).not.toBeNull();
+      for (const pattern of FORBIDDEN_IN_COPY) expect(sentence).not.toMatch(pattern);
+      for (const dash of DASHES) expect(sentence).not.toContain(dash);
+    },
+  );
+
+  it("lists as operators' only refusals the package still names", () => {
+    for (const name of OPERATORS_ONLY) expect(names, name).toContain(name);
   });
 });
 

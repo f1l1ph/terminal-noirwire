@@ -255,7 +255,7 @@ export function Terminal() {
   const [cancelMessage, setCancelMessage] = useState<string | null>(null);
   const [prefillRequest, setPrefillRequest] = useState<PrefillRequest | null>(null);
   const [depositRequest, setDepositRequest] = useState<DepositRequest | null>(null);
-  const syncedMakerFillsRef = useRef(new Set<string>());
+  const syncedFillsRef = useRef(new Set<string>());
 
   function appendStep(
     prev: RailStep[],
@@ -625,13 +625,11 @@ export function Terminal() {
 
   // Rollup mode: a fill a resting order receives from someone else's taker
   // order does not reach this trader's view until `sync_view` runs (see
-  // TradingClient.syncMarket). A fill this trader took needs none: the
-  // order's own instruction already wrote it.
+  // TradingClient.syncMarket), and a fill of a take profit or stop loss that
+  // fired changes the exits the exchange lists. Every own fill seen asks for
+  // one sync, which also lists the exits again where the exchange lists them.
   const { syncMarket } = trading;
-  const makerFillSequences = ownFillsForMarket
-    .filter((fill) => fill.role === "maker")
-    .map((fill) => fill.sequence)
-    .join(",");
+  const ownFillSequences = ownFillsForMarket.map((fill) => fill.sequence).join(",");
   // Either sync below is asked again, ever more slowly up to once a minute,
   // for as long as the account is open and it has not gone through.
   const tradingAway = deviceStatus(trading.orderKeys) === "elsewhere";
@@ -642,6 +640,7 @@ export function Terminal() {
     accountLoaded: trading.accountLoaded,
     positions: trading.state.positions,
     statuses: trading.state.triggers,
+    exits: trading.state.exits,
     blocked: tabGuard.elsewhere
       ? TRADING_IN_OTHER_TAB_NOTICE
       : tradingAway
@@ -691,8 +690,8 @@ export function Terminal() {
     [funMode.enabled, funMode.wizard, mood, speech, gauge],
   );
   useEffect(() => {
-    const synced = syncedMakerFillsRef.current;
-    const unsynced = makerFillSequences.split(",").filter((seq) => seq && !synced.has(seq));
+    const synced = syncedFillsRef.current;
+    const unsynced = ownFillSequences.split(",").filter((seq) => seq && !synced.has(seq));
     if (!accountOpen || unsynced.length === 0) return;
     return syncUntilDone(
       () => syncMarket(selectedMarketId),
@@ -700,7 +699,7 @@ export function Terminal() {
         for (const sequence of unsynced) synced.add(sequence);
       },
     );
-  }, [accountOpen, makerFillSequences, selectedMarketId, syncMarket]);
+  }, [accountOpen, ownFillSequences, selectedMarketId, syncMarket]);
 
   // A fill that landed while this page was closed shows only after a sync, and
   // no fill seen on the tape prompts one: sync once when the account loads.

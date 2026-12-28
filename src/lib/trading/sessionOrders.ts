@@ -28,8 +28,14 @@ export type SessionDecision =
 const UNKNOWN_NOTICE =
   "This market's hours could not be read, so an order that opens a position may be refused.";
 
+/** The one line a market being closed for good shows wherever its status is shown. */
+export function windDownText(price: string): string {
+  return `This market is being closed. Your position will be settled at ${price}.`;
+}
+
 /** The ticket's notice for a market that is closed or whose hours are unknown; null otherwise. */
 export function sessionNoticeText(state: MarketSessionState | null, now: number): string | null {
+  if (state?.windDownPrice !== undefined) return windDownText(state.windDownPrice);
   if (!state || state.state === "open") return null;
   if (state.state === "unknown") return UNKNOWN_NOTICE;
   return state.reopensAt === null
@@ -43,6 +49,7 @@ export function closedTagText(
   state: MarketSessionState | null,
   now: number,
 ): string | null {
+  if (state?.windDownPrice !== undefined) return windDownText(state.windDownPrice);
   if (state?.state === "closed") return closedBadgeText(state.reopensAt, now);
   if (state?.state === "open") return null;
   return listed.open ? null : closedBadgeText(listed.opensAtMs, now);
@@ -70,6 +77,10 @@ export function listedSessionUnder(
  */
 export function sessionDecision(input: SessionDecisionInput): SessionDecision {
   const { state } = input;
+  if (state?.windDownPrice !== undefined) {
+    const line = windDownText(state.windDownPrice);
+    return { kind: "refused", reason: line, rule: line };
+  }
   if (!state || state.state === "open") return { kind: "allowed", session: "open" };
   if (state.state === "unknown") return { kind: "allowed", session: "unknown" };
 

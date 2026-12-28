@@ -207,8 +207,31 @@ export type TriggerKind = "takeProfit" | "stopLoss";
  * `nextAttemptMs` is the rollup's clock reading, in unix milliseconds.
  */
 export interface TriggerChainState {
-  state: "armed" | "unfillable" | "blockedByRestingOrders" | "gone";
+  /** `waiting`: set with an order, it starts once that order fills. */
+  state: "waiting" | "armed" | "unfillable" | "blockedByRestingOrders" | "gone";
   nextAttemptMs?: number;
+}
+
+/** One live take profit or stop loss of a position, as the exchange listed it for its owner. */
+export interface ListedExit {
+  /** What an edit or a removal names it by. */
+  id: string;
+  kind: TriggerKind;
+  price: string;
+  /** Null: the whole position. */
+  size: string | null;
+  /** How far past its price it may fill, or null when the exchange's default applies. */
+  slippageBps: number | null;
+  /** Set with an order, covering what that order opens, rather than on the position itself. */
+  withOrder: boolean;
+  state: Exclude<TriggerChainState["state"], "gone">;
+}
+
+/** A position's exits as last listed, and when; `stale` once listing again failed, so they may no longer hold. */
+export interface ListedExits {
+  exits: ListedExit[];
+  readAtMs: number;
+  stale?: true;
 }
 
 /** A market's take profit and stop loss as the exchange reported them, and when this device read that. */
@@ -227,8 +250,6 @@ export interface TriggerRequest {
   price: string;
   worstPrice: string;
   size: string | null;
-  /** The position already shows an exit of this kind, which this one takes the place of. */
-  replaces?: boolean;
 }
 
 /** What setting or removing a trigger came to; never a bare success the caller has to guess at. */
@@ -287,8 +308,10 @@ export interface TraderState {
   marginModes?: Record<string, MarketMarginRead>;
   /** Rollup mode, where the program has margin modes: how many of the account's direct slots hold no market. An isolated market needs one. */
   freeDirectSlots?: number;
-  /** Rollup mode, where an exit is removed by a handle: how many exits this device set and still holds a handle of, by market. Exits set elsewhere are not counted. */
+  /** Rollup mode on the next layout: how many exits each position holds, as last listed, by market. */
   exitsHeld?: Record<string, number>;
+  /** Rollup mode on the next layout: each position's exits as the exchange last listed them, by market. */
+  exits?: Record<string, ListedExits>;
   /**
    * Rollup mode: the account holds no seat, so every balance is zero. This is
    * the account's normal state before its first deposit and after a withdrawal
@@ -319,6 +342,8 @@ export interface ChainMarketState {
   openInterestCap: string;
   /** When the market was last found unsettled, on this device's clock; zero for never. */
   settledAtMs: number;
+  /** The price every position on a market being closed for good is settled at, as shown; null for a market that is not being closed. */
+  windDownPrice: string | null;
 }
 
 export interface ChainMarkets {

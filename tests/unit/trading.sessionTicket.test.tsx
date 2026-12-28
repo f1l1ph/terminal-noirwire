@@ -149,6 +149,23 @@ describe("the ticket for a market the list names closed", () => {
   });
 });
 
+describe("the ticket for a market being closed for good", () => {
+  const CLOSING: SessionAdapter = {
+    session: () => ({ state: "closed", reopensAt: null, closesAt: null, windDownPrice: "21.500" }),
+  };
+  const LINE = "This market is being closed. Your position will be settled at 21.500.";
+
+  it("says so in one plain line and offers no order ticket, with or without a position", () => {
+    for (const html of [ticket(CLOSING), ticket(CLOSING, LONG)]) {
+      expect(html).toContain(LINE);
+      expect(html.split(LINE).length).toBe(2);
+      expect(html).not.toContain("<button");
+      expect(html).not.toContain("<input");
+      expect(html).not.toContain("Order type");
+    }
+  });
+});
+
 describe("the ticket when the session is unknown or open", () => {
   it("does not stop an order for an unknown state, and does not say the market is open", () => {
     const html = ticket(adapterOf("unknown"));

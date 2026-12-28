@@ -30,7 +30,6 @@ export const ownerDataKeys = {
   signInToken: (address: string) => `noirwire-terminal-rollup-token:${address}`,
   questDevice: (address: string) => `noirwire-terminal-quest-device:${address}`,
   questQueue: (address: string) => `noirwire-terminal-quest-queue:${address}`,
-  exitHandles: (address: string) => `noirwire-terminal-exit-handles:${address}`,
 };
 
 export function bytesToHex(bytes: Uint8Array): string {

@@ -202,7 +202,8 @@ export async function createMainnetTransferEnv(parts: MainnetTransferParts): Pro
   const readFresh = parts.readExchange ?? (() => readExchange(parts.rollup));
   const exchange = await readFresh();
   const readNext =
-    parts.readNextLayout ?? (() => readNextTransferLayout(parts.rollup, pins.programId));
+    parts.readNextLayout ??
+    (() => readNextTransferLayout(parts.rollup, pins.programId, parts.signer.publicKey));
   const next = exchange.layout === "next" ? await readNext() : null;
   const port: ExchangePort = {
     accountOpen: parts.accountOpen,

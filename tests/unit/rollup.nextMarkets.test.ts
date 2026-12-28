@@ -3,7 +3,9 @@ import {
   fundingOfExt,
   nextMarketOf,
   ratePerHourPpm,
+  seatHoldingOf,
   sessionOfExt,
+  windingDownToName,
   type NextMarketSource,
 } from "@/lib/rollup/nextMarkets";
 import { NEXT_SESSION } from "@/lib/rollup/sdkNext";
@@ -34,6 +36,7 @@ const ext = (over: Partial<NonNullable<NextMarketSource["ext"]>> = {}) =>
     due: 1_800_000_600n,
     rateMicroBp: 1_000_000n,
     lastFundingTime: 1_800_000_000n,
+    windDown: { price: 0n, shortLots: 0n },
     ...over,
   }) as NonNullable<NextMarketSource["ext"]>;
 
@@ -102,5 +105,50 @@ describe("a market as the next layout's accounts state it", () => {
     expect(market.settledAt).toBe(55n);
     expect(market.session).toBeNull();
     expect(market.funding).toBeNull();
+  });
+
+  it("carries the settlement price of a market being closed, and zero for any other", () => {
+    const closing = ext({ windDown: { price: 14_250n, shortLots: 3n } });
+    expect(nextMarketOf({ chain: chain(), row: null, ext: closing }).windDownPrice).toBe(14_250n);
+    expect(nextMarketOf({ chain: chain(), row: null, ext: ext() }).windDownPrice).toBe(0n);
+    expect(nextMarketOf({ chain: chain(), row: null, ext: null }).windDownPrice).toBe(0n);
+  });
+});
+
+describe("the markets being closed that a withdrawal names", () => {
+  const closing = (marketId: number, price = 100n) => ({ marketId, windDownPrice: price });
+  const markets = [closing(0, 0n), closing(1), closing(2), closing(5)];
+
+  it("lists those the seat holds a position on, in rising order", () => {
+    expect(windingDownToName(markets, { held: [5, 0, 1], unlisted: false }, true)).toEqual([1, 5]);
+  });
+
+  it("lists every market being closed while the seat keeps positions its view does not list", () => {
+    expect(windingDownToName(markets, { held: [], unlisted: true }, true)).toEqual([1, 2, 5]);
+  });
+
+  it("lists every market being closed when what the seat holds could not be read", () => {
+    expect(windingDownToName(markets, null, true)).toEqual([1, 2, 5]);
+  });
+
+  it("lists none while the exchange states no sessions, since the program then refuses one named", () => {
+    expect(windingDownToName(markets, { held: [1, 5], unlisted: true }, false)).toEqual([]);
+  });
+
+  it("lists none when no market is being closed", () => {
+    expect(windingDownToName([closing(0, 0n)], { held: [0], unlisted: true }, true)).toEqual([]);
+  });
+
+  it("reads what the seat holds from its view: each position not flat, and whether more are kept beyond it", () => {
+    const position = (marketId: number, base: bigint) => ({ marketId, base });
+    expect(
+      seatHoldingOf({
+        view: { snapshot: { seat: { positions: [position(1, 4n), position(2, 0n)] } } },
+        pooledPositions: 0,
+      }),
+    ).toEqual({ held: [1], unlisted: false });
+    expect(
+      seatHoldingOf({ view: { snapshot: { seat: { positions: [] } } }, pooledPositions: 2 }),
+    ).toEqual({ held: [], unlisted: true });
   });
 });

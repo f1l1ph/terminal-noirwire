@@ -15,8 +15,10 @@ import {
   type LocalTriggerBook,
   type LocalTriggers,
 } from "@/lib/trading/triggerStore";
-import { describePartialFailure, TRIGGER_NAME } from "@/lib/trading/triggers";
+import { listedLocal, listedStatuses } from "@/lib/trading/listedExits";
+import { describePartialFailure, positionIsLong, TRIGGER_NAME } from "@/lib/trading/triggers";
 import type {
+  ListedExits,
   Position,
   TriggerKind,
   TriggerRequest,
@@ -24,7 +26,7 @@ import type {
   TriggerStatuses,
 } from "@/lib/trading/types";
 
-/** One thing the editor asks for: set a trigger (with what this device will remember of it) or remove one. */
+/** One thing the editor asks for: set a trigger (with what this page shows of it until the exchange lists it) or remove one. */
 export type TriggerStep =
   | { op: "set"; request: TriggerRequest; remember: Omit<LocalTrigger, "setAtMs"> }
   | { op: "cancel"; kind: TriggerKind };
@@ -46,6 +48,8 @@ export interface TriggerNoticeState {
 export interface PositionTriggerControls {
   statusesFor(market: string): TriggerStatuses | null;
   localFor(market: string): LocalTriggers;
+  /** Where the exchange lists every exit to its owner: this market's exits as last listed, null before the first list. */
+  listedFor?(market: string): ListedExits | null;
   /** The exits the upgrade dropped that this terminal still knew of; each shows as not set. */
   clearedFor(market: string): TriggerKind[];
   /** Lets go of the remembered prices of this market's cleared exits, once they have been shown. */
@@ -71,9 +75,11 @@ interface Source {
   accountLoaded: boolean;
   positions: Record<string, Position>;
   statuses: Record<string, TriggerStatuses> | undefined;
+  /** Each position's exits as the exchange last listed them, where it lists them (the next layout). */
+  exits: Record<string, ListedExits> | undefined;
   /** Why changes are off right now (trading is open in another tab), or null. */
   blocked: string | null;
-  /** The exchange's layout as last read: an upgrade drops every exit. */
+  /** The exchange's layout as last read: an upgrade drops every exit, and the next layout lists them. */
   layout: ExchangeLayout;
   setTrigger: (market: string, request: TriggerRequest) => Promise<TriggerResult>;
   cancelTrigger: (market: string, kind: TriggerKind) => Promise<TriggerResult>;
@@ -88,19 +94,37 @@ async function settled(result: TriggerResult): Promise<TriggerResult> {
   return result.kind === "pending" ? settled(await result.pending.settled) : result;
 }
 
+/** `book` with `market`'s entry of `kind` set to `entry`, or taken out when it is null. */
+function withEntry(
+  book: LocalTriggerBook,
+  market: string,
+  kind: TriggerKind,
+  entry: LocalTrigger | null,
+): LocalTriggerBook {
+  const rest: LocalTriggers = { ...book[market] };
+  if (entry) rest[kind] = entry;
+  else delete rest[kind];
+  return { ...book, [market]: rest };
+}
+
 function describeStep(step: TriggerStep, priceText: string | null): string {
   if (step.op === "cancel") return `${TRIGGER_NAME[step.kind]} removed.`;
   return `${TRIGGER_NAME[step.request.kind]} set at ${priceText ?? step.request.price}.`;
 }
 
 export function usePositionTriggers(source: Source): PositionTriggerControls | null {
-  const { owner, live, accountLoaded, positions, statuses, blocked, layout } = source;
+  const { owner, live, accountLoaded, positions, statuses, exits, blocked, layout } = source;
   const { setTrigger, cancelTrigger, syncMarket } = source;
+  const fromChain = layout === "next";
   const [book, setBook] = useState<{
     owner: string | null;
     live: boolean;
     entries: LocalTriggerBook;
   }>({ owner: null, live: false, entries: {} });
+  const [pending, setPending] = useState<{ owner: string | null; entries: LocalTriggerBook }>({
+    owner: null,
+    entries: {},
+  });
   const [notice, setNotice] = useState<TriggerNoticeState | null>(null);
   const synced = useRef(new Map<string, string>());
   const syncing = useRef(new Map<string, () => void>());
@@ -183,15 +207,24 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
           failedStep = step;
           break;
         }
-        const next =
-          step.op === "set"
-            ? setLocalTrigger(storage, owner, market, step.request.kind, {
-                ...step.remember,
-                setAtMs: sentAtMs,
-                layout,
-              })
-            : clearLocalTrigger(storage, owner, market, step.kind);
-        setBook({ owner, live, entries: next });
+        if (fromChain) {
+          const shown = step.op === "set" ? { ...step.remember, setAtMs: sentAtMs, layout } : null;
+          const kind = step.op === "set" ? step.request.kind : step.kind;
+          setPending((prev) => ({
+            owner,
+            entries: withEntry(prev.owner === owner ? prev.entries : {}, market, kind, shown),
+          }));
+        } else {
+          const next =
+            step.op === "set"
+              ? setLocalTrigger(storage, owner, market, step.request.kind, {
+                  ...step.remember,
+                  setAtMs: sentAtMs,
+                  layout,
+                })
+              : clearLocalTrigger(storage, owner, market, step.kind);
+          setBook({ owner, live, entries: next });
+        }
         done.push(describeStep(step, step.op === "set" ? step.remember.price : null));
         if (result.kind === "ok" && result.warning) warnings.push(result.warning);
       }
@@ -211,7 +244,7 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
       setNotice({ market, lines: done, failure: problems.length > 0 ? problems.join(" ") : null });
       return { done, failure };
     },
-    [owner, live, blocked, layout, setTrigger, cancelTrigger, refresh, positions],
+    [owner, live, blocked, layout, fromChain, setTrigger, cancelTrigger, refresh, positions],
   );
 
   const upgraded = useCallback(
@@ -219,18 +252,33 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
       exitsAfterUpgrade(local, stateStatuses[market] ?? null, layout),
     [stateStatuses, layout],
   );
+  const pendingEntries = pending.owner === owner ? pending.entries : NO_BOOK;
+  const listedFor = useCallback(
+    (market: string): ListedExits | null => exits?.[market] ?? null,
+    [exits],
+  );
   const statusesFor = useCallback(
-    (market: string): TriggerStatuses | null =>
-      upgraded(market, entries[market] ?? NO_LOCAL).statuses,
-    [upgraded, entries],
+    (market: string): TriggerStatuses | null => {
+      if (!fromChain) return upgraded(market, entries[market] ?? NO_LOCAL).statuses;
+      const listed = listedFor(market);
+      return listed && listedStatuses(listed);
+    },
+    [fromChain, upgraded, entries, listedFor],
   );
   const localFor = useCallback(
-    (market: string): LocalTriggers => upgraded(market, standing[market] ?? NO_LOCAL).local,
-    [upgraded, standing],
+    (market: string): LocalTriggers => {
+      if (!fromChain) return upgraded(market, standing[market] ?? NO_LOCAL).local;
+      const long = positionIsLong(positions[market]?.size ?? "0");
+      return listedLocal(listedFor(market), pendingEntries[market] ?? NO_LOCAL, long);
+    },
+    [fromChain, upgraded, standing, listedFor, pendingEntries, positions],
   );
   const clearedFor = useCallback(
-    (market: string): TriggerKind[] => upgraded(market, entries[market] ?? NO_LOCAL).cleared,
-    [upgraded, entries],
+    (market: string): TriggerKind[] =>
+      fromChain
+        ? exitsAfterUpgrade(entries[market] ?? NO_LOCAL, null, layout).cleared
+        : upgraded(market, entries[market] ?? NO_LOCAL).cleared,
+    [fromChain, upgraded, entries, layout],
   );
   const forgetCleared = useCallback(
     (market: string) => {
@@ -254,6 +302,7 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
   return {
     statusesFor,
     localFor,
+    ...(fromChain ? { listedFor } : {}),
     clearedFor,
     forgetCleared,
     apply,

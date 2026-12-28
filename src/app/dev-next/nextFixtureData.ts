@@ -30,7 +30,8 @@ export type NextScenario =
   | "empty"
   | "refusals"
   | "ticket"
-  | "fillLimit";
+  | "fillLimit"
+  | "windingDown";
 
 export const NEXT_SCENARIOS: readonly NextScenario[] = [
   "closed",
@@ -44,6 +45,7 @@ export const NEXT_SCENARIOS: readonly NextScenario[] = [
   "refusals",
   "ticket",
   "fillLimit",
+  "windingDown",
 ];
 
 /** Saturday 2026-12-26, 14:00 UTC: crypto trades, stocks, the index and the metals are shut for the weekend. */
@@ -273,7 +275,18 @@ const SESSIONS: Record<string, MarketSessionState> = Object.fromEntries(
   }),
 );
 
-export const SESSION: SessionAdapter = { session: (id) => SESSIONS[id] ?? null };
+const SESSION: SessionAdapter = { session: (id) => SESSIONS[id] ?? null };
+
+/** HYPE being closed for good, every position on it to be settled at 29.850. */
+const WINDING_DOWN: SessionAdapter = {
+  session: (id) =>
+    id === "NHYPE-PERP"
+      ? { state: "closed", reopensAt: null, closesAt: null, windDownPrice: "29.850" }
+      : SESSION.session(id),
+};
+
+export const sessionOf = (scenario: NextScenario): SessionAdapter =>
+  scenario === "windingDown" ? WINDING_DOWN : SESSION;
 
 const RATE_PPM: Record<string, number> = {
   "NSOL-PERP": 125,
@@ -517,6 +530,13 @@ const SCENARIOS: Record<NextScenario, ScenarioData> = {
     isolated: {},
     priceCurve: TEN_DEEP,
     placed: ENDED_AT_FILL_LIMIT,
+  },
+  windingDown: {
+    selected: "NHYPE-PERP",
+    positions: [HYPE_LONG, BTC_SMALL],
+    collateral: funded("6200.00", "4310.00"),
+    marginStates: { "NHYPE-PERP": crossHolding() },
+    isolated: {},
   },
 };
 

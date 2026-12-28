@@ -1,24 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { Keypair, TransactionInstruction, type Connection } from "@solana/web3.js";
-import {
-  freshOrderKeys,
-  openKeyedCallsWith,
-  PACKAGE_PROGRAM_ID,
-  TraderClient,
-} from "@/lib/rollup/sdk";
-import { EXIT_KIND, TraderClient as SdkTraderClient } from "@noirwire/orderbook";
+import { Keypair, type Connection, type TransactionInstruction } from "@solana/web3.js";
+import { freshOrderKeys, PACKAGE_PROGRAM_ID, TraderClient } from "@/lib/rollup/sdk";
+import { EXIT_KIND } from "@noirwire/orderbook";
 import {
   carriedSpecOf,
   carriedSpecsOf,
+  NEXT_COMPUTE_UNITS,
   nextComputeRequest,
   type NextExit,
 } from "@/lib/rollup/sdkNext";
 
-const instruction = () =>
-  new TransactionInstruction({ programId: Keypair.generate().publicKey, keys: [] });
-
 /** The terminal's client over the vendored package's own, with nothing behind its connections. */
-const keyedClient = (before?: () => TransactionInstruction[]) => {
+const keyedClient = (computeUnits?: number) => {
   const connection = {} as Connection;
   const owner = Keypair.generate().publicKey;
   return new TraderClient(
@@ -27,61 +20,36 @@ const keyedClient = (before?: () => TransactionInstruction[]) => {
     owner,
     freshOrderKeys(new Uint8Array(32).fill(5)),
     PACKAGE_PROGRAM_ID,
-    { push: false, ...(before ? { before } : {}) },
+    { push: false, ...(computeUnits === undefined ? {} : { computeUnits }) },
   );
 };
 
+/** The compute request the package's client puts before every call it signs with an order key. */
+const requestOf = (client: TraderClient) =>
+  (client as unknown as { inner: { computeRequest?: TransactionInstruction } }).inner
+    .computeRequest;
+
 describe("what every order-key transaction opens with", () => {
-  it("puts the given instructions before the call's own, and passes the rest through", async () => {
-    const own = instruction();
-    const first = instruction();
-    const seen: unknown[] = [];
-    const client = {
-      tag: "client",
-      keyedCall(
-        this: { tag: string },
-        kind: number,
-        expiry: number,
-        waits: string,
-        build: (use: string) => TransactionInstruction[],
-        now: number,
-      ) {
-        seen.push(this.tag, kind, expiry, waits, now);
-        return build("key");
-      },
-    };
-    expect(openKeyedCallsWith(client, () => [first])).toBe(true);
-    const built = client.keyedCall(1, 30, "waits", () => [own], 7);
-    expect(built).toEqual([first, own]);
-    expect(seen).toEqual(["client", 1, 30, "waits", 7]);
+  it("hands the compute asked for to the package's client, which asks for it on every keyed call", () => {
+    const request = requestOf(keyedClient(NEXT_COMPUTE_UNITS));
+    expect(request?.programId.toBase58()).toBe("ComputeBudget111111111111111111111111111111");
+    expect(request?.data.readUInt32LE(1)).toBe(NEXT_COMPUTE_UNITS);
   });
 
-  it("changes nothing on a client that has no such path", () => {
-    expect(openKeyedCallsWith({}, () => [instruction()])).toBe(false);
+  it("asks for nothing extra when no figure is given", () => {
+    expect(requestOf(keyedClient())).toBeUndefined();
   });
 
-  it("reaches the place the vendored package builds every keyed transaction", () => {
-    const client = keyedClient(() => [nextComputeRequest()]);
-    expect(client).toBeInstanceOf(TraderClient);
+  it("refuses a figure the package does not take, before anything is sent", () => {
+    expect(() => keyedClient(0)).toThrow(/computeUnits/);
+    expect(() => keyedClient(1_400_001)).toThrow(/computeUnits/);
   });
 
-  it("refuses to make a client whose orders would go without the compute asked for", () => {
-    const prototype = SdkTraderClient.prototype as unknown as { keyedCall?: unknown };
-    const keyedCall = prototype.keyedCall;
-    expect(typeof keyedCall).toBe("function");
-    delete prototype.keyedCall;
-    try {
-      expect(() => keyedClient(() => [nextComputeRequest()])).toThrow(/compute/);
-      expect(() => keyedClient()).not.toThrow();
-    } finally {
-      prototype.keyedCall = keyedCall;
-    }
-  });
-
-  it("asks for all the compute one transaction may use on the next layout", () => {
+  it("asks for all the compute one transaction may use on the next layout, one figure for every call", () => {
+    expect(NEXT_COMPUTE_UNITS).toBe(1_400_000);
     const request = nextComputeRequest();
     expect(request.programId.toBase58()).toBe("ComputeBudget111111111111111111111111111111");
-    expect(request.data.readUInt32LE(1)).toBe(1_400_000);
+    expect(request.data.readUInt32LE(1)).toBe(NEXT_COMPUTE_UNITS);
   });
 });
 

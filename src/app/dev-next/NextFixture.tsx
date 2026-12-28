@@ -25,12 +25,19 @@ import { exitListNotice, exitRowReports, splitExitRows } from "@/lib/trading/exi
 import { EXIT_COVERS_NO_LOT, exitCapabilityFor } from "@/lib/trading/orderExits";
 import { marginLookup, otherCrossPositionsBeside } from "@/lib/trading/positionRisk";
 import { earlierExitKept } from "@/lib/trading/rollupClient";
+import { listedLocal, listedStatuses } from "@/lib/trading/listedExits";
 import {
   exitsAfterUpgrade,
   type LocalTrigger,
   type LocalTriggers,
 } from "@/lib/trading/triggerStore";
-import type { PlaceOrderResult, TriggerStatuses } from "@/lib/trading/types";
+import type {
+  ListedExit,
+  ListedExits,
+  PlaceOrderResult,
+  TriggerKind,
+  TriggerStatuses,
+} from "@/lib/trading/types";
 import {
   FILL_LIMIT_TICKET,
   LIMITS,
@@ -40,7 +47,7 @@ import {
   marketById,
   NOW,
   scenarioData,
-  SESSION,
+  sessionOf,
   type NextScenario,
 } from "./nextFixtureData";
 
@@ -56,12 +63,13 @@ const remembered = (price: string, long: boolean, layout?: ExchangeLayout): Loca
   ...(layout ? { layout } : {}),
 });
 
+/** Set before the move: while the exchange moves, every one is cleared. */
 const LOCAL: Record<string, LocalTriggers> = {
   "NSOL-PERP": {
-    takeProfit: remembered("196.00", true, "next"),
-    stopLoss: remembered("172.00", true, "next"),
+    takeProfit: remembered("196.00", true),
+    stopLoss: remembered("172.00", true),
   },
-  "NNVDA-PERP": { stopLoss: remembered("168.00", true, "next") },
+  "NNVDA-PERP": { stopLoss: remembered("168.00", true) },
 };
 
 /** Set before the upgrade, except the SOL stop loss, set again on the next layout since. */
@@ -82,10 +90,45 @@ const ARMED: TriggerStatuses = {
   readAtMs: NOW - 4_000,
 };
 
-const NOTHING_SET: TriggerStatuses = {
-  takeProfit: { state: "gone" },
-  stopLoss: { state: "gone" },
-  readAtMs: NOW - 4_000,
+const listedExit = (
+  id: string,
+  kind: TriggerKind,
+  price: string,
+  over: Partial<ListedExit> = {},
+): ListedExit => ({
+  id,
+  kind,
+  price,
+  size: null,
+  slippageBps: 100,
+  withOrder: false,
+  state: "armed",
+  ...over,
+});
+
+const listed = (exits: ListedExit[]): ListedExits => ({ exits, readAtMs: NOW - 4_000 });
+
+/** The exits the exchange lists for each position, read from it on any device. */
+const LISTED: Record<string, ListedExits> = {
+  "NSOL-PERP": listed([
+    listedExit("31", "takeProfit", "196.00"),
+    listedExit("21", "stopLoss", "172.00"),
+  ]),
+  "NNVDA-PERP": listed([listedExit("41", "stopLoss", "168.00")]),
+};
+
+/** What the order with eight exits left on the position: the six the exchange set. */
+const LISTED_AFTER_ORDER: Record<string, ListedExits> = {
+  "NSOL-PERP": listed([
+    ...["186.00", "190.00", "194.00", "198.00", "202.00"].map((price, index) =>
+      listedExit(`1${index}`, "takeProfit", price, { size: "0.500", withOrder: true }),
+    ),
+    listedExit("16", "stopLoss", "174.00", { withOrder: true }),
+  ]),
+};
+
+const LISTED_ACROSS_UPGRADE: Record<string, ListedExits> = {
+  "NSOL-PERP": listed([listedExit("21", "stopLoss", "172.00")]),
 };
 
 const EIGHT_EXITS = [
@@ -128,14 +171,9 @@ function noticeOf(scenario: NextScenario): PositionTriggerControls["notice"] {
   return null;
 }
 
+/** While the exchange moves no exit stands; on the next layout each one is read from the exchange's list. */
 function triggerControlsOf(scenario: NextScenario): PositionTriggerControls {
-  const book = scenario === "upgraded" ? LOCAL_ACROSS_UPGRADE : LOCAL;
-  const after = (id: string) =>
-    exitsAfterUpgrade(book[id] ?? {}, book[id] ? ARMED : NOTHING_SET, layoutOf(scenario));
-  return {
-    statusesFor: (id) => after(id).statuses,
-    localFor: (id) => after(id).local,
-    clearedFor: (id) => after(id).cleared,
+  const common = {
     forgetCleared: () => {},
     apply: async () => ({ done: [], failure: null }),
     refresh: () => {},
@@ -143,6 +181,30 @@ function triggerControlsOf(scenario: NextScenario): PositionTriggerControls {
     announce: () => {},
     dismissNotice: () => {},
     blocked: null,
+  };
+  if (scenario === "moving") {
+    const moving = (id: string) => exitsAfterUpgrade(LOCAL[id] ?? {}, ARMED, "moving");
+    return {
+      ...common,
+      statusesFor: (id) => moving(id).statuses,
+      localFor: (id) => moving(id).local,
+      clearedFor: (id) => moving(id).cleared,
+    };
+  }
+  const read =
+    scenario === "exits"
+      ? LISTED_AFTER_ORDER
+      : scenario === "upgraded"
+        ? LISTED_ACROSS_UPGRADE
+        : LISTED;
+  const before = scenario === "upgraded" ? LOCAL_ACROSS_UPGRADE : {};
+  const listedFor = (id: string) => read[id] ?? listed([]);
+  return {
+    ...common,
+    statusesFor: (id) => listedStatuses(listedFor(id)),
+    localFor: (id) => listedLocal(listedFor(id), {}, true),
+    listedFor,
+    clearedFor: (id) => exitsAfterUpgrade(before[id] ?? {}, null, "next").cleared,
   };
 }
 
@@ -250,6 +312,7 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
   const position = data.positions.find((held) => held.market === selected) ?? null;
   const empty = data.positions.length === 0 && data.collateral.total === "0";
   const paused = scenario === "moving";
+  const session = sessionOf(scenario);
 
   const ticket = (
     <OrderEntry
@@ -294,7 +357,7 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
       announceExits={() => {}}
       exitCapability={exitCapabilityFor(EXIT_LIMIT)}
       margin={margin}
-      session={SESSION}
+      session={session}
       lastOrderStatus={
         scenario === "refusals" ? (
           <OrderNotice
@@ -353,7 +416,7 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
             markets={MARKETS}
             onSelectMarket={setSelected}
             margin={margin}
-            session={SESSION}
+            session={session}
           />
         ) : (
           <div className="bg-surface border-line-subtle rounded-panel flex items-center justify-between gap-3 px-3 py-2">
@@ -363,7 +426,7 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
               selectedMark={mark}
               onSelect={setSelected}
               now={NOW}
-              session={SESSION}
+              session={session}
               placement="sheet"
             />
             <div className="min-w-0 [&>div]:items-end [&>div>span:last-child]:justify-end">

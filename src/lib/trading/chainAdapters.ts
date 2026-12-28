@@ -10,14 +10,27 @@ import type { ChainMarkets, TraderState } from "./types";
 /**
  * Market sessions as the exchange's own accounts state them. A market the
  * exchange trades but never closes reads as open. The accounts state no time
- * for the next change, so none is given.
+ * for the next change, so none is given. A market being closed for good reads
+ * as closed, with its settlement price, whether or not the exchange states
+ * sessions.
  */
 export function chainSessionAdapter(chain: ChainMarkets | null): SessionAdapter {
-  if (!chain?.sessions) return SESSION_NOT_AVAILABLE;
+  if (!chain) return SESSION_NOT_AVAILABLE;
+  const closing = Object.values(chain.markets).some((read) => read.windDownPrice !== null);
+  if (!chain.sessions && !closing) return SESSION_NOT_AVAILABLE;
   return {
     session: (market) => {
       const read = chain.markets[market];
       if (!read) return null;
+      if (read.windDownPrice !== null) {
+        return {
+          state: "closed",
+          reopensAt: null,
+          closesAt: null,
+          windDownPrice: read.windDownPrice,
+        };
+      }
+      if (!chain.sessions) return null;
       return { state: read.session ?? "open", reopensAt: null, closesAt: null };
     },
   };

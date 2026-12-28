@@ -30,6 +30,7 @@ import {
   type TriggerDraft,
   type TriggerTone,
 } from "@/lib/trading/triggers";
+import { listedCounts, listedLines } from "@/lib/trading/listedExits";
 import type { LocalTriggers } from "@/lib/trading/triggerStore";
 import type { MarketLimits, Position, TriggerKind } from "@/lib/trading/types";
 import type {
@@ -64,6 +65,12 @@ function rememberedTitle(setAtMs: number | null): string {
     : `Remembered on this device, set ${clockMinutes(setAtMs)}. The exchange keeps the price sealed.`;
 }
 
+function listedTitle(readAtMs: number | null): string {
+  return readAtMs === null
+    ? "Set on this page. Not listed by the exchange yet."
+    : `As the exchange listed it at ${clockMinutes(readAtMs)}. Only you can read it.`;
+}
+
 /** The take profit and stop loss of one position, in the words the exchange's report allows, with the way to change them. */
 export function TriggerRow({
   position,
@@ -84,23 +91,33 @@ export function TriggerRow({
 
   const statuses = controls.statusesFor(position.market);
   const local = controls.localFor(position.market);
+  const fromChain = controls.listedFor !== undefined;
+  const listed = controls.listedFor?.(position.market) ?? null;
   const priceDecimals = settings ? shownPriceDecimals(settings) : 2;
   const blockedNotice = controls.blocked;
   const unreadWhileBlocked = blockedNotice !== null && statuses === null;
   const lines = unreadWhileBlocked
     ? []
-    : TRIGGER_KINDS.flatMap((kind) => {
-        const line = describeTriggerLine({
-          kind,
-          chain: statuses ? statuses[kind] : null,
-          readAtMs: statuses ? statuses.readAtMs : null,
-          local: local[kind],
+    : fromChain
+      ? listedLines({
+          listed,
+          local,
+          long: positionIsLong(position.size),
           formatTime: clockSeconds,
-          stale: statuses?.stale === true,
           formatCheckTime: clockMinutes,
+        })
+      : TRIGGER_KINDS.flatMap((kind) => {
+          const line = describeTriggerLine({
+            kind,
+            chain: statuses ? statuses[kind] : null,
+            readAtMs: statuses ? statuses.readAtMs : null,
+            local: local[kind],
+            formatTime: clockSeconds,
+            stale: statuses?.stale === true,
+            formatCheckTime: clockMinutes,
+          });
+          return line ? [line] : [];
         });
-        return line ? [line] : [];
-      });
   const cleared = unreadWhileBlocked ? [] : controls.clearedFor(position.market);
   const clearedKey = cleared.join(" ");
   const { forgetCleared } = controls;
@@ -128,13 +145,27 @@ export function TriggerRow({
         </p>
       ) : (
         <ul className="flex min-w-0 flex-1 basis-40 flex-col gap-1">
-          {lines.map((line) => (
-            <li key={line.kind} className="flex flex-wrap items-baseline gap-x-2 text-[12px]">
+          {lines.map((line, index) => (
+            <li
+              key={`${line.kind}-${index}`}
+              className="flex flex-wrap items-baseline gap-x-2 text-[12px]"
+            >
               <span className="text-faint" aria-hidden="true">
                 {TRIGGER_SHORT[line.kind]}
               </span>
               <span className="sr-only">{TRIGGER_NAME[line.kind]}</span>
-              {line.price !== null ? (
+              {fromChain && line.price !== null ? (
+                <span
+                  className="tnum text-ink"
+                  title={listedTitle(
+                    line.setAtMs !== null && listed && line.setAtMs <= listed.readAtMs
+                      ? listed.readAtMs
+                      : null,
+                  )}
+                >
+                  {formatDecimal(line.price, priceDecimals)}
+                </span>
+              ) : line.price !== null ? (
                 <span className="tnum text-ink" title={rememberedTitle(line.setAtMs)}>
                   {formatDecimal(line.price, priceDecimals)}
                   <span className="text-faint ml-1 text-[11px] font-normal">
@@ -259,6 +290,7 @@ export function TriggerEditor({
   const heldSize = withoutSign(position.size);
   const statuses = controls.statusesFor(position.market);
   const local = controls.localFor(position.market);
+  const fromChain = controls.listedFor !== undefined;
 
   const [initial] = useState(() => startingDraft(local));
   const [draft, setDraft] = useState<TriggerDraft>(initial);
@@ -294,7 +326,12 @@ export function TriggerEditor({
     stopLoss: triggerExists(statuses ? statuses.stopLoss : null, local.stopLoss),
   };
   const changes = planTriggerChanges({ draft, initial, exists, remove });
-  const saveScope = describeSaveScope({ changes, exists, local });
+  const saveScope = describeSaveScope({
+    changes,
+    exists,
+    local,
+    ...(fromChain ? { counts: listedCounts(controls.listedFor?.(position.market) ?? null) } : {}),
+  });
   const hasErrors = Object.keys(errors).length > 0;
   const slippageBps = slippageBpsFromPercent(draft.slippagePercent);
   const pnlSize = draft.whole ? heldSize : errors.size ? null : draft.size.trim();
@@ -342,7 +379,6 @@ export function TriggerEditor({
           price,
           worstPrice: worst,
           size,
-          replaces: exists[change.kind],
         },
         remember: { price, size, slippageBps, long },
       });
@@ -436,7 +472,9 @@ export function TriggerEditor({
                       remove[kind]
                         ? "Removed when you save"
                         : exists[kind] && !text
-                          ? "Set on another device"
+                          ? fromChain
+                            ? "Removed when you save"
+                            : "Set on another device"
                           : "Not set"
                     }
                     value={draft[kind]}

@@ -32,9 +32,11 @@ import {
   decodeNextView,
   gateOpen,
   NEXT_GATE,
+  NEXT_COMPUTE_UNITS,
   NEXT_LAUNCH_BASES,
-  nextComputeRequest,
   NextLayoutCalls,
+  type ExitSpec,
+  type ListedExitFacts,
   type NextPages,
   type NextViewRead,
 } from "./sdkNext";
@@ -125,6 +127,20 @@ export interface TraderClientLike {
     kind: number,
     expirySeconds?: number,
   ): Promise<OrderResult & Timing>;
+  /** Optional, the next layout's only: the live exits of the position on `marketId`, as the exchange lists them into the owner's own view. */
+  listExits?(
+    marketId: number,
+    expirySeconds?: number,
+  ): Promise<OrderResult & Timing & { exits: ListedExitFacts[] }>;
+  /** Optional, the next layout's only: replaces the exit `handle` names with `spec`, in one call. */
+  replaceExit?(
+    marketId: number,
+    handle: bigint,
+    spec: ExitSpec,
+    expirySeconds?: number,
+  ): Promise<OrderResult & Timing>;
+  /** Optional, the next layout's only: takes back every exit of the position on `marketId` in one call. */
+  cancelExits?(marketId: number, expirySeconds?: number): Promise<OrderResult & Timing>;
   syncView(marketId: number, expirySeconds?: number): Promise<OrderResult & Timing>;
   /** Whether the view holds a seat right now: a `sync_view` read back. Optional: only the real SDK client has it; a unit-test fake may omit it. */
   confirmSeat?(expirySeconds?: number): Promise<{ seated: boolean; view: View }>;
@@ -728,7 +744,7 @@ async function buildSession(
     ownerKey,
     keys,
     programId,
-    nextCalls ? { instructions: nextCalls, before: () => [nextComputeRequest()] } : undefined,
+    nextCalls ? { instructions: nextCalls, computeUnits: NEXT_COMPUTE_UNITS } : undefined,
   );
   await client.ready();
   let rootReadAtMs = now();

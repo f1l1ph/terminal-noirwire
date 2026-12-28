@@ -47,26 +47,20 @@ export interface CarriedExitResult {
 export function exitsOutcomeOf<T extends { id: string; kind: TriggerKind }>(
   split: SplitExits<T>,
   results: readonly CarriedExitResult[],
-): { outcome: OrderExitsOutcome; set: { id: string; kind: TriggerKind; handle: bigint }[] } {
+): OrderExitsOutcome {
   const refusals: Record<string, string> = {};
-  const set: { id: string; kind: TriggerKind; handle: bigint }[] = [];
   const reported = results.length === split.travels.length;
   split.travels.forEach((row, index) => {
     const result = reported ? results[index] : undefined;
-    if (result?.handle != null && result.refusal === null) {
-      set.push({ id: row.id, kind: row.kind, handle: result.handle });
-    } else {
+    if (result?.handle == null || result.refusal !== null) {
       refusals[row.id] = result?.refusal ?? EXIT_NOT_REPORTED;
     }
   });
   for (const row of split.follows) refusals[row.id] = EXIT_DID_NOT_FIT;
   return {
-    outcome: {
-      travelled: split.travels.map((row) => row.id),
-      followed: split.follows.map((row) => row.id),
-      refusals,
-    },
-    set,
+    travelled: split.travels.map((row) => row.id),
+    followed: split.follows.map((row) => row.id),
+    refusals,
   };
 }
 

@@ -22,7 +22,17 @@ describe("the markets as the next layout's accounts state them", () => {
       positionCap: "4.000",
       openInterestCap: "90.000",
       settledAtMs: 0,
+      windDownPrice: null,
     });
+  });
+
+  it("gives the settlement price of a market being closed, in the market's own price steps", async () => {
+    const { rollup } = nextSetup({
+      next: { readMarkets: async () => new Map([[0, nextMarket({ windDownPrice: 142_500n })]]) },
+    });
+    expect((await rollup.chainMarkets(NEXT_WALLET))?.markets["NSOL-PERP"]?.windDownPrice).toBe(
+      "142.50",
+    );
   });
 
   it("reads the markets again rather than keeping what the session was built on", async () => {

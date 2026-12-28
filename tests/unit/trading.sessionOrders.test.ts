@@ -5,6 +5,7 @@ import {
   closedTagText,
   sessionDecision,
   sessionNoticeText,
+  windDownText,
   type SessionDecisionInput,
 } from "@/lib/trading/sessionOrders";
 
@@ -142,5 +143,27 @@ describe("closedTagText", () => {
 
   it("keeps the listed closure when the state is unknown", () => {
     expect(closedTagText(listedClosed, UNKNOWN, NOW)).toBe(tag);
+  });
+});
+
+describe("a market being closed for good", () => {
+  const CLOSING: MarketSessionState = {
+    state: "closed",
+    reopensAt: null,
+    closesAt: null,
+    windDownPrice: "142.50",
+  };
+  const LINE = "This market is being closed. Your position will be settled at 142.50.";
+
+  it("shows one plain line wherever its status is shown", () => {
+    expect(windDownText("142.50")).toBe(LINE);
+    expect(sessionNoticeText(CLOSING, NOW)).toBe(LINE);
+    expect(closedTagText({ open: true }, CLOSING, NOW)).toBe(LINE);
+    expect(closedTagText({ open: false, opensAtMs: REOPENS }, CLOSING, NOW)).toBe(LINE);
+  });
+
+  it("takes no order at all, not even one that reduces the position", () => {
+    const decision = sessionDecision(input({ state: CLOSING }));
+    expect(decision).toEqual({ kind: "refused", reason: LINE, rule: LINE });
   });
 });

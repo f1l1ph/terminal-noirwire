@@ -53,6 +53,7 @@ export const nextMarket = (over: Partial<NextMarket> = {}): NextMarket => ({
   session: "open",
   funding: { ratePerHourPpm: 12.5, nextStepAtMs: 1_800_000_600_000, sessionOpen: true },
   settledAt: 0n,
+  windDownPrice: 0n,
   ...over,
 });
 

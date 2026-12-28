@@ -16,6 +16,7 @@ const chain = (over: Partial<ChainMarkets["markets"][string]> = {}): ChainMarket
       positionCap: "4.000",
       openInterestCap: "90.000",
       settledAtMs: 0,
+      windDownPrice: null,
       ...over,
     },
   },
@@ -94,6 +95,15 @@ describe("the session adapter over the exchange's own markets", () => {
     expect(chainSessionAdapter(chain({ session: "closed" })).session("NSOL-PERP")?.state).toBe(
       "closed",
     );
+  });
+
+  it("calls a market being closed for good closed, with its settlement price, sessions or not", () => {
+    const closing = { state: "closed", reopensAt: null, closesAt: null, windDownPrice: "142.50" };
+    expect(chainSessionAdapter(chain({ windDownPrice: "142.50" })).session("NSOL-PERP")).toEqual(
+      closing,
+    );
+    const noSessions = { ...chain({ windDownPrice: "142.50" }), sessions: false };
+    expect(chainSessionAdapter(noSessions).session("NSOL-PERP")).toEqual(closing);
   });
 
   it("calls a market the exchange never closes open, and has nothing for one it does not trade", () => {

@@ -14,6 +14,8 @@ export interface MarketSessionState {
   reopensAt: number | null;
   /** When an open market next closes; null when it is not known or the market never closes. */
   closesAt: number | null;
+  /** Set only on a market being closed for good: the price every position on it is settled at, as shown. It takes no order of any kind. */
+  windDownPrice?: string;
 }
 
 export interface SessionAdapter {

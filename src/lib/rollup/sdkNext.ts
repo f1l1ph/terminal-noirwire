@@ -12,6 +12,8 @@ import {
   EXCHANGE_LAYOUT_NEXT,
   EXIT_KIND,
   EXIT_LIMIT,
+  EXIT_VIEW_FLAG,
+  EXIT_VIEW_STATE,
   EXIT_WHOLE,
   ISOLATED_MARGIN,
   Instructions,
@@ -48,6 +50,7 @@ import {
   AddressesV4,
   type AssetKind,
   type CustodyToken,
+  type ExitLine,
   type ExitSpec,
   type MarketExt,
   type OrderInput,
@@ -59,7 +62,7 @@ import {
   type View,
 } from "@noirwire/orderbook";
 
-export type { MarketExt, RiskRow };
+export type { ExitLine, ExitSpec, MarketExt, RiskRow };
 
 /** The exchange account's layout words: the layout trading runs on now, the one it moves to, and the frozen word it holds while it moves. */
 export const LAYOUT_WORD = {
@@ -157,21 +160,22 @@ export interface NextPages {
   poolPages: number[] | undefined;
   /** The markets with an extension, which a call on them names writable. */
   withExt: readonly number[];
-  /** The exchange waits profit out, so deposits and withdrawals track the seat's principal. */
+  /** The pool is on, so deposits, credits and withdrawals name the seat's principal, whatever the profit wait says. */
   principal: boolean;
 }
 
-function nextPagesOf(
-  root: Pick<Root4, "perpMask" | "homePages" | "gates">,
+export function nextPagesOf(
+  root: Pick<Root4, "perpMask" | "homePages">,
   withExt: readonly number[],
 ): NextPages {
   const perps = perpIdsOf(root.perpMask);
+  const poolOn = root.homePages !== 0;
   return {
     riskPages: riskPagesOf(perps),
     perps,
-    poolPages: root.homePages > 0 ? [...POOL_PAGE_NUMBERS] : undefined,
+    poolPages: poolOn ? [...POOL_PAGE_NUMBERS] : undefined,
     withExt,
-    principal: gateOpen(root.gates, PROFIT_WAIT),
+    principal: poolOn,
   };
 }
 
@@ -186,7 +190,8 @@ export interface NextExit {
   secret: Uint8Array;
 }
 
-function exitSpecOf(exit: NextExit): ExitSpec {
+/** An exit set on the position itself, as a set or a replace names it. */
+export function exitSpecOf(exit: NextExit): ExitSpec {
   return {
     kind: EXIT_KIND[exit.kind],
     flags: exit.size === 0n ? EXIT_WHOLE : 0,
@@ -257,9 +262,12 @@ export function carriedSpecsOf(exits: readonly NextExit[], orderLots: bigint): E
   return specs;
 }
 
-/** The compute the package's own senders ask for beside a next-layout order: all one transaction may use. */
+/** The compute every call signed with an order key asks for on the next layout, whatever it does: all one transaction may use. */
+export const NEXT_COMPUTE_UNITS = MAX_COMPUTE_UNITS;
+
+/** The instruction that asks for `NEXT_COMPUTE_UNITS`, as the package's client puts it before a keyed call. */
 export function nextComputeRequest(): TransactionInstruction {
-  return ComputeBudgetProgram.setComputeUnitLimit({ units: MAX_COMPUTE_UNITS });
+  return ComputeBudgetProgram.setComputeUnitLimit({ units: NEXT_COMPUTE_UNITS });
 }
 
 const TRIGGER_KIND_NAME: Record<number, ExitKindName> = {
@@ -279,12 +287,50 @@ const keyFields = (call: OrderKeyCall) => ({
 });
 const handleKey = (marketId: number, kind: ExitKindName) => `${marketId}:${kind}`;
 
-/** Where an exit was set: on the position itself, which covers the position, or carried by an order, which covers what that order opens. */
-export type ExitSource = "position" | "order";
-
-interface HeldExit {
+/** One live exit of a position as the exchange listed it into the owner's view, in the program's units. */
+export interface ListedExitFacts {
+  /** What a replace or a cancel names it by. */
   handle: bigint;
-  source: ExitSource;
+  kind: ExitKindName;
+  trigger: bigint;
+  worst: bigint;
+  /** The lots it closes: its fixed size, or for one an order carries what it would close now; null for the whole position. */
+  lots: bigint | null;
+  /** Carried by an order, covering what that order opens, rather than set on the position itself. */
+  fromOrder: boolean;
+  state: "waiting" | "armed" | "retry";
+  /** Its last try could not place a close at its size. */
+  unfillable: boolean;
+  /** Its last try was held back by the seat's resting orders. */
+  blocked: boolean;
+}
+
+const EXIT_KIND_NAME: Record<number, ExitKindName> = {
+  [EXIT_KIND.takeProfit]: "takeProfit",
+  [EXIT_KIND.stopLoss]: "stopLoss",
+};
+
+const EXIT_STATE_NAME: Record<number, ListedExitFacts["state"]> = {
+  [EXIT_VIEW_STATE.waiting]: "waiting",
+  [EXIT_VIEW_STATE.armed]: "armed",
+  [EXIT_VIEW_STATE.retry]: "retry",
+};
+
+const flagged = (line: ExitLine, flag: number) => (line.flags & flag) !== 0;
+
+export function exitFactsOf(line: ExitLine): ListedExitFacts {
+  const whole = flagged(line, EXIT_VIEW_FLAG.whole);
+  return {
+    handle: line.handle,
+    kind: EXIT_KIND_NAME[line.kind] ?? "stopLoss",
+    trigger: line.trigger,
+    worst: line.worst,
+    lots: whole ? null : BigInt(line.lots > 0 ? line.lots : line.armed),
+    fromOrder: line.parentSeq !== 0n,
+    state: EXIT_STATE_NAME[line.state] ?? "waiting",
+    unfillable: flagged(line, EXIT_VIEW_FLAG.unfillable),
+    blocked: flagged(line, EXIT_VIEW_FLAG.blocked),
+  };
 }
 
 /** The handle a set's result carries in `orderSeq`, or null when the result holds none. */
@@ -339,8 +385,8 @@ export class NextLayoutCalls extends Instructions {
   private readonly next: InstructionsV4;
   private readonly margin: MarginInstructionsV4;
   private pages: NextPages;
+  private woundDown: number[] = [];
   private readonly carried = new Map<string, ExitSpec[]>();
-  private readonly handles = new Map<string, HeldExit[]>();
   private readonly aimed = new Map<string, bigint>();
 
   constructor(programId: PublicKey, pages: NextPages) {
@@ -355,6 +401,11 @@ export class NextLayoutCalls extends Instructions {
     this.pages = pages;
   }
 
+  /** The markets being closed that the seat holds, which a withdrawal built from here on names so each is valued at its settlement price. */
+  nameWoundDown(marketIds: readonly number[]): void {
+    this.woundDown = [...marketIds];
+  }
+
   /** The exits the order of `orderLots` lots with receipt secret `secret` carries, until `release`. */
   carryExits(secret: Uint8Array, exits: readonly NextExit[], orderLots: bigint): void {
     const specs = carriedSpecsOf(exits.slice(0, EXIT_LIMIT), orderLots);
@@ -366,34 +417,7 @@ export class NextLayoutCalls extends Instructions {
     this.carried.delete(hex(secret));
   }
 
-  /** Keeps the handle of an exit set from this device: on the position itself, or carried by an order. */
-  rememberExit(
-    marketId: number,
-    kind: ExitKindName,
-    handle: bigint,
-    source: ExitSource = "position",
-  ): void {
-    const key = handleKey(marketId, kind);
-    const held = this.handles.get(key) ?? [];
-    if (held.some((entry) => entry.handle === handle)) return;
-    this.handles.set(key, [...held, { handle, source }]);
-  }
-
-  forgetExit(marketId: number, kind: ExitKindName, handle: bigint): void {
-    const key = handleKey(marketId, kind);
-    const left = (this.handles.get(key) ?? []).filter((held) => held.handle !== handle);
-    if (left.length > 0) this.handles.set(key, left);
-    else this.handles.delete(key);
-  }
-
-  /** The handles of the exits of `kind` set on `marketId` from this device, oldest first; only those from `source` when given. */
-  exitHandles(marketId: number, kind: ExitKindName, source?: ExitSource): bigint[] {
-    return (this.handles.get(handleKey(marketId, kind)) ?? [])
-      .filter((held) => source === undefined || held.source === source)
-      .map((held) => held.handle);
-  }
-
-  /** Names the exit the next `cancelTrigger` of `kind` on `marketId` removes, once. */
+  /** Names the exit, by the handle its list showed, that the next `cancelTrigger` of `kind` on `marketId` removes, once. */
   aimCancel(marketId: number, kind: ExitKindName, handle: bigint): void {
     this.aimed.set(handleKey(marketId, kind), handle);
   }
@@ -464,6 +488,7 @@ export class NextLayoutCalls extends Instructions {
       this.pages.riskPages,
       this.pages.poolPages,
       this.pages.principal,
+      this.woundDown,
     );
   }
 
@@ -478,13 +503,12 @@ export class NextLayoutCalls extends Instructions {
     return this.next.setTrigger(this.valued(call), { ...spec, expiry: trigger.expiry });
   }
 
-  /** Cancels the exit `aimCancel` named, else the oldest exit of the kind `kind` names that this device set on the call's market. */
+  /** Cancels the exit `aimCancel` named: on the next layout an exit is cancelled by its handle, never by its kind. */
   override cancelTrigger(call: OrderKeyCall, kind: number): TransactionInstruction {
-    const name = TRIGGER_KIND_NAME[kind] ?? "stopLoss";
-    const key = handleKey(call.marketId, name);
-    const handle = this.aimed.get(key) ?? this.exitHandles(call.marketId, name)[0];
+    const key = handleKey(call.marketId, TRIGGER_KIND_NAME[kind] ?? "stopLoss");
+    const handle = this.aimed.get(key);
     this.aimed.delete(key);
-    if (handle === undefined) throw new Error("no exit of that kind is known on this market");
+    if (handle === undefined) throw new Error("no exit was named to cancel on this market");
     return this.next.cancelTrigger(this.valued(call), handle);
   }
 
@@ -513,8 +537,8 @@ export class NextLayoutCalls extends Instructions {
  * The owner's account calls (open, replace order keys, deposit) in the next
  * layout's form, which the program takes in place of the current ones once it
  * runs the next layout. The proofs an owner signs are the same message on both.
- * `principal` names the sidecar on a collateral deposit, which an exchange that
- * waits out profit needs.
+ * `principal` names the sidecar on a collateral deposit, which an exchange
+ * whose pool is on needs.
  */
 export class NextAccountCalls extends Instructions {
   private readonly next: InstructionsV4;
@@ -589,14 +613,20 @@ export function nextDepositInstruction(
   );
 }
 
-/** The next layout's collateral withdrawal, signed by the owner, into `to`. */
+/**
+ * The next layout's collateral withdrawal, signed by the owner, into `to`.
+ * `woundDown` names the markets being closed that the seat holds, so each
+ * position on one is valued at its settlement price.
+ */
 export function nextWithdrawInstruction(
   programId: PublicKey,
   owner: PublicKey,
   to: PublicKey,
   token: CustodyToken,
   atoms: bigint,
-  pages: Pick<NextPages, "riskPages" | "poolPages" | "principal">,
+  pages: Pick<NextPages, "riskPages" | "poolPages" | "principal"> & {
+    woundDown?: readonly number[];
+  },
 ): TransactionInstruction {
   return new InstructionsV4(programId).withdraw(
     owner,
@@ -607,6 +637,7 @@ export function nextWithdrawInstruction(
     pages.riskPages,
     pages.poolPages,
     pages.principal,
+    [...(pages.woundDown ?? [])],
   );
 }
 
