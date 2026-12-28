@@ -11,9 +11,7 @@ import {
 } from "./decimal";
 import { roomLevel, type LiquidationMove, type RoomLevel } from "./liquidationRoom";
 import type { IsolatedPositionState, MarginMode, MarketMarginState } from "./marginAdapter";
-
-/** What an isolated position must keep as margin: 5x, in basis points of its value at the mark. */
-export const ISOLATED_INITIAL_MARGIN_BPS = 2_000n;
+import { worstCaseLots, type MarketExposure } from "./sizing";
 
 const CENT = FIXED_POINT_SCALE / 100n;
 
@@ -77,9 +75,9 @@ export function lossLimitSentence(
   return `The most you can lose on this position is its margin, ${fromFixedPoint(margin, 2)} ${quoteSymbol}. The rest of your account is not touched.`;
 }
 
-/** The margin an isolated position of this size must keep at this mark, rounded up. */
-export function initialMarginRequirement(size: bigint, mark: bigint): bigint {
-  return ceilDiv(abs(size) * mark * ISOLATED_INITIAL_MARGIN_BPS, FIXED_POINT_SCALE * BPS_SCALE);
+/** The margin an isolated position of this size must keep at this mark, at the market's own initial margin in basis points, rounded up. */
+export function initialMarginRequirement(size: bigint, mark: bigint, imBps: number): bigint {
+  return ceilDiv(abs(size) * mark * BigInt(imBps), FIXED_POINT_SCALE * BPS_SCALE);
 }
 
 interface IsolatedEquity {
@@ -106,16 +104,27 @@ export function isolatedEquity(
 }
 
 /**
- * The most margin that can be taken out of an isolated position: what leaves
- * its bucket's equity at the initial requirement, never more than was put in,
- * cut down to a whole cent. Null when a figure cannot be read.
+ * The most margin that can be taken out of an isolated position, as the
+ * program allows it: what leaves its bucket's equity at the market's own
+ * initial margin (`imBps`) on the worst case of the position and its resting
+ * orders, never more than was put in, cut down to a whole cent. Null when a
+ * figure, or the market's setting, cannot be read.
  */
-export function maxRemovableMargin(position: IsolatedPositionState, mark: string): bigint | null {
+export function maxRemovableMargin(
+  position: IsolatedPositionState,
+  mark: string,
+  imBps: number | null,
+  open: Omit<MarketExposure, "position"> = {},
+): bigint | null {
   const margin = parseFixed(position.bucketMargin);
   const markPrice = parseFixed(mark);
+  const bids = parseFixed(open.openBids ?? "0");
+  const asks = parseFixed(open.openAsks ?? "0");
   const own = markPrice === null ? null : isolatedEquity(position, markPrice);
-  if (margin === null || markPrice === null || own === null) return null;
-  const spare = own.equity - initialMarginRequirement(own.size, markPrice);
+  if (margin === null || markPrice === null || own === null || imBps === null) return null;
+  if (bids === null || asks === null) return null;
+  const worst = worstCaseLots(own.size, bids, asks);
+  const spare = own.equity - initialMarginRequirement(worst, markPrice, imBps);
   const removable = spare < margin ? spare : margin;
   return removable > 0n ? floorToTick(removable, CENT) : 0n;
 }

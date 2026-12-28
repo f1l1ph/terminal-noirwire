@@ -1,5 +1,6 @@
 import type { PriceCurve } from "@/lib/market-data/curve";
-import { levelsFor, priceForSize, type PriceForSize } from "./priceForSize";
+import { priceWithinFillLimit } from "./fillLimit";
+import { levelsFor, type PriceForSize } from "./priceForSize";
 import type { OrderType, Side } from "./types";
 
 /** The order ticket's current size: its side, base quantity, that quantity's value in the quote currency, and the price no level beyond is priced (`ticketSizePrice`'s `limitPrice`). */
@@ -47,16 +48,13 @@ export function ticketSizePrice(input: {
   if (shown.length === 0) return null;
   const limit = limitPrice !== null && limitPrice > 0n ? limitPrice : null;
   if (orderType === "limit" && limit === null) return null;
-  const inside = levelsFor(curve, side, limit).length;
-  const leftOut = inside < shown.length;
-  const makers = input.makersPerOrder ?? null;
-  const capped = makers !== null && inside > makers;
-  const estimate = priceForSize({
+  const leftOut = levelsFor(curve, side, limit).length < shown.length;
+  const { estimate, cutByFillLimit } = priceWithinFillLimit({
     curve,
     side,
     size: { unit: "base", amount: quantity },
     limitPrice: limit,
-    maxLevels: makers,
+    makersPerOrder: input.makersPerOrder ?? null,
     markPrice,
     priceDecimals: input.priceDecimals,
     quoteDecimals: input.quoteDecimals,
@@ -68,8 +66,8 @@ export function ticketSizePrice(input: {
   return {
     orderType,
     fill: partial ? "partial" : "full",
-    cutByPrice: partial && leftOut && !capped,
-    cutByFillLimit: partial && capped,
+    cutByPrice: partial && leftOut && !cutByFillLimit,
+    cutByFillLimit,
     estimate,
   };
 }

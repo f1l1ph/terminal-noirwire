@@ -2,7 +2,7 @@ import { formatClockTime, formatDecimal, formatDuration, isLocalNetwork } from "
 import { marketDisplayName } from "@/lib/market-data/displayName";
 import { isMainnetBuild } from "@/lib/network";
 import type { OwnFillRecord } from "@/lib/trading/tags";
-import type { OpenOrder, Side } from "@/lib/trading/types";
+import type { OpenOrder, PlaceOrderResult, Side } from "@/lib/trading/types";
 import { btnGhost, panel, sectionLabel } from "@/components/ui/styles";
 import { UpgradePausedLine, useUpgradePaused } from "@/components/UpgradePause";
 
@@ -51,6 +51,31 @@ export const STEP_LABELS: Record<RailStepType, string> = {
   cancelled: "Cancelled",
   rejected: "Rejected",
 };
+
+const STEPS_WITH_DETAIL = new Set<RailStepType>([
+  "rejected",
+  "cancelled",
+  "unknown",
+  "partiallyFilled",
+]);
+
+/** The line under a step's label, where its kind carries one. */
+export function shownDetail(step: RailStep | undefined): string | null {
+  return step?.detail && STEPS_WITH_DETAIL.has(step.type) ? step.detail : null;
+}
+
+/** The step for an order that part filled and had the rest cancelled, with the result's own reason; null for any other result. */
+export function partialFillStep(
+  result: PlaceOrderResult,
+): { type: "partiallyFilled"; detail: string } | null {
+  if (result.status !== "partiallyFilled" || !result.restCancelled || !result.reason) return null;
+  return { type: "partiallyFilled", detail: result.reason };
+}
+
+/** Such a step ends the order: nothing of it rests, so its fills arriving later must not turn it into "Filled". */
+export function partialFillEnded(step: RailStep | undefined): boolean {
+  return step?.type === "partiallyFilled" && step.detail !== undefined;
+}
 
 export function describeOrderBrief(order: OrderDescriptor): string {
   const direction =
@@ -190,6 +215,7 @@ export function WitnessRail({
   }
 
   const lastStep = steps.at(-1);
+  const lastDetail = shownDetail(lastStep);
 
   return (
     <div className={`${bordered ? panel : ""} flex min-h-0 flex-1 flex-col p-3`} aria-live="polite">
@@ -211,16 +237,13 @@ export function WitnessRail({
                 {formatClockTime(new Date(lastStep.at))}
               </span>
             </p>
-            {lastStep.detail &&
-              (lastStep.type === "rejected" ||
-                lastStep.type === "cancelled" ||
-                lastStep.type === "unknown") && (
-                <p
-                  className={`mt-0.5 text-[12px] ${lastStep.type === "rejected" ? "text-danger" : "text-faint"}`}
-                >
-                  {lastStep.detail}
-                </p>
-              )}
+            {lastDetail && (
+              <p
+                className={`mt-0.5 text-[12px] ${lastStep.type === "rejected" ? "text-danger" : "text-faint"}`}
+              >
+                {lastDetail}
+              </p>
+            )}
             {clientDurationMs !== null && (
               <p className="tnum text-faint mt-1 text-[12px]">
                 This order · {networkWord}click to result {formatDuration(clientDurationMs)}

@@ -1,6 +1,7 @@
 import type { PriceCurve } from "@/lib/market-data/curve";
 import { FIXED_POINT_SCALE } from "./decimal";
-import { priceForSize, type PriceForSize, type SizeAmount } from "./priceForSize";
+import { priceWithinFillLimit } from "./fillLimit";
+import type { PriceForSize, SizeAmount } from "./priceForSize";
 import type { TicketSize } from "./ticketSizePrice";
 import type { Side } from "./types";
 
@@ -16,6 +17,8 @@ export interface LadderRow {
   yours: boolean;
   buy: PriceForSize | null;
   sell: PriceForSize | null;
+  /** Per side, whether the most resting orders one order fills against left part of the size without a price. */
+  cutByFillLimit: { buy: boolean; sell: boolean };
 }
 
 /**
@@ -24,7 +27,10 @@ export interface LadderRow {
  * place of a round value it equals). On the ticket's own side its own size is
  * priced only up to the ticket's price, as the ticket prices it. Every
  * distance is measured from `markPrice` where that is worse for the trader
- * than the curve's reference (`marketPriceFor`).
+ * than the curve's reference (`marketPriceFor`). Where the exchange has a
+ * limit on the resting orders one order fills against (`makersPerOrder`),
+ * each size is priced only as far as one order fills, as the ticket's
+ * estimate is.
  */
 export function sizeLadder(
   curve: PriceCurve,
@@ -32,19 +38,29 @@ export function sizeLadder(
   priceDecimals: number,
   quoteDecimals: number,
   markPrice: bigint | null = null,
+  makersPerOrder: number | null = null,
 ): LadderRow[] {
   const row = (value: bigint, size: SizeAmount, yours: boolean): LadderRow => {
     const at = (side: Side) =>
-      priceForSize({
+      priceWithinFillLimit({
         curve,
         side,
         size,
         limitPrice: yours && side === ticket?.side ? ticket.limitPrice : null,
+        makersPerOrder,
         markPrice,
         priceDecimals,
         quoteDecimals,
       });
-    return { value, yours, buy: at("buy"), sell: at("sell") };
+    const buy = at("buy");
+    const sell = at("sell");
+    return {
+      value,
+      yours,
+      buy: buy.estimate,
+      sell: sell.estimate,
+      cutByFillLimit: { buy: buy.cutByFillLimit, sell: sell.cutByFillLimit },
+    };
   };
   const own = ticket !== null && ticket.quantity > 0n ? ticket : null;
   const rows = LADDER_VALUES.filter((value) => value !== own?.notional).map((value) =>

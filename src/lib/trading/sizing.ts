@@ -2,7 +2,7 @@ import { closedTicketText, type SessionNow } from "../market-data/session";
 import { QUOTE_DECIMALS } from "../rollup/markets";
 import { FIXED_POINT_SCALE, fromFixedPoint, toFixedPoint } from "./decimal";
 import { ASSUMED_TAKER_FEE_BPS, estimateOrderCost, impliedInitialMarginBps } from "./risk";
-import type { Side } from "./types";
+import type { OpenOrder, Side } from "./types";
 
 export interface FundsShortfall {
   /** Which balance falls short: the base asset for a spot sell, the quote asset for everything else. */
@@ -29,6 +29,23 @@ export interface MarketExposure {
   openBids?: string;
   /** Total remaining size of resting sell orders. */
   openAsks?: string;
+}
+
+/** The trader's exposure on `market`: its signed position and the remaining size of its resting orders there, by side. */
+export function marketExposure(
+  market: string,
+  position: string,
+  openOrders: readonly OpenOrder[],
+): MarketExposure {
+  const resting = (side: Side) =>
+    openOrders
+      .filter((order) => order.market === market && order.side === side)
+      .reduce((sum, order) => sum + toFixedPoint(order.remainingSize), 0n);
+  return {
+    position,
+    openBids: fromFixedPoint(resting("buy"), 9),
+    openAsks: fromFixedPoint(resting("sell"), 9),
+  };
 }
 
 function abs(value: bigint): bigint {

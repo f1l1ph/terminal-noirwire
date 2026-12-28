@@ -23,6 +23,8 @@ export interface FrozenOrder {
   priceTyped: boolean;
   /** The rows the dialog's summary shows, fixed with the order so they cannot drift from the reviewed cost. */
   summaryRows: SummaryRow[] | null;
+  /** What moves from the account into the market's own margin before the order, in fixed-point quote units, and the line saying so; null when nothing moves. */
+  marginTopUp: { amount: bigint; note: string } | null;
 }
 
 /** Escape and a backdrop press both mean Back: the choice that never sends anything. */
@@ -114,6 +116,11 @@ export function ConfirmOrderDialog({
       )}
       <p className="text-faint mt-1 mb-3 text-[12px]">Worst case: {order.worstCost}</p>
       <OrderSummary rows={order.summaryRows} />
+      {order.marginTopUp && (
+        <p role="status" className="text-dim mt-3 text-[12px]">
+          {order.marginTopUp.note}
+        </p>
+      )}
       {note && (
         <p role="status" className="text-warning mt-3 text-[12px]">
           {note}

@@ -82,37 +82,52 @@ export function backingLeftLabel(backing: Pick<OrderBacking, "source">): string 
   return backing.source === "ownMargin" ? "Left in its own margin" : "Left available";
 }
 
-/** The line under an amount larger than what backs the order. */
+/**
+ * The line under an amount larger than what backs the order. `withAccount` is
+ * the own margin and the account's free funds together, where the order may
+ * move margin from the account first.
+ */
 export function backingOverAmountText(
   backing: OrderBacking,
   money: (value: string) => string,
+  withAccount: string | null = null,
 ): string {
-  return backing.source === "ownMargin"
+  if (backing.source === "account") return `More than your available ${money(backing.available)}`;
+  return withAccount === null
     ? `More than this position's own margin, ${money(backing.available)} free`
-    : `More than your available ${money(backing.available)}`;
+    : `More than this position's own margin and your account, ${money(withAccount)} free together`;
 }
 
-/** The line for an order that needs more than what backs it, and where the rest would come from. */
+/** The line for an order that needs more than what backs it, even counting the account's free funds where the order may move them first (`withAccount`). */
 export function backingShortfallText(params: {
   needed: string;
   available: string;
   source: BackingSource;
-  holdsPosition: boolean;
+  withAccount: boolean;
   money: (value: string) => string;
 }): string {
   const { money } = params;
   const needs = `Needs up to ${money(params.needed)} for margin and fees`;
-  if (params.source === "account") {
-    return `${needs}, your account has ${money(params.available)}. Lower the amount or leverage`;
-  }
-  const way = params.holdsPosition
-    ? "Add margin to it or lower the amount"
-    : "Switch to Cross to use your account";
-  return `${needs}, this position's own margin has ${money(params.available)}. ${way}`;
+  const has =
+    params.source === "account"
+      ? `your account has ${money(params.available)}`
+      : params.withAccount
+        ? `this position's own margin and your account have ${money(params.available)} free together`
+        : `this position's own margin has ${money(params.available)}`;
+  return `${needs}, ${has}. Lower the amount or leverage`;
 }
 
 /** Why the order button is off, for an amount over what backs the order or an order it no longer covers. */
-export function backingConfirmText(source: BackingSource, problem: "over" | "short"): string {
+export function backingConfirmText(
+  source: BackingSource,
+  problem: "over" | "short",
+  withAccount = false,
+): string {
+  if (source === "ownMargin" && withAccount) {
+    return problem === "over"
+      ? "Your amount is more than this position's own margin and your account have free."
+      : "This position's own margin and your account no longer cover this order.";
+  }
   if (source === "ownMargin") {
     return problem === "over"
       ? "Your amount is more than this position's own margin."

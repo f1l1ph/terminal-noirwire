@@ -10,11 +10,15 @@ import {
   mulFixedPoint,
   toFixedPoint,
 } from "./decimal";
+import { estimateLiquidation as accountLiquidation } from "./liquidation";
+import { isolatedLiquidation } from "./marginMode";
 import { ASSUMED_TAKER_FEE_BPS, MAINTENANCE_MARGIN_BPS, impliedInitialMarginBps } from "./risk";
-import type { Side } from "./types";
+import type { Position, Side } from "./types";
 
 const ONE = toFixedPoint("1");
 const CENT = toFixedPoint("0.01");
+/** One quote atom (a millionth) at the fixed-point scale. */
+const ATOM = 1_000n;
 
 /** The slider's step, so a leverage is always one decimal and survives the trip through a number. */
 export const LEVERAGE_STEP = 0.1;
@@ -231,22 +235,111 @@ export function liquidationCollateral(backing: LiquidationBacking): string | nul
   return backing.otherCrossPositions ? null : backing.collateral;
 }
 
+/** The position already held on the order's market, as the program holds it: signed size and signed net quote cash flow, in quote units. */
+export interface HeldPosition {
+  size: string;
+  quote: string;
+}
+
+/** The open position on the order's market as the estimate needs it, or null when none is held or the program's quote for it is not known. */
+export function heldPosition(position: Position | undefined | null): HeldPosition | null {
+  if (!position || position.quote === undefined) return null;
+  return parseSigned(position.size) ? { size: position.size, quote: position.quote } : null;
+}
+
+type TicketOrder = Omit<Parameters<typeof estimateLiquidation>[0], "collateral">;
+
+/**
+ * Where the position after the order is liquidated, the held size and the
+ * order's combined: the order's fill at `entryPrice` moves the position's
+ * quote cash flow, and its fee comes out of `collateral`. On an isolated
+ * market `collateral` is the market's own margin cash and the line is its own
+ * margin's (`isolatedLiquidation`); on a cross market it is the account's
+ * collateral (`estimateLiquidation` in `liquidation.ts`). Rounded against the
+ * trader to the shown decimals. Null when the order closes the position, an
+ * input is unusable, or the line would already be passed at `entryPrice`.
+ */
+function liquidationAfterOrder(
+  order: TicketOrder & { collateral: string; held: HeldPosition; ownMargin: boolean },
+): LiquidationEstimate | null {
+  try {
+    const quantity = toFixedPoint(order.quantity);
+    const entry = toFixedPoint(order.entryPrice);
+    if (quantity <= 0n || entry <= 0n) return null;
+    const buying = order.side === "buy";
+    const size = toFixedPoint(order.held.size) + (buying ? quantity : -quantity);
+    if (size === 0n) return null;
+    const paid = buying ? ceilDiv(quantity * entry, ONE) : -floorDiv(quantity * entry, ONE);
+    const quote = toFixedPoint(order.held.quote) - paid;
+    const fee = bpsOfFixedPoint(
+      mulFixedPoint(quantity, entry),
+      order.takerFeeBps ?? ASSUMED_TAKER_FEE_BPS,
+    );
+    const cash = toFixedPoint(order.collateral) - fee;
+    const maintenanceBps = order.maintenanceBps ?? MAINTENANCE_MARGIN_BPS;
+    const tick = 10n ** BigInt(Math.max(9 - order.priceDecimals, 0));
+    const line = order.ownMargin
+      ? isolatedLiquidation({
+          position: {
+            mode: "isolated",
+            bucketMargin: fromFixedPoint(cash, 9),
+            size: fromFixedPoint(size, 9),
+            quote: fromFixedPoint(quote, 9),
+            maintenanceBps,
+          },
+          mark: entry,
+          tick,
+          extraMargin: 0n,
+        })
+      : accountLiquidation(
+          floorDiv(cash, ATOM),
+          [{ size, quoteAtoms: floorDiv(quote, ATOM), mark: entry, maintenanceBps }],
+          0,
+        );
+    if (line.kind === "none") return { kind: "none" };
+    if (line.kind !== "price") return null;
+    const price = size > 0n ? ceilToTick(line.price, tick) : floorToTick(line.price, tick);
+    return { kind: "price", price: fromFixedPoint(price, order.priceDecimals) };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The estimate the ticket shows. It holds wherever the order's position would
  * stand on its money alone: always on an isolated market, and on a cross
  * market while no other cross position shares the collateral. Beside another
  * cross position the price depends on that position's margin and results,
- * which the ticket does not carry.
+ * which the ticket does not carry. With a position already `held` on the
+ * market, it is for the position after the order.
  */
 export function estimateTicketLiquidation(
-  params: Omit<Parameters<typeof estimateLiquidation>[0], "collateral"> & {
+  params: TicketOrder & {
     backing: LiquidationBacking;
+    held?: HeldPosition | null;
   },
 ): TicketLiquidation | null {
-  const { backing, ...order } = params;
+  const { backing, held, ...order } = params;
   if (backing.kind === "account" && backing.otherCrossPositions) {
     return parseAmount(order.quantity) === null ? null : { kind: "otherPositions" };
   }
   const collateral = liquidationCollateral(backing);
-  return collateral === null ? null : estimateLiquidation({ ...order, collateral });
+  if (collateral === null) return null;
+  if (held && parseSigned(held.size)) {
+    return liquidationAfterOrder({
+      ...order,
+      collateral,
+      held,
+      ownMargin: backing.kind === "ownMargin",
+    });
+  }
+  return estimateLiquidation({ ...order, collateral });
+}
+
+function parseSigned(text: string): bigint | null {
+  try {
+    return toFixedPoint(text);
+  } catch {
+    return null;
+  }
 }

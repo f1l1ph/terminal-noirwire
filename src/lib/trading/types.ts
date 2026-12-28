@@ -156,6 +156,8 @@ export interface PlaceOrderResult {
   exits?: OrderExitsOutcome;
   /** True when the order stopped at the most resting orders one order fills against, and the rest (`remainingSize`) was cancelled. */
   endedAtFillLimit?: boolean;
+  /** True when part of the order filled and the rest (`remainingSize`) was cancelled rather than left resting; `reason` says why. */
+  restCancelled?: boolean;
 }
 
 export interface CancelResult {

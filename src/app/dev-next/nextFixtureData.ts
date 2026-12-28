@@ -10,6 +10,7 @@ import type {
   MarketMarginState,
 } from "@/lib/trading/marginAdapter";
 import type { MarketSessionState, SessionAdapter } from "@/lib/trading/sessionAdapter";
+import type { TicketSize } from "@/lib/trading/ticketSizePrice";
 import type {
   Balance,
   MarketLimits,
@@ -359,10 +360,12 @@ const SOL_ISOLATED = held("NSOL-PERP", "40.000", "187.00", 500);
 const ETH_ISOLATED = held("NETH-PERP", "-1.50000", "3450.00", 500);
 const SOL_WITH_EXITS = held("NSOL-PERP", "3.000", "180.20", 500);
 
-const isolatedHolding = (hasExit = false): MarketMarginState => ({
+/** A market held in isolated margin with `bucketMargin` of its own, as the account reads it for both the market and its position. */
+const isolatedHolding = (bucketMargin: string, hasExit = false): MarketMarginState => ({
   ...crossHolding(hasExit),
   mode: "isolated",
   freeDirectSlots: 1,
+  bucketMargin,
 });
 
 /** HYPE in isolated margin with 250 of its own and no position yet: an order there draws on those 250 alone. */
@@ -397,6 +400,15 @@ const ENDED_AT_FILL_LIMIT: PlaceOrderResult = {
   remainingSize: "2.500",
   reason: FILL_LIMIT_REASON,
   endedAtFillLimit: true,
+  restCancelled: true,
+};
+
+/** The fill limit scenario's order as the price for size panel prices it: 10.5 SOL at the 183.10 mark. */
+export const FILL_LIMIT_TICKET: TicketSize = {
+  side: "buy",
+  quantity: toFixedPoint("10.5"),
+  notional: toFixedPoint("1922.55"),
+  limitPrice: null,
 };
 
 const SCENARIOS: Record<NextScenario, ScenarioData> = {
@@ -412,8 +424,8 @@ const SCENARIOS: Record<NextScenario, ScenarioData> = {
     positions: [SOL_ISOLATED, ETH_ISOLATED, BTC_SMALL, HYPE_LONG],
     collateral: funded("54000.00", BESIDE_ISOLATED_AVAILABLE),
     marginStates: {
-      "NSOL-PERP": isolatedHolding(true),
-      "NETH-PERP": isolatedHolding(),
+      "NSOL-PERP": isolatedHolding("540", true),
+      "NETH-PERP": isolatedHolding("900"),
     },
     isolated: {
       "NSOL-PERP": isolatedOf(SOL_ISOLATED, "540"),
@@ -425,8 +437,8 @@ const SCENARIOS: Record<NextScenario, ScenarioData> = {
     positions: [SOL_ISOLATED, ETH_ISOLATED],
     collateral: funded("54000.00", "54000.00"),
     marginStates: {
-      "NSOL-PERP": isolatedHolding(),
-      "NETH-PERP": isolatedHolding(),
+      "NSOL-PERP": isolatedHolding("540"),
+      "NETH-PERP": isolatedHolding("900"),
       "NHYPE-PERP": HYPE_ISOLATED_FLAT,
     },
     isolated: {

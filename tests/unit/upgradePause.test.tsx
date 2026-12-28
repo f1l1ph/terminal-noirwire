@@ -267,6 +267,9 @@ describe("while trading is paused for an upgrade", () => {
             priceDecimals: 2,
             quoteSymbol: "nUSD",
             available: "400",
+            initialMarginBps: 1000,
+            openBids: "0",
+            openAsks: "0",
           }}
           adapter={MARGIN}
           onDone={() => {}}

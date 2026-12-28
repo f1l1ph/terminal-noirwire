@@ -9,10 +9,13 @@ import { MarketContextBar, PriceHeadline } from "@/components/MarketContextBar";
 import { MarketMenu } from "@/components/MarketMenu";
 import { OrderEntry } from "@/components/OrderEntry";
 import { OrderNotice } from "@/components/OrderNotice";
+import { PriceForSizePanel } from "@/components/PriceForSizePanel";
 import { panel, sectionLabel } from "@/components/ui/styles";
-import type { OrderDescriptor } from "@/components/WitnessRail";
+import { partialFillStep, type OrderDescriptor, type RailStep } from "@/components/WitnessRail";
 import { ExchangeLayoutProvider } from "@/components/UpgradePause";
 import { LAYOUT_CHANGED_REASON, MOVING_REASON, type ExchangeLayout } from "@/lib/rollup/layout";
+import { walkLimitReason } from "@/lib/rollup/outcome";
+import { toFixedPoint } from "@/lib/trading/decimal";
 import {
   describeNextLayoutError,
   NEXT_PROGRAM_ERROR,
@@ -27,8 +30,9 @@ import {
   type LocalTrigger,
   type LocalTriggers,
 } from "@/lib/trading/triggerStore";
-import type { TriggerStatuses } from "@/lib/trading/types";
+import type { PlaceOrderResult, TriggerStatuses } from "@/lib/trading/types";
 import {
+  FILL_LIMIT_TICKET,
   LIMITS,
   MARKETS,
   MARKS,
@@ -192,6 +196,41 @@ function RefusalWording() {
   );
 }
 
+const FILL_LIMIT_ORDER: OrderDescriptor = { ...REFUSED_ORDER, size: "10.500" };
+
+/** The order the fill limit scenario sends, as the ticket's last-order line and the rail show it once it ended. */
+function fillLimitSteps(placed: PlaceOrderResult | undefined): RailStep[] {
+  const ended = placed ? partialFillStep(placed) : null;
+  return ended ? [{ ...ended, at: NOW - 30_000 }] : [];
+}
+
+/** Every way an order can end early with the rest cancelled, each as the rail and the ticket's last-order line show it. */
+function EndedEarlyWording({ placed }: { placed: PlaceOrderResult | undefined }) {
+  const notices: { key: string; steps: RailStep[] }[] = [
+    { key: "fillLimit", steps: fillLimitSteps(placed) },
+    {
+      key: "walkPart",
+      steps: [{ type: "partiallyFilled", at: NOW - 30_000, detail: walkLimitReason(true) }],
+    },
+    {
+      key: "walkNone",
+      steps: [{ type: "cancelled", at: NOW - 30_000, detail: walkLimitReason(false) }],
+    },
+  ];
+  return (
+    <section className={`${panel} flex flex-col gap-3 p-3`} aria-label="Orders that ended early">
+      <h2 className={sectionLabel}>Orders that ended early, as the rail shows them</h2>
+      <ul className="grid gap-3 min-[700px]:grid-cols-2 min-[1400px]:grid-cols-3">
+        {notices.map(({ key, steps }) => (
+          <li key={key}>
+            <OrderNotice order={FILL_LIMIT_ORDER} steps={steps} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /**
  * A development-only stand-in for the trading screen on the exchange's next
  * account layout: eleven markets with weekend sessions, funding, margin modes,
@@ -269,6 +308,8 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
             ]}
             compact
           />
+        ) : scenario === "fillLimit" ? (
+          <OrderNotice order={FILL_LIMIT_ORDER} steps={fillLimitSteps(data.placed)} compact />
         ) : undefined
       }
     />
@@ -331,6 +372,20 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
           </div>
         )}
         {scenario === "refusals" && <RefusalWording />}
+        {scenario === "fillLimit" && (
+          <div className="grid items-start gap-2 min-[900px]:grid-cols-[1fr_320px]">
+            <EndedEarlyWording placed={data.placed} />
+            <PriceForSizePanel
+              market={market}
+              curve={data.priceCurve ?? null}
+              markPrice={toFixedPoint(mark?.price ?? "0")}
+              ticketSize={FILL_LIMIT_TICKET}
+              quoteSymbol="USDC"
+              now={NOW}
+              bordered
+            />
+          </div>
+        )}
         {desktop ? (
           <div className="flex flex-1 items-start gap-2">
             <div className="flex min-h-[640px] min-w-0 flex-1 flex-col">{dock}</div>

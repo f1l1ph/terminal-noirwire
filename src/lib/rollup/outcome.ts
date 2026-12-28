@@ -19,6 +19,7 @@ import type { MarketUnits } from "./units";
 import { lotsToSize } from "./units";
 import {
   ALL_KEYS_BUSY_MESSAGE,
+  MAX_SKIPS,
   OrderInvalid,
   OutcomeUnknown,
   RESULT_STATUS_CODE,
@@ -39,8 +40,11 @@ const ORDER_REFUSED_REASON =
   "The exchange refused this order. Nothing was charged and nothing filled. Try again in a moment.";
 const CANCEL_REFUSED_REASON =
   "The exchange did not accept the cancel. Your orders are unchanged. Try again in a moment.";
-const UNRECOGNISED_RESULT_REASON =
+/** Only for a status number the exchange's client does not define. */
+export const UNRECOGNISED_RESULT_REASON =
   "The exchange gave an answer this terminal does not recognise. Check your open orders and positions before trying again.";
+const DONE_WITHOUT_DETAIL_REASON =
+  "The exchange marked this order done without its usual detail. Check your open orders and positions to see what happened.";
 
 /** Shown when a pending call's answer never arrived, so what became of it is not known. */
 export const UNCONFIRMED_OUTCOME_REASON =
@@ -184,7 +188,12 @@ function ranToResult(
     sentAtMs: timing.sentAt,
     resultAtMs: timing.resultAt,
     ...(endedAtFillLimit(result, market) ? { endedAtFillLimit: true } : {}),
+    ...(restCancelled(result) ? { restCancelled: true } : {}),
   };
+}
+
+function restCancelled(result: OrderResult): boolean {
+  return result.filled > 0n && result.rested === 0n && result.cancelled > 0n;
 }
 
 function endedAtFillLimit(result: OrderResult, market: RefusalContext): boolean {
@@ -352,47 +361,87 @@ function fillCheckReason(filledAny: boolean): string {
   return `${nothingFilledLead(filledAny)}The rest was cancelled because the next fill failed a check: your margin may be too low, this market's open-interest limit may be reached, or the USDC price guard may be on. Lower the size, add collateral or try again later. Nothing was charged for the part that did not fill.`;
 }
 
+const WALK_LIMIT_WHY = `while only closing orders are allowed, an order fills only against orders that also close a position, and this one passed ${MAX_SKIPS} resting orders that do not, the most one order may pass`;
+
+/** Matching passed the most resting orders one order may pass without filling them, which happens only while only closing orders are allowed. */
+export function walkLimitReason(filledAny: boolean): string {
+  return filledAny
+    ? `The rest was cancelled because, ${WALK_LIMIT_WHY}.`
+    : `Nothing filled. The order was cancelled because, ${WALK_LIMIT_WHY}.`;
+}
+
+interface StatusWording {
+  status: OrderStatus;
+  reason: string | null;
+}
+
+/** Ended with some or none of it filled and the rest cancelled, for `reason`. */
+function restCancelledWith(filledAny: boolean, reason: string): StatusWording {
+  return { status: filledAny ? "partiallyFilled" : "cancelled", reason };
+}
+
+/** What the sizes alone say, for a result whose status gives no more. */
+function statusFromSizes(result: OrderResult, filledAny: boolean): OrderStatus {
+  if (result.rested > 0n) return filledAny ? "partiallyFilled" : "open";
+  if (!filledAny) return "cancelled";
+  return result.cancelled > 0n ? "partiallyFilled" : "filled";
+}
+
+type ResultStatusName = keyof typeof RESULT_STATUS_CODE;
+
+/**
+ * The wording of every order result status the exchange's client defines,
+ * under its own name there, so a status it gains fails the type check (and
+ * the test that walks the client's list) until it is worded here.
+ */
+const STATUS_WORDING: Record<
+  ResultStatusName,
+  (result: OrderResult, filledAny: boolean, market: RefusalContext) => StatusWording
+> = {
+  done: (result, filledAny) => ({
+    status: statusFromSizes(result, filledAny),
+    reason: DONE_WITHOUT_DETAIL_REASON,
+  }),
+  filled: () => ({ status: "filled", reason: null }),
+  rested: (_result, filledAny) => ({
+    status: filledAny ? "partiallyFilled" : "open",
+    reason: null,
+  }),
+  remainderCancelled: (_result, filledAny, market) =>
+    restCancelledWith(filledAny, noMatchReason(filledAny, market)),
+  remainderCancelledStepLimit: (_result, filledAny, market) =>
+    restCancelledWith(filledAny, stepLimitReason(filledAny, market)),
+  remainderCancelledBookFull: (_result, filledAny) =>
+    restCancelledWith(
+      filledAny,
+      `${nothingFilledLead(filledAny)}The remainder was cancelled: that side of the book is full.`,
+    ),
+  refusedPostOnlyWouldMatch: () => ({
+    status: "rejected",
+    reason: "Refused: a post-only order would have matched.",
+  }),
+  remainderCancelledFillCheck: (_result, filledAny) =>
+    restCancelledWith(filledAny, fillCheckReason(filledAny)),
+  remainderCancelledWalkLimit: (_result, filledAny) =>
+    restCancelledWith(filledAny, walkLimitReason(filledAny)),
+  refused: (result, _filledAny, market) => ({
+    status: "rejected",
+    reason: describeProgramError(result.code, market) ?? ORDER_REFUSED_REASON,
+  }),
+};
+
+const STATUS_NAMES = new Map<number, ResultStatusName>(
+  Object.entries(RESULT_STATUS_CODE).map(([name, code]) => [code, name as ResultStatusName]),
+);
+
 function describeStatus(
   result: OrderResult,
   filledSize: string,
   market: RefusalContext,
-): { status: OrderStatus; reason: string | null } {
-  const filledAny = Number(filledSize) > 0;
-  switch (result.status) {
-    case RESULT_STATUS_CODE.filled:
-      return { status: "filled", reason: null };
-    case RESULT_STATUS_CODE.rested:
-      return { status: filledAny ? "partiallyFilled" : "open", reason: null };
-    case RESULT_STATUS_CODE.remainderCancelled:
-      return {
-        status: filledAny ? "partiallyFilled" : "cancelled",
-        reason: noMatchReason(filledAny, market),
-      };
-    case RESULT_STATUS_CODE.remainderCancelledStepLimit:
-      return {
-        status: filledAny ? "partiallyFilled" : "cancelled",
-        reason: stepLimitReason(filledAny, market),
-      };
-    case RESULT_STATUS_CODE.remainderCancelledBookFull:
-      return {
-        status: filledAny ? "partiallyFilled" : "cancelled",
-        reason: `${nothingFilledLead(filledAny)}The remainder was cancelled: that side of the book is full.`,
-      };
-    case RESULT_STATUS_CODE.refusedPostOnlyWouldMatch:
-      return { status: "rejected", reason: "Refused: a post-only order would have matched." };
-    case RESULT_STATUS_CODE.remainderCancelledFillCheck:
-      return {
-        status: filledAny ? "partiallyFilled" : "cancelled",
-        reason: fillCheckReason(filledAny),
-      };
-    case RESULT_STATUS_CODE.refused:
-      return {
-        status: "rejected",
-        reason: describeProgramError(result.code, market) ?? ORDER_REFUSED_REASON,
-      };
-    default:
-      return { status: "rejected", reason: UNRECOGNISED_RESULT_REASON };
-  }
+): StatusWording {
+  const name = STATUS_NAMES.get(result.status);
+  if (name === undefined) return { status: "rejected", reason: UNRECOGNISED_RESULT_REASON };
+  return STATUS_WORDING[name](result, Number(filledSize) > 0, market);
 }
 
 /**

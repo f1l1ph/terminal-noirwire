@@ -32,6 +32,22 @@ interface MarginTarget {
   quoteSymbol: string;
   /** Funds the account has free, or null while unknown. */
   available: string | null;
+  /** The market's own initial margin in basis points, as its account states it; null while not read. */
+  initialMarginBps: number | null;
+  /** The base size of this market's resting buys and sells, which the position's margin backs too. */
+  openBids: string;
+  openAsks: string;
+}
+
+/** The most the dialog lets the trader take out: what the program allows at the mark, or null while it cannot be worked out. */
+export function mostRemovable(
+  target: Pick<MarginTarget, "position" | "mark" | "initialMarginBps" | "openBids" | "openAsks">,
+): bigint | null {
+  if (target.mark === null) return null;
+  return maxRemovableMargin(target.position, target.mark, target.initialMarginBps, {
+    openBids: target.openBids,
+    openAsks: target.openAsks,
+  });
 }
 
 /** The liquidation price in words, for the position row and the dialog's preview. */
@@ -122,7 +138,7 @@ export function MarginDialogBody({
   const upgradePaused = useUpgradePaused();
   const { position, quoteSymbol } = target;
 
-  const maxRemovable = target.mark === null ? null : maxRemovableMargin(position, target.mark);
+  const maxRemovable = mostRemovable(target);
   const available = target.available === null ? null : parseFixed(target.available);
   const checked = checkMarginAmount({ direction, text, maxRemovable, available });
   const extra =

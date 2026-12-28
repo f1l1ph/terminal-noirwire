@@ -10,10 +10,12 @@ import {
   marketPriceFor,
   type PriceForSize,
 } from "@/lib/trading/priceForSize";
+import { FILL_LIMIT_LINE, makersPerOrder } from "@/lib/trading/fillLimit";
 import { sizeLadder } from "@/lib/trading/sizeLadder";
 import type { TicketSize } from "@/lib/trading/ticketSizePrice";
 import type { Side } from "@/lib/trading/types";
 import { sectionLabel } from "@/components/ui/styles";
+import { useNextLayout } from "@/components/UpgradePause";
 
 /** Everything the panel says while there are no shown prices to price from. */
 export const NO_SHOWN_PRICES =
@@ -28,14 +30,22 @@ function cellNote(estimate: PriceForSize, side: Side): string | null {
   return direction === null ? percent : `${direction === "above" ? "+" : "-"}${percent}`;
 }
 
+/** The hover line on a size only part of which has a price. */
+function partNoteTitle(estimate: PriceForSize, cutByFillLimit: boolean): string | undefined {
+  if (estimate.uncovered <= 0n) return undefined;
+  return cutByFillLimit ? FILL_LIMIT_LINE : "Only this much of the size has a shown price";
+}
+
 function PriceCell({
   estimate,
   side,
   priceDecimals,
+  cutByFillLimit,
 }: {
   estimate: PriceForSize | null;
   side: Side;
   priceDecimals: number;
+  cutByFillLimit: boolean;
 }) {
   if (!estimate) return <td className="text-faint py-1 text-right whitespace-nowrap">No price</td>;
   const note = cellNote(estimate, side);
@@ -45,9 +55,7 @@ function PriceCell({
       {note && (
         <span
           className="text-faint ml-0.5 text-[10px]"
-          title={
-            estimate.uncovered > 0n ? "Only this much of the size has a shown price" : undefined
-          }
+          title={partNoteTitle(estimate, cutByFillLimit)}
         >
           {note}
         </span>
@@ -81,8 +89,13 @@ export function PriceForSizePanel({
   /** True on the phone, where it renders standalone; the desktop panel frame already names it. */
   bordered?: boolean;
 }) {
+  const makers = makersPerOrder(useNextLayout());
   const live = market && curve && sessionAt(market, now).open ? curve : null;
   const priceDecimals = market ? shownPriceDecimals(market) : 2;
+  const ladder = live
+    ? sizeLadder(live, ticketSize, priceDecimals, QUOTE_DISPLAY_DECIMALS, markPrice, makers)
+    : [];
+  const cutByFillLimit = ladder.some((row) => row.cutByFillLimit.buy || row.cutByFillLimit.sell);
   const buyFrom = live && marketPriceFor(live, "buy", markPrice);
   const sellFrom = live && marketPriceFor(live, "sell", markPrice);
   return (
@@ -120,30 +133,39 @@ export function PriceForSizePanel({
               </tr>
             </thead>
             <tbody>
-              {sizeLadder(live, ticketSize, priceDecimals, QUOTE_DISPLAY_DECIMALS, markPrice).map(
-                (row) => (
-                  <tr
-                    key={`${row.yours ? "yours" : "round"}-${row.value}`}
-                    aria-current={row.yours ? "true" : undefined}
-                    className={`border-line-subtle border-t ${row.yours ? "bg-elevated" : ""}`}
-                  >
-                    <th scope="row" className="py-1 text-left font-normal whitespace-nowrap">
-                      <span className="text-ink">
-                        {formatFixedPoint(row.value, row.yours ? QUOTE_DISPLAY_DECIMALS : 0)}
+              {ladder.map((row) => (
+                <tr
+                  key={`${row.yours ? "yours" : "round"}-${row.value}`}
+                  aria-current={row.yours ? "true" : undefined}
+                  className={`border-line-subtle border-t ${row.yours ? "bg-elevated" : ""}`}
+                >
+                  <th scope="row" className="py-1 text-left font-normal whitespace-nowrap">
+                    <span className="text-ink">
+                      {formatFixedPoint(row.value, row.yours ? QUOTE_DISPLAY_DECIMALS : 0)}
+                    </span>
+                    {row.yours && (
+                      <span className="text-ink-strong border-line-strong ml-1 rounded-full border px-1 text-[10px]">
+                        yours
                       </span>
-                      {row.yours && (
-                        <span className="text-ink-strong border-line-strong ml-1 rounded-full border px-1 text-[10px]">
-                          yours
-                        </span>
-                      )}
-                    </th>
-                    <PriceCell estimate={row.buy} side="buy" priceDecimals={priceDecimals} />
-                    <PriceCell estimate={row.sell} side="sell" priceDecimals={priceDecimals} />
-                  </tr>
-                ),
-              )}
+                    )}
+                  </th>
+                  <PriceCell
+                    estimate={row.buy}
+                    side="buy"
+                    priceDecimals={priceDecimals}
+                    cutByFillLimit={row.cutByFillLimit.buy}
+                  />
+                  <PriceCell
+                    estimate={row.sell}
+                    side="sell"
+                    priceDecimals={priceDecimals}
+                    cutByFillLimit={row.cutByFillLimit.sell}
+                  />
+                </tr>
+              ))}
             </tbody>
           </table>
+          {cutByFillLimit && <p className="text-warning text-[11px]">{FILL_LIMIT_LINE}</p>}
           <p className="text-faint text-[11px]">
             Estimates from the venue&apos;s shown prices, not a guarantee. The percent is the
             distance from the market price

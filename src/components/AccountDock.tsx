@@ -43,6 +43,7 @@ import { isStale, STALE_MARK_MS } from "@/lib/market-data/selectors";
 import { marketDisplayName } from "@/lib/market-data/displayName";
 import { shownPriceDecimals, sizeDecimalsOf } from "@/lib/market-data/precision";
 import { ASSUMED_TAKER_FEE_BPS, MAINTENANCE_MARGIN_BPS } from "@/lib/trading/risk";
+import { marketExposure } from "@/lib/trading/sizing";
 import type { OwnFillRecord } from "@/lib/trading/tags";
 import type {
   Balance,
@@ -199,6 +200,7 @@ export function AccountDock({
         {showsFigures && tab === "positions" && (
           <PositionsTable
             positions={positions}
+            openOrders={openOrders}
             collateral={collateral}
             marketSettings={marketSettings}
             marksByMarket={marksByMarket}
@@ -344,6 +346,7 @@ function leverageCell(
 
 function PositionsTable({
   positions,
+  openOrders,
   collateral,
   marketSettings,
   marksByMarket,
@@ -358,6 +361,8 @@ function PositionsTable({
 }: {
   margin: MarginAdapter;
   positions: Position[];
+  /** Resting orders count toward what an isolated position's margin must keep. */
+  openOrders: OpenOrder[];
   collateral: Balance | null;
   marketSettings: MarketSettingsLookup;
   marksByMarket: Record<string, { price: string; time: number } | null>;
@@ -488,6 +493,7 @@ function PositionsTable({
               };
 
           const margined = margin.position(position.market);
+          const resting = marketExposure(position.market, position.size, openOrders);
           const isolatedTarget =
             margined?.mode === "isolated" && settings
               ? {
@@ -499,6 +505,9 @@ function PositionsTable({
                   priceDecimals,
                   quoteSymbol,
                   available: collateral?.available ?? null,
+                  initialMarginBps: limits.get(position.market)?.imBps ?? null,
+                  openBids: resting.openBids ?? "0",
+                  openAsks: resting.openAsks ?? "0",
                 }
               : null;
           if (isolatedTarget) marginUsed = isolatedTarget.position.bucketMargin;

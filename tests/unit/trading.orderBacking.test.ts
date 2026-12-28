@@ -177,20 +177,13 @@ describe("the words for what backs an order", () => {
     );
   });
 
-  it("say where the missing money comes from", () => {
+  it("say what the order needs against what can back it", () => {
     const short = { needed: "150.750000", available: "150.000000" };
-    expect(backingShortfallText({ ...short, source: "account", holdsPosition: true, money })).toBe(
+    expect(backingShortfallText({ ...short, source: "account", withAccount: false, money })).toBe(
       "Needs up to 150.75 USDC for margin and fees, your account has 150.00 USDC. Lower the amount or leverage",
     );
-    expect(
-      backingShortfallText({ ...short, source: "ownMargin", holdsPosition: true, money }),
-    ).toBe(
-      "Needs up to 150.75 USDC for margin and fees, this position's own margin has 150.00 USDC. Add margin to it or lower the amount",
-    );
-    expect(
-      backingShortfallText({ ...short, source: "ownMargin", holdsPosition: false, money }),
-    ).toBe(
-      "Needs up to 150.75 USDC for margin and fees, this position's own margin has 150.00 USDC. Switch to Cross to use your account",
+    expect(backingShortfallText({ ...short, source: "ownMargin", withAccount: false, money })).toBe(
+      "Needs up to 150.75 USDC for margin and fees, this position's own margin has 150.00 USDC. Lower the amount or leverage",
     );
   });
 

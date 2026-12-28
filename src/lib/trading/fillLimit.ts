@@ -1,10 +1,33 @@
 import { formatDecimal } from "../format";
 import { toFixedPoint } from "./decimal";
+import { levelsFor, priceForSize, type PriceForSize, type PriceForSizeInput } from "./priceForSize";
 import type { TicketSizePrice } from "./ticketSizePrice";
 import type { NewOrderInput, OrderType, PlaceOrderResult, Side } from "./types";
 
 /** The most resting orders one order fills against on the next layout; the rest of the order is cancelled. */
 export const MAKERS_PER_ORDER = 8;
+
+/** The most resting orders one order fills against on the layout the exchange runs, or null where there is no such limit. */
+export function makersPerOrder(nextLayout: boolean): number | null {
+  return nextLayout ? MAKERS_PER_ORDER : null;
+}
+
+export interface PriceWithinFillLimit {
+  estimate: PriceForSize | null;
+  /** True when the walk stopped at `makersPerOrder` shown prices while more were inside the order's own price and part of the size had no price: that part would not fill in this order. */
+  cutByFillLimit: boolean;
+}
+
+/** The price for a size as one order fills it: through at most `makersPerOrder` shown prices, each counted as one resting order, where the exchange has that limit. */
+export function priceWithinFillLimit(
+  input: Omit<PriceForSizeInput, "maxLevels"> & { makersPerOrder: number | null },
+): PriceWithinFillLimit {
+  const { makersPerOrder: makers, ...walk } = input;
+  const estimate = priceForSize({ ...walk, maxLevels: makers });
+  const capped =
+    makers !== null && levelsFor(walk.curve, walk.side, walk.limitPrice).length > makers;
+  return { estimate, cutByFillLimit: capped && estimate !== null && estimate.uncovered > 0n };
+}
 
 const WHY = `one order fills against at most ${MAKERS_PER_ORDER} resting orders`;
 

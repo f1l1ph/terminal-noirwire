@@ -67,6 +67,8 @@ import { DesktopWorkspace } from "@/components/DesktopWorkspace";
 import { PhoneLayout, type PhoneView } from "@/components/PhoneLayout";
 import { fundedForQuest } from "@/lib/quests/invite";
 import {
+  partialFillEnded,
+  partialFillStep,
   WitnessRail,
   type OrderDescriptor,
   type RailStep,
@@ -301,6 +303,17 @@ export function Terminal() {
       };
     }
     const confirmedSteps = appendStep(baseSteps, "confirmed", Date.now());
+    const partial = partialFillStep(result);
+    if (partial) {
+      return {
+        market: descriptor.market,
+        descriptor,
+        baseSteps: appendStep(confirmedSteps, partial.type, Date.now(), partial.detail),
+        trackedOrderId: null,
+        trackedTag: result.tag,
+        pendingPlace: null,
+      };
+    }
     if (result.status === "cancelled") {
       return {
         market: descriptor.market,
@@ -842,7 +855,11 @@ export function Terminal() {
           baseSteps: appendStep(prev.baseSteps, type, Date.now()),
         }));
       }
-    } else if (trackedFills.length > 0 && lastStep?.type !== "filled") {
+    } else if (
+      trackedFills.length > 0 &&
+      lastStep?.type !== "filled" &&
+      !partialFillEnded(lastStep)
+    ) {
       if (relevantSession.pendingPlace?.expiresAtMs === null) {
         // One of its own fills proves the held order ran.
         trading.releaseUnknownOutcome(selectedMarketId, relevantSession.trackedTag ?? undefined);

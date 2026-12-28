@@ -127,6 +127,9 @@ const target = {
   priceDecimals: 2,
   quoteSymbol: "nUSD",
   available: "50",
+  initialMarginBps: 1000,
+  openBids: "0",
+  openAsks: "0",
 };
 
 describe("isolated margin line and dialog", () => {

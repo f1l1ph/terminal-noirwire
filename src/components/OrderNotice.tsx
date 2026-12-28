@@ -2,6 +2,7 @@ import { formatClockTime } from "@/lib/format";
 import {
   describeOrder,
   describeOrderBrief,
+  shownDetail,
   STEP_LABELS,
   type OrderDescriptor,
   type RailStep,
@@ -25,9 +26,7 @@ export function OrderNotice({
   const last = steps.at(-1);
   if (!order || !last) return null;
   const problem = last.type === "rejected";
-  const showDetail =
-    last.detail &&
-    (last.type === "rejected" || last.type === "cancelled" || last.type === "unknown");
+  const detail = shownDetail(last);
   if (compact) {
     return (
       <div className="flex flex-col gap-0.5 text-[12px]" role={problem ? "alert" : "status"}>
@@ -38,8 +37,8 @@ export function OrderNotice({
           {" · "}
           {formatClockTime(new Date(last.at))}
         </p>
-        {showDetail && (
-          <p className={`text-[11px] ${problem ? "text-danger" : "text-faint"}`}>{last.detail}</p>
+        {detail && (
+          <p className={`text-[11px] ${problem ? "text-danger" : "text-faint"}`}>{detail}</p>
         )}
       </div>
     );
@@ -56,7 +55,7 @@ export function OrderNotice({
           {formatClockTime(new Date(last.at))}
         </span>
       </p>
-      {showDetail && <p className={problem ? "text-danger" : "text-faint"}>{last.detail}</p>}
+      {detail && <p className={problem ? "text-danger" : "text-faint"}>{detail}</p>}
     </div>
   );
 }

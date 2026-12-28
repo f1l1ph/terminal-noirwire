@@ -22,6 +22,7 @@ import {
   Instructions,
   MARKET_ACCESS,
   MARKET_KIND,
+  MAX_SKIPS,
   OrderInvalid as SdkOrderInvalid,
   OrderKeyManager,
   ORDER_TYPE,
@@ -86,7 +87,7 @@ export type {
   WithdrawalUndetermined,
   Withdrawn,
 };
-export { randomSecret, parseOrderKeyCheckpoint, REUSE_COOLDOWN_MS };
+export { randomSecret, parseOrderKeyCheckpoint, REUSE_COOLDOWN_MS, MAX_SKIPS };
 export { isKeysRecovering } from "./recovering";
 /** The program's owner-action errors as a failed transaction reports them (6151 to 6154). */
 export const OWNER_ERROR_CODE = OWNER_TRANSACTION_ERROR;

@@ -90,42 +90,46 @@ describe("explanations and the loss limit", () => {
 });
 
 describe("initial margin requirement", () => {
-  it("is 20% of the notional at the mark, rounded up", () => {
-    expect(show(initialMarginRequirement(fp("10"), fp("100")))).toBe("200.0000");
-    expect(show(initialMarginRequirement(fp("-0.000000003"), fp("1")))).toBe("0.0000");
-    expect(initialMarginRequirement(fp("-0.000000003"), fp("1"))).toBe(1n);
+  it("is the market's own share of the notional at the mark, rounded up", () => {
+    expect(show(initialMarginRequirement(fp("10"), fp("100"), 2000))).toBe("200.0000");
+    expect(show(initialMarginRequirement(fp("10"), fp("100"), 1000))).toBe("100.0000");
+    expect(show(initialMarginRequirement(fp("-0.000000003"), fp("1"), 2000))).toBe("0.0000");
+    expect(initialMarginRequirement(fp("-0.000000003"), fp("1"), 2000)).toBe(1n);
   });
 });
 
-describe("maxRemovableMargin", () => {
+describe("maxRemovableMargin, on a market that keeps 20%", () => {
+  const removable = (position: IsolatedPositionState, mark: string) =>
+    maxRemovableMargin(position, mark, 2000);
+
   it("is zero when the margin only just meets the requirement", () => {
-    expect(maxRemovableMargin(LONG, "100")).toBe(0n);
+    expect(removable(LONG, "100")).toBe(0n);
   });
 
   it("removes the excess over the requirement, down to a whole cent", () => {
     // Margin 300, notional 1000, requirement 200: 100 removable.
-    expect(show(maxRemovableMargin({ ...LONG, bucketMargin: "300" }, "100")!)).toBe("100.0000");
+    expect(show(removable({ ...LONG, bucketMargin: "300" }, "100")!)).toBe("100.0000");
     // Mark 100.005: equity 300.05, requirement 200.01, excess 100.04.
-    expect(show(maxRemovableMargin({ ...LONG, bucketMargin: "300" }, "100.005")!)).toBe("100.0400");
+    expect(show(removable({ ...LONG, bucketMargin: "300" }, "100.005")!)).toBe("100.0400");
     // Mark 99.995: equity 299.95, requirement 199.99, excess 99.96.
-    expect(show(maxRemovableMargin({ ...LONG, bucketMargin: "300" }, "99.995")!)).toBe("99.9600");
+    expect(show(removable({ ...LONG, bucketMargin: "300" }, "99.995")!)).toBe("99.9600");
   });
 
   it("counts a loss against the trader", () => {
     // Mark 95: equity 300 - 50 = 250, requirement 190, so 60 removable.
-    expect(show(maxRemovableMargin({ ...LONG, bucketMargin: "300" }, "95")!)).toBe("60.0000");
+    expect(show(removable({ ...LONG, bucketMargin: "300" }, "95")!)).toBe("60.0000");
   });
 
   it("never offers more than the margin put in", () => {
     // Mark 120: equity 500, requirement 240: 260 is within the 300 put in.
-    expect(show(maxRemovableMargin({ ...LONG, bucketMargin: "300" }, "120")!)).toBe("260.0000");
+    expect(show(removable({ ...LONG, bucketMargin: "300" }, "120")!)).toBe("260.0000");
     // Mark 200: equity 1250, requirement 400, but only the 250 put in can be taken out.
-    expect(show(maxRemovableMargin({ ...LONG, bucketMargin: "250" }, "200")!)).toBe("250.0000");
+    expect(show(removable({ ...LONG, bucketMargin: "250" }, "200")!)).toBe("250.0000");
   });
 
   it("is null when a figure cannot be read", () => {
-    expect(maxRemovableMargin({ ...LONG, bucketMargin: "x" }, "100")).toBeNull();
-    expect(maxRemovableMargin(LONG, "")).toBeNull();
+    expect(removable({ ...LONG, bucketMargin: "x" }, "100")).toBeNull();
+    expect(removable(LONG, "")).toBeNull();
   });
 });
 
