@@ -30,6 +30,8 @@ import { HoldingThroughClose } from "@/components/HoldingThroughClose";
 import { EarningsAhead } from "@/components/EarningsAhead";
 import { EARNINGS, earningsFor } from "@/lib/market-data/earnings";
 import { sessionAt } from "@/lib/market-data/session";
+import { SESSION_NOT_AVAILABLE, type SessionAdapter } from "@/lib/trading/sessionAdapter";
+import { windDownText } from "@/lib/trading/sessionOrders";
 import { holdThroughClose } from "@/lib/trading/closeHold";
 import { earningsAhead } from "@/lib/trading/earningsAhead";
 import {
@@ -111,9 +113,12 @@ export function AccountDock({
   triggers = null,
   figuresAway = false,
   margin = MARGIN_NOT_AVAILABLE,
+  session = SESSION_NOT_AVAILABLE,
 }: {
   /** Where each position's margin mode, margin and funding come from; nothing about them is shown while it has none. */
   margin?: MarginAdapter;
+  /** Each market's session as the exchange states it; a position in a market being closed for good is settled, not closed by an order. */
+  session?: SessionAdapter;
   /** Trading is on another device, so the lists are not loaded here: each tab says so instead of showing an empty state that would claim there is nothing. */
   figuresAway?: boolean;
   tab: Tab;
@@ -212,6 +217,7 @@ export function AccountDock({
             onReduce={onReducePosition}
             triggers={triggers}
             margin={margin}
+            session={session}
           />
         )}
         {showsFigures && tab === "openOrders" && (
@@ -358,8 +364,10 @@ function PositionsTable({
   onReduce,
   triggers,
   margin,
+  session,
 }: {
   margin: MarginAdapter;
+  session: SessionAdapter;
   positions: Position[];
   /** Resting orders count toward what an isolated position's margin must keep. */
   openOrders: OpenOrder[];
@@ -382,10 +390,18 @@ function PositionsTable({
   const editingSettings = editing ? marketSettings(editing.market) : undefined;
   const editingMark = editing ? (marksByMarket[editing.market] ?? null) : null;
   if (open.length === 0) {
-    return exposureUnreadable ? (
-      <UnreadableExposureNote />
-    ) : (
-      <EmptyState title="No positions yet" hint="Your positions appear here once an order fills." />
+    return (
+      <>
+        {triggers && <TriggerNotice controls={triggers} />}
+        {exposureUnreadable ? (
+          <UnreadableExposureNote />
+        ) : (
+          <EmptyState
+            title="No positions yet"
+            hint="Your positions appear here once an order fills."
+          />
+        )}
+      </>
     );
   }
   const markOf = freshMarkLookup(marksByMarket, now);
@@ -451,8 +467,9 @@ function PositionsTable({
                 now,
               })
             : null;
+          const settlesAt = session.session(position.market)?.windDownPrice;
           const safeCutFor = (percent: number): SafeCut =>
-            exposureUnreadable
+            exposureUnreadable || settlesAt !== undefined
               ? { kind: "unknown" }
               : positionSafeCut(
                   open,
@@ -654,24 +671,30 @@ function PositionsTable({
                   onEdit={() => setEditingMarket(position.market)}
                 />
               )}
-              <div className="mt-3 flex gap-2">
-                <button
-                  type="button"
-                  className={`${btnGhost} flex-1 text-[12px]`}
-                  disabled={upgradePaused}
-                  onClick={() => onReduce(position)}
-                >
-                  Reduce
-                </button>
-                <button
-                  type="button"
-                  className={`${btnGhost} flex-1 text-[12px]`}
-                  disabled={upgradePaused}
-                  onClick={() => onClose(position)}
-                >
-                  Close position
-                </button>
-              </div>
+              {settlesAt !== undefined ? (
+                <p role="status" className="text-warning mt-3 text-[12px]">
+                  {windDownText(settlesAt)}
+                </p>
+              ) : (
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    className={`${btnGhost} flex-1 text-[12px]`}
+                    disabled={upgradePaused}
+                    onClick={() => onReduce(position)}
+                  >
+                    Reduce
+                  </button>
+                  <button
+                    type="button"
+                    className={`${btnGhost} flex-1 text-[12px]`}
+                    disabled={upgradePaused}
+                    onClick={() => onClose(position)}
+                  >
+                    Close position
+                  </button>
+                </div>
+              )}
             </li>
           );
         })}

@@ -166,6 +166,17 @@ describe("the margin adapter over the account and the exchange's markets", () =>
     });
   });
 
+  it("says when the exits behind the lock are being read again after the position changed", () => {
+    const rereading = state({
+      positions: {},
+      exitsHeld: { "NSOL-PERP": 1 },
+      exitsChecking: { "NSOL-PERP": true },
+    });
+    expect(
+      chainMarginAdapter(chain(), rereading, NO_CALLS).marketMargin("NSOL-PERP"),
+    ).toMatchObject({ hasExit: true, exitsChecking: true });
+  });
+
   it("gives an isolated position its bucket, size, cash flow and maintenance ratio", () => {
     const adapter = chainMarginAdapter(chain(), state(), NO_CALLS);
     expect(adapter.position("NSOL-PERP")).toEqual({

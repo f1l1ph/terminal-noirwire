@@ -641,6 +641,8 @@ export function Terminal() {
     positions: trading.state.positions,
     statuses: trading.state.triggers,
     exits: trading.state.exits,
+    filled: trading.state.exitsFilled,
+    fills: ownFillsForMarket,
     blocked: tabGuard.elsewhere
       ? TRADING_IN_OTHER_TAB_NOTICE
       : tradingAway
@@ -1124,6 +1126,7 @@ export function Terminal() {
       bordered={!isDesktop}
       triggers={positionTriggers}
       margin={marginAdapter}
+      session={sessionAdapter}
     />
   );
 

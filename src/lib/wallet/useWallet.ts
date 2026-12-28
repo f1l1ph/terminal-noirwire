@@ -6,6 +6,7 @@ import {
   browserLocalStorage,
   clearWallet,
   createWallet,
+  forgetRetiredOwnerData,
   importWallet,
   loadLegacyWallet,
   lockedWalletAddress,
@@ -65,6 +66,9 @@ function subscribe(listener: () => void): () => void {
 
 function getSnapshot(): WalletSnapshot {
   if (snapshot === undefined) {
+    if (typeof window !== "undefined" && window.localStorage) {
+      forgetRetiredOwnerData(window.localStorage);
+    }
     if (isMainnetBuild()) {
       // A mainnet build holds no wallet secret: whatever a test build left
       // in this browser's storage is never read.

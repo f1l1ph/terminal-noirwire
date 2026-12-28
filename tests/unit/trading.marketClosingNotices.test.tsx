@@ -4,6 +4,8 @@ import { AccountDock } from "@/components/AccountDock";
 import { OrderEntry } from "@/components/OrderEntry";
 import { closesSoonAt, opensAtText } from "@/lib/market-data/session";
 import type { MarketInfo } from "@/lib/market-data/types";
+import type { SessionAdapter } from "@/lib/trading/sessionAdapter";
+import { windDownText } from "@/lib/trading/sessionOrders";
 import type { Balance, Position } from "@/lib/trading/types";
 
 const NOW = new Date(2026, 11, 23, 15, 45).getTime();
@@ -141,9 +143,10 @@ describe("the ticket for an open market near its close", () => {
 
 const LONG: Position = { market: NVDA.id, size: "2.000", entryPrice: "118.000000" };
 
-function dock(market: MarketInfo, now: number): string {
+function dock(market: MarketInfo, now: number, session?: SessionAdapter): string {
   return renderToStaticMarkup(
     <AccountDock
+      session={session}
       tab="positions"
       onTabChange={() => {}}
       positions={[LONG]}
@@ -179,5 +182,27 @@ describe("a position held in a closed market", () => {
 
   it("carries no session line while the market is open", () => {
     expect(statusLines(dock(NVDA, NOW))).toHaveLength(0);
+  });
+});
+
+describe("a position held in a market being closed for good", () => {
+  const closing: SessionAdapter = {
+    session: (id) =>
+      id === NVDA.id
+        ? { state: "closed", reopensAt: null, closesAt: null, windDownPrice: "119.50" }
+        : null,
+  };
+  const buttons = (html: string) =>
+    [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((match) => match[1]);
+
+  it("says on its row the price it will be settled at", () => {
+    expect(statusLines(dock(NVDA, NOW, closing))).toContain(windDownText("119.50"));
+  });
+
+  it("offers no close and no reduce, since no order can trade there", () => {
+    const shown = buttons(dock(NVDA, NOW, closing));
+    expect(shown).not.toContain("Close position");
+    expect(shown).not.toContain("Reduce");
+    expect(buttons(dock(NVDA, NOW))).toEqual(expect.arrayContaining(["Reduce", "Close position"]));
   });
 });

@@ -53,7 +53,7 @@ export function chainMarginAdapter(
   chain: ChainMarkets | null,
   state: Pick<
     TraderState,
-    "positions" | "openOrders" | "marginModes" | "freeDirectSlots" | "exitsHeld"
+    "positions" | "openOrders" | "marginModes" | "freeDirectSlots" | "exitsHeld" | "exitsChecking"
   >,
   calls: MarginCalls,
 ): MarginAdapter {
@@ -75,6 +75,7 @@ export function chainMarginAdapter(
         holdsPosition: state.positions[market] !== undefined,
         hasRestingOrder: state.openOrders.some((order) => order.market === market),
         hasExit: (state.exitsHeld?.[market] ?? 0) > 0,
+        ...(state.exitsChecking?.[market] ? { exitsChecking: true } : {}),
         freeDirectSlots: state.freeDirectSlots ?? 0,
         bucketMargin: read.bucketMargin,
       };

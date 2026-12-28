@@ -1,5 +1,5 @@
 import type { Connection, PublicKey } from "@solana/web3.js";
-import { ownerDataKeys, type KeyValueStore } from "../wallet/index";
+import { ownerDataKeys, type KeyValueStore, type ListableStore } from "../wallet/index";
 import { StaleSigner, type OwnerSigner } from "../wallet/ownerSigner";
 import { signInSigner } from "./keys";
 import { forgetToken, rememberToken } from "./redact";
@@ -87,11 +87,7 @@ export function saveSignInToken(
 /** How many times each owner's token was wiped in this page; a sign-in that began before a wipe must not save its token after it. */
 const wipes = new Map<string, number>();
 
-/** A store that can list its keys, as `localStorage` can. */
-export type ListableStore = KeyValueStore & {
-  readonly length: number;
-  key(index: number): string | null;
-};
+export type { ListableStore };
 
 /**
  * Wipes the stored token of every owner but `keep`: a token left by an owner

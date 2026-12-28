@@ -9,6 +9,12 @@ export interface KeyValueStore {
   removeItem(key: string): void;
 }
 
+/** A store whose keys can be read back one by one, as the browser's own can. */
+export type ListableStore = KeyValueStore & {
+  readonly length: number;
+  key(index: number): string | null;
+};
+
 /** Where earlier builds kept the secret as plain hex. Read only to encrypt it; never written. */
 const LEGACY_SECRET_KEY = "noirwire-terminal-wallet-secret";
 /** The owner secret, encrypted under the trader's passphrase (see sealedSecret.ts). */
@@ -31,6 +37,27 @@ export const ownerDataKeys = {
   questDevice: (address: string) => `noirwire-terminal-quest-device:${address}`,
   questQueue: (address: string) => `noirwire-terminal-quest-queue:${address}`,
 };
+
+/** What earlier builds kept under an owner address and this one never reads, by the start of its key. */
+const RETIRED_OWNER_DATA = ["noirwire-terminal-exit-handles:"];
+
+/**
+ * Removes, under every owner address, what an earlier build kept and this
+ * one never reads, so it does not stay in the browser for good. Storage
+ * that cannot be listed is left as it is.
+ */
+export function forgetRetiredOwnerData(storage: ListableStore): void {
+  try {
+    const retired: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key && RETIRED_OWNER_DATA.some((prefix) => key.startsWith(prefix))) retired.push(key);
+    }
+    for (const key of retired) storage.removeItem(key);
+  } catch {
+    // Nothing to remove from storage that cannot be reached.
+  }
+}
 
 export function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes)

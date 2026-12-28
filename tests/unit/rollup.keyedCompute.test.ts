@@ -1,12 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { Keypair, type Connection, type TransactionInstruction } from "@solana/web3.js";
-import { freshOrderKeys, PACKAGE_PROGRAM_ID, TraderClient } from "@/lib/rollup/sdk";
-import { EXIT_KIND } from "@noirwire/orderbook";
+import {
+  Keypair,
+  type Connection,
+  type PublicKey,
+  type TransactionInstruction,
+} from "@solana/web3.js";
+import {
+  freshOrderKeys,
+  PACKAGE_PROGRAM_ID,
+  randomSecret,
+  TRIGGER_KIND_CODE,
+  TraderClient,
+} from "@/lib/rollup/sdk";
+import { AddressesV4, EXIT_KIND, HOME_PAGES_ON } from "@noirwire/orderbook";
 import {
   carriedSpecOf,
   carriedSpecsOf,
+  exitSpecOf,
   NEXT_COMPUTE_UNITS,
   nextComputeRequest,
+  nextRootOf,
+  NextLayoutCalls,
   type NextExit,
 } from "@/lib/rollup/sdkNext";
 
@@ -50,6 +64,135 @@ describe("what every order-key transaction opens with", () => {
     const request = nextComputeRequest();
     expect(request.programId.toBase58()).toBe("ComputeBudget111111111111111111111111111111");
     expect(request.data.readUInt32LE(1)).toBe(NEXT_COMPUTE_UNITS);
+  });
+});
+
+/** A root record with perp markets 0 and 9 (two risk pages), the pool on and market 0 extended. */
+function rootRecord(): Uint8Array {
+  const data = Buffer.alloc(256);
+  data.write("nwroot4_", 0, "latin1");
+  data.writeUInt8(1, 8);
+  const perps = (1n << 0n) | (1n << 9n);
+  data.writeBigUInt64LE(perps, 16);
+  data.writeBigUInt64LE(perps, 24);
+  data.writeUInt32LE(0xff, 32);
+  data.writeUInt8(HOME_PAGES_ON, 36);
+  data.writeBigUInt64LE(1n << 0n, 64);
+  return new Uint8Array(data);
+}
+
+type SdkInner = Record<string, unknown> & { end(watched: unknown): void };
+
+/**
+ * The terminal's client as a session on the next layout builds it, with the
+ * package's own send replaced by a recorder: every transaction a keyed call
+ * would sign is kept, compute request and all, and nothing is sent.
+ */
+function recordingClient(root: Uint8Array) {
+  const programId = PACKAGE_PROGRAM_ID;
+  const rootAddress = new AddressesV4(programId).root4;
+  const connection = {
+    getAccountInfo: async (address: PublicKey) =>
+      address.equals(rootAddress) ? { data: Buffer.from(root) } : null,
+  } as unknown as Connection;
+  const calls = new NextLayoutCalls(programId, nextRootOf(root).pages);
+  const client = new TraderClient(
+    connection,
+    connection,
+    Keypair.generate().publicKey,
+    freshOrderKeys(new Uint8Array(32).fill(7)),
+    programId,
+    { push: false, instructions: calls, computeUnits: NEXT_COMPUTE_UNITS },
+  );
+  const sent: TransactionInstruction[][] = [];
+  const result = {
+    clientOrderId: 1n,
+    orderSeq: 0n,
+    filled: 0n,
+    filledNotional: 0n,
+    rested: 0n,
+    cancelled: 0n,
+    fee: 0n,
+    kind: 1,
+    status: 1,
+    code: 0,
+  };
+  const inner = (client as unknown as { inner: SdkInner }).inner;
+  Object.assign(inner, {
+    perpMarkets: async () => [0, 9],
+    checkAgainstMarket: async () => {},
+    onRollupTime: (
+      _now: unknown,
+      seconds: number,
+      attempt: (clock: () => number, within: number) => unknown,
+    ) => attempt(() => 0, seconds),
+    watermark: async () => ({ results: [] }),
+    confirmed: async (
+      watched: unknown,
+      _now: unknown,
+      _waits: unknown,
+      instructions: () => TransactionInstruction[],
+    ) => {
+      sent.push(instructions());
+      inner.end(watched);
+      return { result, view: { results: [] }, sentAt: 0, resultAt: 0 };
+    },
+  });
+  return { client, calls, sent };
+}
+
+/** What an outsider can tell a transaction by: the accounts it names and whether each is written, and its compute request. */
+function publicFace(transaction: TransactionInstruction[], hidden: readonly PublicKey[]) {
+  const [request, ...rest] = transaction;
+  const accounts = new Set<string>();
+  for (const instruction of rest) {
+    for (const meta of instruction.keys) {
+      if (meta.isSigner || hidden.some((key) => key.equals(meta.pubkey))) continue;
+      accounts.add(`${meta.pubkey.toBase58()}:${meta.isWritable ? "w" : "r"}`);
+    }
+  }
+  return {
+    request: { program: request.programId.toBase58(), data: request.data.toString("hex") },
+    instructions: transaction.length,
+    accounts: [...accounts].sort(),
+  };
+}
+
+describe("every call signed with an order key on the next layout", () => {
+  it("names the same public accounts and asks for the same compute, whatever the call", async () => {
+    const market = 0;
+    const { client, calls, sent } = recordingClient(rootRecord());
+    const secret = randomSecret();
+    const order = { side: 0, orderType: 0, price: 1n, size: 10n, reduceOnly: false, secret };
+    const exit: NextExit = { kind: "stopLoss", trigger: 1n, worst: 1n, size: 0n, secret };
+    calls.carryExits(secret, [exit], order.size);
+    await client.placeOrder(market, order);
+    calls.release(secret);
+    await client.cancelOrder(market, 5n);
+    await client.cancelAll(market);
+    await client.syncView(market);
+    await client.listExits(market).catch(() => null);
+    await client.replaceExit(market, 21n, exitSpecOf(exit));
+    calls.aimCancel(market, "stopLoss", 21n);
+    await client.cancelTrigger(market, TRIGGER_KIND_CODE.stopLoss);
+    await client.cancelExits(market);
+    await client.setTrigger(market, {
+      kind: TRIGGER_KIND_CODE.stopLoss,
+      triggerPrice: 1n,
+      worstPrice: 1n,
+      size: 0n,
+      secret,
+    });
+
+    expect(sent).toHaveLength(9);
+    // The market's exit heap is sealed: no outsider reads it or its signatures.
+    const sealedHeap = new AddressesV4(PACKAGE_PROGRAM_ID).heap(market);
+    const faces = sent.map((transaction) => publicFace(transaction, [sealedHeap]));
+    expect(faces[0].request).toEqual({
+      program: "ComputeBudget111111111111111111111111111111",
+      data: nextComputeRequest().data.toString("hex"),
+    });
+    for (const face of faces) expect(face).toEqual(faces[0]);
   });
 });
 

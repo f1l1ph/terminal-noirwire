@@ -400,6 +400,7 @@ export function NextFixture({ scenario }: { scenario: NextScenario }) {
       limits={LIMITS}
       triggers={controls}
       margin={margin}
+      session={session}
     />
   );
 

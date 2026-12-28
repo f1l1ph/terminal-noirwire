@@ -65,6 +65,9 @@ export function listedExitOf(facts: ListedExitFacts, market: BoundMarket): Liste
     size: facts.lots === null ? null : lotsToSize(market.units, facts.lots, market.sizeDecimals),
     slippageBps: slippage,
     withOrder: facts.fromOrder,
+    ...(facts.orderShareBps !== null && facts.lots === 0n
+      ? { orderShareBps: facts.orderShareBps }
+      : {}),
     state: listedStateOf(facts),
   };
 }

@@ -36,7 +36,7 @@ import {
   nextView,
   type SentResult,
 } from "./support/nextLayoutFixtures";
-import { programRefusal } from "./support/rollupFixtures";
+import { PERP_MARKET, programRefusal } from "./support/rollupFixtures";
 
 const PLACE_KIND = 1;
 const FILLED = 1;
@@ -108,6 +108,7 @@ const listedExit = (over: Partial<ListedExitFacts> = {}): ListedExitFacts => ({
   worst: 138_600n,
   lots: null,
   fromOrder: false,
+  orderShareBps: null,
   state: "armed",
   unfillable: false,
   blocked: false,
@@ -128,11 +129,24 @@ function exitsSetup(options: {
   remove?: (handle: bigint) => SentResult;
   client?: Partial<TraderClientLike>;
   gates?: number;
+  view?: () => View;
+  now?: () => number;
+  mark?: string;
 }) {
   const events: string[] = [];
   const lists = [...options.lists];
+  const { mark } = options;
   const setup = nextSetup({
-    view: () => nextView(1_000n),
+    view: options.view ?? (() => nextView(1_000n)),
+    now: options.now,
+    ...(mark
+      ? {
+          marketSettings: (id: string) =>
+            id === PERP_MARKET.id
+              ? { ...PERP_MARKET, markPrice: mark, markPriceUpdatedAtMs: Date.now() }
+              : undefined,
+        }
+      : {}),
     gates: options.gates,
     client: {
       listExits: async () => {
@@ -310,6 +324,60 @@ describe("a position's exits as the exchange lists them on the next layout", () 
     expect(state.exitsHeld).toEqual({ "NSOL-PERP": 2 });
   });
 
+  it("keeps the share of its order one an order carries will cover while that order has filled nothing", async () => {
+    const unstarted = listedExit({
+      handle: 11n,
+      lots: 0n,
+      fromOrder: true,
+      orderShareBps: 4_000,
+      state: "waiting",
+    });
+    const started = listedExit({ handle: 12n, lots: 400n, fromOrder: true, orderShareBps: 4_000 });
+    const { rollup } = exitsSetup({ lists: [[unstarted, started]] });
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    const exits = (await rollup.fetchState(NEXT_WALLET)).exits?.["NSOL-PERP"]?.exits;
+    expect(exits?.[0]).toMatchObject({ size: "0.000", orderShareBps: 4_000 });
+    expect(exits?.[1]).not.toHaveProperty("orderShareBps");
+  });
+
+  it("lists the exits again once the position is closed, checking them until then", async () => {
+    let base = 1_000n;
+    let clock = Date.now();
+    const { rollup, events } = exitsSetup({
+      lists: [[OWN_STOP], []],
+      view: () => nextView(base, base === 0n ? 2 : 1),
+      now: () => clock,
+    });
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    expect((await rollup.fetchState(NEXT_WALLET)).exitsHeld).toEqual({ "NSOL-PERP": 1 });
+    clock += 1_000;
+    base = 0n;
+    const closed = await rollup.fetchState(NEXT_WALLET);
+    expect(closed.exitsChecking).toEqual({ "NSOL-PERP": true });
+    await vi.waitFor(() => expect(events).toEqual(["list", "sync", "list"]));
+    const relisted = await rollup.fetchState(NEXT_WALLET);
+    expect(relisted.exitsHeld).toEqual({});
+    expect(relisted.exitsChecking).toBeUndefined();
+  });
+
+  it("never holds the mode on a count older than the position once listing again fails", async () => {
+    let base = 1_000n;
+    let clock = Date.now();
+    const { rollup, events } = exitsSetup({
+      lists: [[OWN_STOP], new Error("the view no longer holds the exits listed on market 0")],
+      view: () => nextView(base, base === 0n ? 2 : 1),
+      now: () => clock,
+    });
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    clock += 1_000;
+    base = 0n;
+    await rollup.fetchState(NEXT_WALLET);
+    await vi.waitFor(() => expect(events).toEqual(["list", "sync", "list"]));
+    const state = await rollup.fetchState(NEXT_WALLET);
+    expect(state.exitsHeld).toEqual({});
+    expect(state.exitsChecking).toBeUndefined();
+  });
+
   it("reads a stuck exit as stuck, as the exchange marks it", async () => {
     const { rollup } = exitsSetup({
       lists: [[listedExit({ unfillable: true }), listedExit({ handle: 22n, blocked: true })]],
@@ -381,6 +449,106 @@ describe("a position's exits as the exchange lists them on the next layout", () 
   });
 });
 
+describe("an exit seen to fill between two lists on the next layout", () => {
+  /** A long of one lot listed with `lists` in turn; `shrink` shows the position at `to` lots a second later. */
+  function firing(lists: ListedExitFacts[][], mark = "139.50", client?: Partial<TraderClientLike>) {
+    let base = 1_000n;
+    let written = 1;
+    let clock = Date.now();
+    const setup = exitsSetup({
+      lists,
+      view: () => nextView(base, written),
+      now: () => clock,
+      mark,
+      client,
+    });
+    const shrink = (to: bigint) => {
+      base = to;
+      written = 10;
+      clock += 1_000;
+    };
+    return { ...setup, shrink };
+  }
+
+  it("shows a stop loss gone from the list while the position shrank by its size as filled", async () => {
+    const { rollup, shrink } = firing([[CARRIED_STOP, OWN_PROFIT], [OWN_PROFIT]]);
+    await rollup.fetchState(NEXT_WALLET);
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    shrink(600n);
+    await rollup.fetchState(NEXT_WALLET);
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    const state = await rollup.fetchState(NEXT_WALLET);
+    expect(state.exitsFilled).toEqual([
+      {
+        id: "NSOL-PERP:11",
+        market: "NSOL-PERP",
+        kind: "stopLoss",
+        side: "sell",
+        closed: "0.400",
+        heldAtMs: expect.any(Number),
+      },
+    ]);
+  });
+
+  it("shows it once the position is seen to shrink, when the list came first", async () => {
+    const { rollup, shrink } = firing([[OWN_STOP], []]);
+    await rollup.fetchState(NEXT_WALLET);
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    expect((await rollup.fetchState(NEXT_WALLET)).exitsFilled).toBeUndefined();
+    shrink(0n);
+    const state = await rollup.fetchState(NEXT_WALLET);
+    expect(state.exitsFilled?.map((filled) => [filled.kind, filled.closed])).toEqual([
+      ["stopLoss", "1.000"],
+    ]);
+  });
+
+  it("says nothing of an exit for the whole position the mark never reached", async () => {
+    const { rollup, shrink } = firing([[OWN_STOP], []], "150.00");
+    await rollup.fetchState(NEXT_WALLET);
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    shrink(0n);
+    await rollup.fetchState(NEXT_WALLET);
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    expect((await rollup.fetchState(NEXT_WALLET)).exitsFilled).toBeUndefined();
+  });
+
+  it("names the one the mark reached when both kinds went with the position", async () => {
+    const { rollup, shrink } = firing([[OWN_STOP, OWN_PROFIT], []], "161.00");
+    await rollup.fetchState(NEXT_WALLET);
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    shrink(0n);
+    await rollup.fetchState(NEXT_WALLET);
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    const filled = (await rollup.fetchState(NEXT_WALLET)).exitsFilled;
+    expect(filled?.map((exit) => exit.kind)).toEqual(["takeProfit"]);
+  });
+
+  it("says nothing of an exit gone while an order was sent on the market", async () => {
+    const { rollup, events, shrink } = firing([[CARRIED_STOP], []], "139.50", {
+      placeOrder: (async (_marketId, order) =>
+        placedAnswer(order)) as TraderClientLike["placeOrder"],
+    });
+    await rollup.fetchState(NEXT_WALLET);
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    await rollup.placeOrder(NEXT_WALLET, { ...ORDER, side: "sell", exits: undefined });
+    await vi.waitFor(() => expect(events.filter((event) => event === "list")).toHaveLength(2));
+    shrink(600n);
+    expect((await rollup.fetchState(NEXT_WALLET)).exitsFilled).toBeUndefined();
+  });
+
+  it("says nothing of one the trader took back", async () => {
+    const { rollup, shrink } = firing([[CARRIED_STOP], [CARRIED_STOP], []]);
+    await rollup.fetchState(NEXT_WALLET);
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    await rollup.cancelTrigger(NEXT_WALLET, "NSOL-PERP", "stopLoss");
+    shrink(600n);
+    await rollup.fetchState(NEXT_WALLET);
+    await rollup.syncMarket(NEXT_WALLET, "NSOL-PERP");
+    expect((await rollup.fetchState(NEXT_WALLET)).exitsFilled).toBeUndefined();
+  });
+});
+
 describe("an exit edited or removed on the next layout", () => {
   const STOP = {
     kind: "stopLoss" as const,
@@ -433,6 +601,28 @@ describe("an exit edited or removed on the next layout", () => {
       "replace 21 at 145000",
       "remove 11",
     ]);
+  });
+
+  it("reads the exits once before an edit and once after it, however many it takes back", async () => {
+    const extra = listedExit({ handle: 12n, lots: 200n, fromOrder: true });
+    const { rollup, events } = exitsSetup({ lists: [[OWN_STOP, CARRIED_STOP, extra]] });
+    expect(await rollup.setTrigger(NEXT_WALLET, "NSOL-PERP", STOP)).toEqual({ kind: "ok" });
+    expect(events).toEqual([
+      "list",
+      "replace 21 at 145000",
+      "remove 11",
+      "remove 12",
+      "list",
+      "sync",
+    ]);
+  });
+
+  it("reads the exits once before a removal and once after it, however many go", async () => {
+    const { rollup, events } = exitsSetup({ lists: [[OWN_STOP, CARRIED_STOP, OWN_PROFIT]] });
+    expect(await rollup.cancelTrigger(NEXT_WALLET, "NSOL-PERP", "stopLoss")).toEqual({
+      kind: "ok",
+    });
+    expect(events).toEqual(["list", "remove 21", "remove 11", "list", "sync"]);
   });
 
   it("says plainly that an earlier exit may still close the position when it stays", async () => {

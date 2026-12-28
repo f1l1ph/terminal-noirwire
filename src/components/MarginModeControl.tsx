@@ -78,7 +78,11 @@ export function MarginModeControl({
         })}
       </div>
       {note && (
-        <p id={noteId} role="status" className="text-warning text-[11px]">
+        <p
+          id={noteId}
+          role="status"
+          className={`${!change.allowed && change.checking ? "text-dim" : "text-warning"} text-[11px]`}
+        >
           {note}
         </p>
       )}

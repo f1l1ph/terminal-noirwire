@@ -224,7 +224,23 @@ export interface ListedExit {
   slippageBps: number | null;
   /** Set with an order, covering what that order opens, rather than on the position itself. */
   withOrder: boolean;
+  /** Set with an order that has filled nothing yet: the share of that order's fills it will cover, in basis points. */
+  orderShareBps?: number;
   state: Exclude<TriggerChainState["state"], "gone">;
+}
+
+/** A take profit or stop loss seen to fill: gone from the list while the position shrank, with no order sent there in between. */
+export interface FilledExit {
+  /** Names this fill once. */
+  id: string;
+  market: string;
+  kind: TriggerKind;
+  /** The side its close traded on. */
+  side: Side;
+  /** How much the position shrank, as a size. */
+  closed: string;
+  /** When the list that still held it was read: its fills came after. */
+  heldAtMs: number;
 }
 
 /** A position's exits as last listed, and when; `stale` once listing again failed, so they may no longer hold. */
@@ -308,8 +324,12 @@ export interface TraderState {
   marginModes?: Record<string, MarketMarginRead>;
   /** Rollup mode, where the program has margin modes: how many of the account's direct slots hold no market. An isolated market needs one. */
   freeDirectSlots?: number;
-  /** Rollup mode on the next layout: how many exits each position holds, as last listed, by market. */
+  /** Rollup mode on the next layout: how many exits each position holds, as last listed, by market. A count read before the position last changed is left out, unless it is being read again. */
   exitsHeld?: Record<string, number>;
+  /** Rollup mode on the next layout: the markets whose exits were counted before the position last changed and are being read again. */
+  exitsChecking?: Record<string, true>;
+  /** Rollup mode on the next layout: the exits seen to fill in this page, oldest first. */
+  exitsFilled?: FilledExit[];
   /** Rollup mode on the next layout: each position's exits as the exchange last listed them, by market. */
   exits?: Record<string, ListedExits>;
   /**

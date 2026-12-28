@@ -4,6 +4,7 @@ import {
   bytesToHex,
   clearWallet,
   createWallet,
+  forgetRetiredOwnerData,
   hexToBytes,
   importWallet,
   loadLegacyWallet,
@@ -201,5 +202,41 @@ describe("wallet storage", () => {
     clearWallet(store);
     expect(store.map.size).toBe(0);
     expect(storedWalletAddress(store)).toBeNull();
+  });
+});
+
+describe("data an earlier build kept and this one no longer reads", () => {
+  const listable = (store: ReturnType<typeof memoryStore>, length: () => number) => ({
+    ...store,
+    get length() {
+      return length();
+    },
+    key: (index: number) => [...store.map.keys()][index] ?? null,
+  });
+
+  it("removes the exit handles kept under every address and nothing else", () => {
+    const memory = memoryStore();
+    const store = listable(memory, () => memory.map.size);
+    store.setItem("noirwire-terminal-exit-handles:OwnerA", "[]");
+    store.setItem("noirwire-terminal-exit-handles:OwnerB", '[{"marketId":0}]');
+    store.setItem("noirwire-terminal-trigger-prices:OwnerA", "{}");
+    store.setItem("noirwire-terminal-wallet-address", "OwnerA");
+
+    forgetRetiredOwnerData(store);
+
+    expect([...store.map.keys()].sort()).toEqual([
+      "noirwire-terminal-trigger-prices:OwnerA",
+      "noirwire-terminal-wallet-address",
+    ]);
+  });
+
+  it("leaves storage that cannot be listed as it is", () => {
+    const store = memoryStore();
+    store.setItem("noirwire-terminal-exit-handles:OwnerA", "[]");
+    const unlistable = listable(store, () => {
+      throw new Error("blocked");
+    });
+    expect(() => forgetRetiredOwnerData(unlistable)).not.toThrow();
+    expect(store.map.size).toBe(1);
   });
 });

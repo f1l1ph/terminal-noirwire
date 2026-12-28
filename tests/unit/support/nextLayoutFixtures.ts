@@ -145,6 +145,7 @@ export function nextSetup(
     word?: number;
     gates?: number;
     marketSettings?: MarketSettingsLookup;
+    now?: () => number;
   } = {},
 ) {
   const unused = async () => {
@@ -210,6 +211,7 @@ export function nextSetup(
       options.marketSettings ?? ((id) => (id === PERP_MARKET.id ? PERP_MARKET : undefined)),
     storage,
     buildSession: async () => session,
+    now: options.now,
   });
   return { rollup, session, calls, storage };
 }

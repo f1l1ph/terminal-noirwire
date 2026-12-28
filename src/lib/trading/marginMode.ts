@@ -25,7 +25,10 @@ export const MODE_EXPLANATION: Record<MarginMode, string> = {
 
 export type ModeLock = "position" | "order" | "exit";
 
-export type ModeChange = { allowed: true } | { allowed: false; reasons: ModeLock[]; text: string };
+export type ModeChange =
+  { allowed: true } | { allowed: false; reasons: ModeLock[]; text: string; checking?: true };
+
+const CHECKING_EXITS = "Checking your exits.";
 
 const LOCK_WORDS: Record<ModeLock, string> = {
   position: "you hold a position here",
@@ -38,13 +41,22 @@ function joinWords(items: string[]): string {
   return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${last}`;
 }
 
-/** Whether the market's mode may change now, and if not, why in plain words. */
+/**
+ * Whether the market's mode may change now, and if not, why in plain words.
+ * Exits counted before the position last changed lock nothing: while they
+ * are read again it only waits, and says so.
+ */
 export function modeChange(state: MarketMarginState): ModeChange {
   const reasons: ModeLock[] = [];
+  const exitsKnown = state.exitsChecking !== true;
   if (state.holdsPosition) reasons.push("position");
   if (state.hasRestingOrder) reasons.push("order");
-  if (state.hasExit) reasons.push("exit");
-  if (reasons.length === 0) return { allowed: true };
+  if (state.hasExit && exitsKnown) reasons.push("exit");
+  if (reasons.length === 0) {
+    return state.hasExit && !exitsKnown
+      ? { allowed: false, checking: true, reasons, text: CHECKING_EXITS }
+      : { allowed: true };
+  }
   const because = joinWords(reasons.map((reason) => LOCK_WORDS[reason]));
   return {
     allowed: false,

@@ -1,13 +1,23 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { EXIT_KIND, EXIT_VIEW_FLAG, EXIT_VIEW_STATE } from "@noirwire/orderbook";
-import type { PositionTriggerControls } from "@/components/hooks/usePositionTriggers";
-import { TriggerRow } from "@/components/PositionTriggers";
+import { AccountDock } from "@/components/AccountDock";
+import {
+  usePositionTriggers,
+  type PositionTriggerControls,
+} from "@/components/hooks/usePositionTriggers";
+import { TriggerNotice, TriggerRow } from "@/components/PositionTriggers";
 import { exitFactsOf, type ExitLine } from "@/lib/rollup/sdkNext";
-import { listedCounts, listedLocal, listedStatuses } from "@/lib/trading/listedExits";
+import {
+  filledExitLines,
+  listedCounts,
+  listedLocal,
+  listedStatuses,
+} from "@/lib/trading/listedExits";
+import type { OwnFillRecord } from "@/lib/trading/tags";
 import { describeSaveScope } from "@/lib/trading/triggers";
 import type { LocalTrigger, LocalTriggers } from "@/lib/trading/triggerStore";
-import type { ListedExit, ListedExits, Position } from "@/lib/trading/types";
+import type { FilledExit, ListedExit, ListedExits, Position } from "@/lib/trading/types";
 import { solPerp } from "./support/marketFixtures";
 
 const NOW = 1_800_000_000_000;
@@ -40,10 +50,19 @@ describe("an exit as the exchange lists it", () => {
       worst: 138_600n,
       lots: null,
       fromOrder: false,
+      orderShareBps: null,
       state: "armed",
       unfillable: false,
       blocked: false,
     });
+  });
+
+  it("reads the share of its order's fills one an order carries will close", () => {
+    const facts = exitFactsOf(
+      line({ state: EXIT_VIEW_STATE.waiting, flags: 0, shareBps: 4_000, parentSeq: 9n }),
+    );
+    expect(facts).toMatchObject({ lots: 0n, fromOrder: true, orderShareBps: 4_000 });
+    expect(exitFactsOf(line({ shareBps: 0, parentSeq: 9n })).orderShareBps).toBeNull();
   });
 
   it("reads one an order carries by the lots it would close now, and its marks", () => {
@@ -139,6 +158,19 @@ describe("what a position's listed exits come to for each kind", () => {
     expect(listedLocal(listed([]), { takeProfit: before }, true)).toEqual({});
   });
 
+  it("starts the editor at the position's size for an exit whose order has filled nothing yet", () => {
+    const carried = exit({
+      size: "0.000",
+      withOrder: true,
+      state: "waiting",
+      orderShareBps: 4_000,
+    });
+    expect(listedLocal(listed([carried]), {}, true, "3.000").stopLoss?.size).toBe("3.000");
+    expect(listedLocal(listed([exit({ size: "0.400" })]), {}, true, "3.000").stopLoss?.size).toBe(
+      "0.400",
+    );
+  });
+
   it("counts the exits of each kind", () => {
     expect(
       listedCounts(listed([exit(), exit({ id: "11" }), exit({ kind: "takeProfit" })])),
@@ -205,9 +237,160 @@ describe("a position's exits read from the exchange", () => {
     expect(html).not.toContain("Active");
   });
 
+  it("says what an exit whose order has filled nothing yet will cover once it does", () => {
+    const html = row(
+      listed([
+        exit({ size: "0.000", withOrder: true, state: "waiting", orderShareBps: 4_000 }),
+        exit({
+          id: "12",
+          kind: "takeProfit",
+          price: "205.00",
+          size: "0.000",
+          withOrder: true,
+          state: "waiting",
+          orderShareBps: 10_000,
+        }),
+      ]),
+    );
+    expect(html).toContain("Once its order fills, it covers 40% of what that order fills.");
+    expect(html).toContain("Once its order fills, it covers all of what that order fills.");
+    expect(html).not.toContain("0.000");
+  });
+
+  it("starts the editor at the position's size, not the nothing that exit covers yet", () => {
+    const short: Position = { ...POSITION, size: "-3.000" };
+    const carried = exit({
+      size: "0.000",
+      withOrder: true,
+      state: "waiting",
+      orderShareBps: 4_000,
+    });
+    function EditorStart() {
+      const controls = usePositionTriggers({
+        owner: "owner",
+        live: true,
+        accountLoaded: true,
+        positions: { [SOL.id]: short },
+        statuses: undefined,
+        exits: { [SOL.id]: listed([carried]) },
+        blocked: null,
+        layout: "next",
+        setTrigger: async () => ({ kind: "ok" }),
+        cancelTrigger: async () => ({ kind: "ok" }),
+        syncMarket: async () => true,
+      });
+      return <p>{controls?.localFor(SOL.id).stopLoss?.size}</p>;
+    }
+    expect(renderToStaticMarkup(<EditorStart />)).toBe("<p>3.000</p>");
+  });
+
   it("says there is none when the list holds none", () => {
     expect(row(listed([]))).toContain("No take profit or stop loss");
     expect(row(null)).toContain("Checking take profit and stop loss");
+  });
+});
+
+describe("an exit seen to fill", () => {
+  const FILLED: FilledExit = {
+    id: "NSOL-PERP:11",
+    market: SOL.id,
+    kind: "stopLoss",
+    side: "sell",
+    closed: "0.400",
+    heldAtMs: READ_AT,
+  };
+  const fill = (over: Partial<OwnFillRecord> = {}): OwnFillRecord => ({
+    sequence: 9,
+    market: SOL.id,
+    side: "sell",
+    price: "139.80",
+    size: "0.400",
+    timestampMs: READ_AT + 1_000,
+    role: "taker",
+    tag: "aa",
+    ...over,
+  });
+
+  it("says which exit filled and how much of the position it closed", () => {
+    expect(filledExitLines(FILLED, [])).toEqual([
+      "Stop loss filled.",
+      "It closed 0.400 of your position.",
+    ]);
+    expect(filledExitLines({ ...FILLED, kind: "takeProfit" }, [])[0]).toBe("Take profit filled.");
+  });
+
+  it("gives the price only when the fills feed holds its fills", () => {
+    expect(filledExitLines(FILLED, [fill()])[1]).toBe(
+      "It closed 0.400 of your position at 139.80.",
+    );
+    const others = [
+      fill({ timestampMs: READ_AT - 1 }),
+      fill({ side: "buy" }),
+      fill({ market: "NBTC-PERP" }),
+    ];
+    expect(filledExitLines(FILLED, others)[1]).toBe("It closed 0.400 of your position.");
+  });
+
+  it("gives the average price over more than one fill", () => {
+    const fills = [
+      fill({ price: "139.80", size: "0.100" }),
+      fill({ sequence: 10, price: "139.60", size: "0.300" }),
+    ];
+    expect(filledExitLines(FILLED, fills)[1]).toBe(
+      "It closed 0.400 of your position at an average of 139.65.",
+    );
+  });
+
+  it("shows it in the take profit and stop loss notice as soon as it is seen", () => {
+    function Notice() {
+      const controls = usePositionTriggers({
+        owner: "owner",
+        live: true,
+        accountLoaded: true,
+        positions: {},
+        statuses: undefined,
+        exits: {},
+        filled: [FILLED],
+        fills: [fill()],
+        blocked: null,
+        layout: "next",
+        setTrigger: async () => ({ kind: "ok" }),
+        cancelTrigger: async () => ({ kind: "ok" }),
+        syncMarket: async () => true,
+      });
+      return controls ? <TriggerNotice controls={controls} /> : null;
+    }
+    const html = renderToStaticMarkup(<Notice />);
+    expect(html).toContain("Stop loss filled.");
+    expect(html).toContain("It closed 0.400 of your position at 139.80.");
+  });
+
+  it("still shows the notice when the fill closed the last position", () => {
+    const notice = { market: SOL.id, lines: ["Stop loss filled."], failure: null };
+    const html = renderToStaticMarkup(
+      <AccountDock
+        tab="positions"
+        onTabChange={() => {}}
+        positions={[]}
+        openOrders={[]}
+        ownFills={[]}
+        balances={[]}
+        collateral={null}
+        marketSettings={(id) => (id === SOL.id ? SOL : undefined)}
+        marksByMarket={{}}
+        now={NOW}
+        hasWallet
+        quoteSymbol="USDC"
+        onTransfer={null}
+        onClosePosition={() => {}}
+        onReducePosition={() => {}}
+        onCancelOrder={null}
+        cancellingOrderIds={new Set()}
+        triggers={{ ...controlsFor(null), notice }}
+      />,
+    );
+    expect(html).toContain("Stop loss filled.");
+    expect(html).toContain("No positions yet");
   });
 });
 

@@ -55,6 +55,19 @@ describe("modeChange", () => {
     );
   });
 
+  it("waits, saying so, while the exits are read again after the position changed", () => {
+    expect(modeChange({ ...IDLE, hasExit: true, exitsChecking: true })).toEqual({
+      allowed: false,
+      checking: true,
+      reasons: [],
+      text: "Checking your exits.",
+    });
+    expect(modeChange({ ...IDLE, exitsChecking: true })).toEqual({ allowed: true });
+    const held = modeChange({ ...IDLE, holdsPosition: true, hasExit: true, exitsChecking: true });
+    expect(held).toMatchObject({ allowed: false, reasons: ["position"] });
+    expect(held.allowed === false && held.text).not.toContain("take profit or stop loss");
+  });
+
   it("lists every reason together", () => {
     const all = modeChange({ ...IDLE, holdsPosition: true, hasRestingOrder: true, hasExit: true });
     expect(all).toMatchObject({ allowed: false, reasons: ["position", "order", "exit"] });

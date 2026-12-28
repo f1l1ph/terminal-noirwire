@@ -18,6 +18,8 @@ export interface MarketMarginState {
   hasRestingOrder: boolean;
   /** The account has an exit (take profit or stop loss) waiting on this market. */
   hasExit: boolean;
+  /** The exits were counted before the position last changed and are being read again. */
+  exitsChecking?: boolean;
   /** How many of the account's four direct slots are free; an isolated market needs one. */
   freeDirectSlots: number;
   /** Margin set aside for this market alone while it is isolated, in quote units. Null or absent while not read. */

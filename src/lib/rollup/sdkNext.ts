@@ -298,6 +298,8 @@ export interface ListedExitFacts {
   lots: bigint | null;
   /** Carried by an order, covering what that order opens, rather than set on the position itself. */
   fromOrder: boolean;
+  /** For one an order carries on part of what it opens: that part of the order's fills, in basis points; null otherwise. */
+  orderShareBps: number | null;
   state: "waiting" | "armed" | "retry";
   /** Its last try could not place a close at its size. */
   unfillable: boolean;
@@ -327,6 +329,7 @@ export function exitFactsOf(line: ExitLine): ListedExitFacts {
     worst: line.worst,
     lots: whole ? null : BigInt(line.lots > 0 ? line.lots : line.armed),
     fromOrder: line.parentSeq !== 0n,
+    orderShareBps: line.parentSeq !== 0n && line.shareBps > 0 ? line.shareBps : null,
     state: EXIT_STATE_NAME[line.state] ?? "waiting",
     unfillable: flagged(line, EXIT_VIEW_FLAG.unfillable),
     blocked: flagged(line, EXIT_VIEW_FLAG.blocked),
@@ -422,7 +425,14 @@ export class NextLayoutCalls extends Instructions {
     this.aimed.set(handleKey(marketId, kind), handle);
   }
 
-  private valued(call: OrderKeyCall) {
+  /**
+   * The accounts every call on the market signed with an order key names,
+   * whatever it does, as the package's client values its exit calls: the
+   * pages of the market and of every perp market, the market's extension
+   * when it has one, and the pool. An order, a cancel, a sync and an exit
+   * call on one market so name the same public accounts.
+   */
+  private onMarket(call: OrderKeyCall) {
     const perp = this.pages.perps.includes(call.marketId);
     return {
       ...this.pooled(call),
@@ -437,19 +447,19 @@ export class NextLayoutCalls extends Instructions {
 
   override placeOrder(call: OrderKeyCall, order: OrderInput): TransactionInstruction {
     const exits = this.carried.get(hex(order.secret)) ?? [];
-    return this.next.placeOrder(this.valued(call), order, exits.length > 0 ? exits : undefined);
+    return this.next.placeOrder(this.onMarket(call), order, exits.length > 0 ? exits : undefined);
   }
 
   override cancelOrder(call: OrderKeyCall, orderSeq: bigint): TransactionInstruction {
-    return this.next.cancelOrder(this.pooled(call), orderSeq);
+    return this.next.cancelOrder(this.onMarket(call), orderSeq);
   }
 
   override cancelAll(call: OrderKeyCall, maxCancels: number): TransactionInstruction {
-    return this.next.cancelAll(this.pooled(call), maxCancels);
+    return this.next.cancelAll(this.onMarket(call), maxCancels);
   }
 
   override syncView(call: OrderKeyCall): TransactionInstruction {
-    return this.next.syncView(this.pooled(call));
+    return this.next.syncView(this.onMarket(call));
   }
 
   override transferBetweenBalances(
@@ -500,7 +510,7 @@ export class NextLayoutCalls extends Instructions {
       size: trigger.size,
       secret: trigger.secret,
     });
-    return this.next.setTrigger(this.valued(call), { ...spec, expiry: trigger.expiry });
+    return this.next.setTrigger(this.onMarket(call), { ...spec, expiry: trigger.expiry });
   }
 
   /** Cancels the exit `aimCancel` named: on the next layout an exit is cancelled by its handle, never by its kind. */
@@ -509,7 +519,7 @@ export class NextLayoutCalls extends Instructions {
     const handle = this.aimed.get(key);
     this.aimed.delete(key);
     if (handle === undefined) throw new Error("no exit was named to cancel on this market");
-    return this.next.cancelTrigger(this.valued(call), handle);
+    return this.next.cancelTrigger(this.onMarket(call), handle);
   }
 
   /** `set_margin_mode_v4` for the call's market. */

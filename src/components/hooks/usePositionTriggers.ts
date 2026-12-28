@@ -15,9 +15,11 @@ import {
   type LocalTriggerBook,
   type LocalTriggers,
 } from "@/lib/trading/triggerStore";
-import { listedLocal, listedStatuses } from "@/lib/trading/listedExits";
+import { filledExitLines, listedLocal, listedStatuses } from "@/lib/trading/listedExits";
+import type { OwnFillRecord } from "@/lib/trading/tags";
 import { describePartialFailure, positionIsLong, TRIGGER_NAME } from "@/lib/trading/triggers";
 import type {
+  FilledExit,
   ListedExits,
   Position,
   TriggerKind,
@@ -77,6 +79,10 @@ interface Source {
   statuses: Record<string, TriggerStatuses> | undefined;
   /** Each position's exits as the exchange last listed them, where it lists them (the next layout). */
   exits: Record<string, ListedExits> | undefined;
+  /** The exits seen to fill, oldest first: each new one is shown in the notice once. */
+  filled?: readonly FilledExit[];
+  /** This trader's fills as the fills feed has them, for the price an exit filled at. */
+  fills?: readonly OwnFillRecord[];
   /** Why changes are off right now (trading is open in another tab), or null. */
   blocked: string | null;
   /** The exchange's layout as last read: an upgrade drops every exit, and the next layout lists them. */
@@ -126,8 +132,26 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
     entries: {},
   });
   const [notice, setNotice] = useState<TriggerNoticeState | null>(null);
+  const [shownFills, setShownFills] = useState<{
+    owner: string | null;
+    ids: ReadonlySet<string>;
+  }>({ owner: null, ids: new Set() });
   const synced = useRef(new Map<string, string>());
   const syncing = useRef(new Map<string, () => void>());
+
+  const unseenFills = (source.filled ?? []).filter(
+    (filled) => shownFills.owner !== owner || !shownFills.ids.has(filled.id),
+  );
+  if (unseenFills.length > 0) {
+    const earlier = shownFills.owner === owner ? [...shownFills.ids] : [];
+    setShownFills({ owner, ids: new Set([...earlier, ...unseenFills.map((filled) => filled.id)]) });
+    const latest = unseenFills[unseenFills.length - 1];
+    setNotice({
+      market: latest.market,
+      lines: filledExitLines(latest, source.fills ?? []),
+      failure: null,
+    });
+  }
 
   if (book.owner !== owner || book.live !== live) {
     setBook({
@@ -268,8 +292,13 @@ export function usePositionTriggers(source: Source): PositionTriggerControls | n
   const localFor = useCallback(
     (market: string): LocalTriggers => {
       if (!fromChain) return upgraded(market, standing[market] ?? NO_LOCAL).local;
-      const long = positionIsLong(positions[market]?.size ?? "0");
-      return listedLocal(listedFor(market), pendingEntries[market] ?? NO_LOCAL, long);
+      const size = positions[market]?.size ?? "0";
+      return listedLocal(
+        listedFor(market),
+        pendingEntries[market] ?? NO_LOCAL,
+        positionIsLong(size),
+        size.replace(/^-/, ""),
+      );
     },
     [fromChain, upgraded, standing, listedFor, pendingEntries, positions],
   );
