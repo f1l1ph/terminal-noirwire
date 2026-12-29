@@ -22,14 +22,18 @@ export function inviteDismissed(storage: KeyValueStore): boolean {
   }
 }
 
+export const QUEST_INVITE_PAUSED: boolean = true;
+
 export function shouldOpenQuestDialog({
   dismissed,
   status,
+  paused = QUEST_INVITE_PAUSED,
 }: {
   dismissed: boolean;
   status: QuestStatus;
+  paused?: boolean;
 }): boolean {
-  return !dismissed && status !== "on";
+  return !paused && !dismissed && status !== "on";
 }
 
 export const QUEST_STEPS = [
