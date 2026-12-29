@@ -8,6 +8,7 @@ import {
   dismissInvite,
   fundedForQuest,
   QUEST_STEPS,
+  QUEST_INVITE_PAUSED,
   inviteDismissed,
   recordInvite,
   shouldOpenQuestDialog,
@@ -326,14 +327,26 @@ describe("turning off and removing the wallet", () => {
 
 describe("quest dialog", () => {
   it("opens for a visitor who has not dismissed it unless quest points are on", () => {
-    expect(shouldOpenQuestDialog({ dismissed: false, status: "off" })).toBe(true);
-    expect(shouldOpenQuestDialog({ dismissed: false, status: "renew" })).toBe(true);
-    expect(shouldOpenQuestDialog({ dismissed: false, status: "on" })).toBe(false);
+    const paused = false;
+    expect(shouldOpenQuestDialog({ dismissed: false, status: "off", paused })).toBe(true);
+    expect(shouldOpenQuestDialog({ dismissed: false, status: "renew", paused })).toBe(true);
+    expect(shouldOpenQuestDialog({ dismissed: false, status: "on", paused })).toBe(false);
   });
 
   it("stays closed once dismissed", () => {
-    expect(shouldOpenQuestDialog({ dismissed: true, status: "off" })).toBe(false);
-    expect(shouldOpenQuestDialog({ dismissed: true, status: "renew" })).toBe(false);
+    const paused = false;
+    expect(shouldOpenQuestDialog({ dismissed: true, status: "off", paused })).toBe(false);
+    expect(shouldOpenQuestDialog({ dismissed: true, status: "renew", paused })).toBe(false);
+  });
+
+  it("does not open while the invite is paused", () => {
+    const paused = true;
+    expect(shouldOpenQuestDialog({ dismissed: false, status: "off", paused })).toBe(false);
+    expect(shouldOpenQuestDialog({ dismissed: false, status: "renew", paused })).toBe(false);
+  });
+
+  it("follows the pause switch when none is given", () => {
+    expect(shouldOpenQuestDialog({ dismissed: false, status: "off" })).toBe(!QUEST_INVITE_PAUSED);
   });
 
   it("remembers a dismissal in this browser", () => {

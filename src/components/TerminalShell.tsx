@@ -8,6 +8,7 @@ import { FunFuse } from "@/components/FunFuse";
 import { panelColumnGround } from "@/components/ui/styles";
 import { FunThread } from "@/components/FunThread";
 import { TripwireProvider } from "@/components/TripwireContext";
+import { UpgradeNotice } from "@/components/UpgradeNotice";
 import {
   FunWizard,
   HIDE_FROM_SPOT_WIDTH,
@@ -60,6 +61,7 @@ export function TerminalShell({
       <div className="bg-base isolate flex h-dvh min-h-0 flex-col overflow-hidden">
         {tintMood && tintStyle === "fuse" && <FunFuse mood={tintMood} />}
         {tintMood && tintStyle === "tripwire" && <FunThread mood={tintMood} />}
+        <UpgradeNotice />
         <header
           className={`${panelColumnGround} relative z-[110] flex h-12 shrink-0 items-center justify-between gap-2 px-3 whitespace-nowrap sm:gap-4 sm:px-4`}
         >
