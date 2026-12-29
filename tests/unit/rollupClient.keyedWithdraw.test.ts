@@ -7,7 +7,7 @@ import { RollupTradingClient } from "@/lib/trading/rollupClient";
 import type { WalletIdentity } from "@/lib/trading/types";
 import { NotDispatched } from "@/lib/transfer/keyedWithdrawal";
 import { keypairOwnerSigner } from "@/lib/wallet/ownerSigner";
-import { signedAttempt } from "./transferWorld";
+import { signedAttempt, signedNextAttempt } from "./transferWorld";
 
 const PROGRAM = Keypair.generate().publicKey;
 const WALLET: WalletIdentity = { address: "owner-address", secretKeyHex: "aa".repeat(64) };
@@ -176,6 +176,21 @@ describe("the order key withdrawal's pre-send hook", () => {
     });
     await expect(trading.withdrawByKey(WALLET, 1n, async () => {})).rejects.toBe(boom);
     expect(wire.reader.sendRawTransaction).toBe(wire.original);
+  });
+
+  it("never calls a next layout withdrawal unsent once it was dispatched", async () => {
+    const wire = connection();
+    const boom = new Error("socket closed");
+    const handed: Uint8Array[] = [];
+    const trading = clientTrading([{ reader: wire.reader }], async (reader) => {
+      await reader!.sendRawTransaction(signedNextAttempt(1, PROGRAM), { skipPreflight: true });
+      throw boom;
+    });
+    await expect(
+      trading.withdrawByKey(WALLET, 1n, async (raw) => void handed.push(raw)),
+    ).rejects.toBe(boom);
+    expect(handed).toEqual(wire.sent);
+    expect(wire.sent).toHaveLength(1);
   });
 
   it("does not run the withdrawal on a connection it cannot watch", async () => {

@@ -15,7 +15,7 @@ import { keyShortfallLamports } from "@/lib/transfer/keyMoveCost";
 import type { ComputeCaps } from "@/lib/transfer/computeBudget";
 import { readTokenBalance } from "@/lib/transfer/solanaRpc";
 import { tokenAtoms } from "@/lib/transfer/verdicts";
-import { discriminator } from "@noirwire/orderbook";
+import { InstructionsV4, discriminator } from "@noirwire/orderbook";
 import {
   Keypair,
   PublicKey,
@@ -354,6 +354,31 @@ export function signedAttempt(call: number, programId = PublicKey.default, block
       keys: [{ pubkey: key.publicKey, isSigner: true, isWritable: false }],
       data: Buffer.concat([Buffer.from(discriminator("withdraw_by_key")), Buffer.alloc(8)]),
     }),
+  );
+  transaction.sign(key);
+  return transaction.serialize();
+}
+
+/** The signed bytes of an order key's withdrawal on the next exchange layout, with the instruction the SDK itself builds. */
+export function signedNextAttempt(call: number, programId: PublicKey) {
+  const key = Keypair.fromSeed(new Uint8Array(32).fill(call));
+  const owner = Keypair.fromSeed(new Uint8Array(32).fill(call + 100)).publicKey;
+  const transaction = new Transaction({
+    feePayer: key.publicKey,
+    blockhash: new PublicKey(new Uint8Array(32).fill(call)).toBase58(),
+    lastValidBlockHeight: 1,
+  }).add(
+    new InstructionsV4(programId).withdrawByKey(
+      key.publicKey,
+      owner,
+      PublicKey.unique(),
+      1n,
+      PublicKey.unique(),
+      { mint: PublicKey.unique(), custodyNonce: 0n },
+      { collateral: true },
+      1n,
+      [0],
+    ),
   );
   transaction.sign(key);
   return transaction.serialize();

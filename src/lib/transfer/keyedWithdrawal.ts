@@ -10,16 +10,19 @@ export class NotDispatched extends Error {
   }
 }
 
-const WITHDRAW_BY_KEY = Buffer.from(discriminator("withdraw_by_key"));
+/** The withdrawal by order key on each exchange layout the client can speak. */
+const WITHDRAWALS_BY_KEY = ["withdraw_by_key", "withdraw_by_key_v4"].map((name) =>
+  Buffer.from(discriminator(name)),
+);
 
 /** Whether `raw` is a signed transaction carrying the order book's withdrawal by order key. */
 export function isKeyedWithdrawal(raw: Uint8Array, programId: PublicKey): boolean {
   try {
-    return Transaction.from(raw).instructions.some(
-      (instruction) =>
-        instruction.programId.equals(programId) &&
-        Buffer.from(instruction.data).subarray(0, WITHDRAW_BY_KEY.length).equals(WITHDRAW_BY_KEY),
-    );
+    return Transaction.from(raw).instructions.some((instruction) => {
+      if (!instruction.programId.equals(programId)) return false;
+      const data = Buffer.from(instruction.data);
+      return WITHDRAWALS_BY_KEY.some((known) => data.subarray(0, known.length).equals(known));
+    });
   } catch {
     return false;
   }

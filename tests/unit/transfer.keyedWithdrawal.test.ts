@@ -8,7 +8,7 @@ import {
   type DispatchCount,
 } from "@/lib/transfer/keyedWithdrawal";
 import { signatureOf } from "@/lib/transfer/send";
-import { FakeRpc, signedAttempt } from "./transferWorld";
+import { FakeRpc, signedAttempt, signedNextAttempt } from "./transferWorld";
 
 const PROGRAM = PublicKey.unique();
 
@@ -37,6 +37,11 @@ describe("isKeyedWithdrawal and blockhashOf", () => {
     expect(isKeyedWithdrawal(order(), PROGRAM)).toBe(false);
     expect(isKeyedWithdrawal(signedAttempt(1, PROGRAM), PublicKey.unique())).toBe(false);
     expect(isKeyedWithdrawal(new Uint8Array(3), PROGRAM)).toBe(false);
+  });
+
+  it("knows the next layout's withdrawal by order key, as the SDK builds it", () => {
+    expect(isKeyedWithdrawal(signedNextAttempt(1, PROGRAM), PROGRAM)).toBe(true);
+    expect(isKeyedWithdrawal(signedNextAttempt(1, PROGRAM), PublicKey.unique())).toBe(false);
   });
 
   it("reads the blockhash a transaction was signed with from its own bytes", () => {
@@ -72,6 +77,23 @@ describe("hookKeyedWithdrawals", () => {
     restore();
     expect(seen).toEqual([`signed:${signatureOf(raw)}`]);
     expect(rollup.sent).toEqual([signatureOf(raw)]);
+    expect(count.dispatched).toBe(1);
+  });
+
+  it("hands over and counts a next layout withdrawal", async () => {
+    const rollup = rollupOf();
+    const raw = signedNextAttempt(1, PROGRAM);
+    const count: DispatchCount = { dispatched: 0 };
+    const seen: string[] = [];
+    const restore = hookKeyedWithdrawals(
+      rollup,
+      PROGRAM,
+      async (bytes) => void seen.push(signatureOf(bytes)),
+      count,
+    );
+    await rollup.sendRawTransaction(raw, {});
+    restore();
+    expect(seen).toEqual([signatureOf(raw)]);
     expect(count.dispatched).toBe(1);
   });
 
