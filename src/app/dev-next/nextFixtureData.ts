@@ -511,6 +511,7 @@ const OK: AdapterResult = { ok: true };
 /** The margin adapter a scenario reads: its modes, its isolated positions, and funding for every market. */
 export function marginAdapterOf(data: ScenarioData): MarginAdapter {
   return {
+    debts: () => [],
     marketMargin: (id) => data.marginStates[id] ?? FREE_CROSS,
     position: (id) => data.isolated[id] ?? null,
     funding: (id) => FUNDING[id] ?? null,

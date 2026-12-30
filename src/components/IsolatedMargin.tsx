@@ -5,8 +5,14 @@ import { Dialog } from "@/components/ui/Dialog";
 import { UpgradePausedLine, useUpgradePaused } from "@/components/UpgradePause";
 import { btnGhost, btnPrimary, input } from "@/components/ui/styles";
 import { formatFixedPoint, UNAVAILABLE } from "@/lib/format";
+import { marketDisplayName } from "@/lib/market-data/displayName";
 import { fromFixedPoint, parseFixed } from "@/lib/trading/decimal";
-import type { IsolatedPositionState, MarginAdapter } from "@/lib/trading/marginAdapter";
+import type {
+  AdapterResult,
+  IsolatedDebt,
+  IsolatedPositionState,
+  MarginAdapter,
+} from "@/lib/trading/marginAdapter";
 import type { LiquidationMove, RoomLevel } from "@/lib/trading/liquidationRoom";
 import {
   checkMarginAmount,
@@ -254,6 +260,113 @@ export function MarginDialogBody({
   );
 }
 
+/** An amount owed, in full: two decimals, and more only where the amount has them. */
+function owedText(owed: string): string {
+  const atoms = parseFixed(owed);
+  if (atoms === null) return owed;
+  return formatFixedPoint(atoms, 6, "up").replace(/(\.\d\d\d*?)0+$/, "$1");
+}
+
+/** One market that owes money, and the button that moves exactly that much into it from free funds. */
+export function BucketDebtRow({
+  debt,
+  adapter,
+  quoteSymbol,
+  disabled,
+  busy,
+  failure,
+  onSent,
+}: {
+  debt: IsolatedDebt;
+  adapter: MarginAdapter;
+  quoteSymbol: string;
+  disabled: boolean;
+  busy: boolean;
+  failure: string | null;
+  onSent: (request: Promise<AdapterResult>) => void;
+}) {
+  const amount = `${owedText(debt.owed)} ${quoteSymbol}`.trim();
+  const name = marketDisplayName(debt.market);
+  return (
+    <li className="bg-surface-raised border-line-subtle rounded-tile border p-3 text-[12px]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-warning tnum">
+          {name} owes {amount} from a closed position. Repaying takes it from your free funds.
+        </span>
+        <button
+          type="button"
+          aria-label={`Repay ${amount} owed on ${name}`}
+          className={rowButton}
+          disabled={disabled || busy}
+          onClick={() => onSent(adapter.addMargin(debt.market, debt.owed))}
+        >
+          {busy ? "Working…" : `Repay ${amount}`}
+        </button>
+      </div>
+      {failure && (
+        <p role="alert" className="text-danger mt-1">
+          {failure}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function BucketDebt({
+  debt,
+  adapter,
+  quoteSymbol,
+}: {
+  debt: IsolatedDebt;
+  adapter: MarginAdapter;
+  quoteSymbol: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const upgradePaused = useUpgradePaused();
+  return (
+    <BucketDebtRow
+      debt={debt}
+      adapter={adapter}
+      quoteSymbol={quoteSymbol}
+      disabled={upgradePaused}
+      busy={busy}
+      failure={failure}
+      onSent={(request) => {
+        setBusy(true);
+        setFailure(null);
+        request
+          .then((result) => {
+            if (!result.ok) setFailure(result.reason);
+          })
+          .finally(() => setBusy(false));
+      }}
+    />
+  );
+}
+
+/** Every isolated market that owes money with no position to show it on; nothing when none does. */
+export function BucketDebts({
+  adapter,
+  quoteSymbol,
+}: {
+  adapter: MarginAdapter;
+  quoteSymbol: string;
+}) {
+  const debts = adapter.debts();
+  if (debts.length === 0) return null;
+  return (
+    <ul className="mb-2 flex flex-col gap-2">
+      {debts.map((debt) => (
+        <BucketDebt key={debt.market} debt={debt} adapter={adapter} quoteSymbol={quoteSymbol} />
+      ))}
+    </ul>
+  );
+}
+
+const rowButton =
+  "border-line text-ink hover:bg-surface-raised rounded-tile ml-auto min-h-8 border px-2.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-40 max-[899px]:min-h-11";
+
 /**
  * An isolated position's margin line: its own margin, what that limits a
  * loss to, and the way into the add or remove dialog.
@@ -279,7 +392,7 @@ export function IsolatedMarginLine({
       <button
         type="button"
         aria-label={`Add or remove margin on ${target.name}`}
-        className="border-line text-ink hover:bg-surface-raised rounded-tile ml-auto min-h-8 border px-2.5 text-[12px] disabled:cursor-not-allowed disabled:opacity-40 max-[899px]:min-h-11"
+        className={rowButton}
         disabled={upgradePaused}
         onClick={() => setOpen(true)}
       >

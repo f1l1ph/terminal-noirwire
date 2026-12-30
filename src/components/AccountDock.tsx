@@ -67,6 +67,7 @@ import { ACCOUNT_NOT_SHOWN_AWAY } from "@/lib/trading/openCopy";
 import { fundingLineFor } from "@/lib/trading/fundingRate";
 import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
 import {
+  BucketDebts,
   IsolatedMarginLine,
   isolatedRisk,
   liquidationWords,
@@ -202,6 +203,9 @@ export function AccountDock({
             title="Deposit to start trading"
             hint="Your trading account holds nothing yet. Your first deposit opens it."
           />
+        )}
+        {showsFigures && tab === "positions" && (
+          <BucketDebts adapter={margin} quoteSymbol={quoteSymbol} />
         )}
         {showsFigures && tab === "positions" && (
           <PositionsTable

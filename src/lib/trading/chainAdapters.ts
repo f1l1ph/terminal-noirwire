@@ -67,6 +67,14 @@ export function chainMarginAdapter(
   );
   if (!chain && !anyIsolated) return MARGIN_NOT_AVAILABLE;
   return {
+    debts: () =>
+      Object.entries(state.marginModes ?? {}).flatMap(([market, read]) =>
+        read.mode === "isolated" &&
+        read.bucketMargin?.startsWith("-") &&
+        state.positions[market] === undefined
+          ? [{ market, owed: read.bucketMargin.slice(1) }]
+          : [],
+      ),
     marketMargin: (market) => {
       const read = modeOf(market);
       if (!read) return null;
