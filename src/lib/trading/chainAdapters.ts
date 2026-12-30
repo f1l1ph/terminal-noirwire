@@ -40,6 +40,7 @@ export function chainSessionAdapter(chain: ChainMarkets | null): SessionAdapter 
 export interface MarginCalls {
   setMarginMode(market: string, mode: MarginMode): Promise<AdapterResult>;
   moveIsolatedMargin(market: string, amount: string): Promise<AdapterResult>;
+  repayIsolatedDebt(market: string, owed: string): Promise<AdapterResult>;
 }
 
 /**
@@ -104,6 +105,7 @@ export function chainMarginAdapter(
     },
     funding: (market) => chain?.markets[market]?.funding ?? null,
     setMarginMode: (market, mode) => calls.setMarginMode(market, mode),
+    repayDebt: (market, owed) => calls.repayIsolatedDebt(market, owed),
     addMargin: (market, amount) => calls.moveIsolatedMargin(market, amount),
     removeMargin: (market, amount) => calls.moveIsolatedMargin(market, `-${amount}`),
   };

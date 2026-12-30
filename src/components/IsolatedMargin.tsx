@@ -298,7 +298,7 @@ export function BucketDebtRow({
           aria-label={`Repay ${amount} owed on ${name}`}
           className={rowButton}
           disabled={disabled || busy}
-          onClick={() => onSent(adapter.addMargin(debt.market, debt.owed))}
+          onClick={() => onSent(adapter.repayDebt(debt.market, debt.owed))}
         >
           {busy ? "Working…" : `Repay ${amount}`}
         </button>
@@ -316,13 +316,16 @@ function BucketDebt({
   debt,
   adapter,
   quoteSymbol,
+  failure,
+  onFailure,
 }: {
   debt: IsolatedDebt;
   adapter: MarginAdapter;
   quoteSymbol: string;
+  failure: string | null;
+  onFailure: (reason: string | null) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
   const upgradePaused = useUpgradePaused();
   return (
     <BucketDebtRow
@@ -334,14 +337,31 @@ function BucketDebt({
       failure={failure}
       onSent={(request) => {
         setBusy(true);
-        setFailure(null);
+        onFailure(null);
         request
           .then((result) => {
-            if (!result.ok) setFailure(result.reason);
+            if (!result.ok) onFailure(result.reason);
           })
           .finally(() => setBusy(false));
       }}
     />
+  );
+}
+
+/** Why a repayment did not go through, for the markets whose row has gone since. */
+export function SettledDebtNotices({
+  debts,
+  failures,
+}: {
+  debts: IsolatedDebt[];
+  failures: Record<string, string | null>;
+}) {
+  return Object.entries(failures).map(([market, reason]) =>
+    reason && !debts.some((debt) => debt.market === market) ? (
+      <li key={market} role="alert" className="text-danger text-[12px]">
+        {marketDisplayName(market)}: {reason}
+      </li>
+    ) : null,
   );
 }
 
@@ -353,13 +373,22 @@ export function BucketDebts({
   adapter: MarginAdapter;
   quoteSymbol: string;
 }) {
+  const [failures, setFailures] = useState<Record<string, string | null>>({});
   const debts = adapter.debts();
-  if (debts.length === 0) return null;
+  if (debts.length === 0 && !Object.values(failures).some(Boolean)) return null;
   return (
     <ul className="mb-2 flex flex-col gap-2">
       {debts.map((debt) => (
-        <BucketDebt key={debt.market} debt={debt} adapter={adapter} quoteSymbol={quoteSymbol} />
+        <BucketDebt
+          key={debt.market}
+          debt={debt}
+          adapter={adapter}
+          quoteSymbol={quoteSymbol}
+          failure={failures[debt.market] ?? null}
+          onFailure={(reason) => setFailures((held) => ({ ...held, [debt.market]: reason }))}
+        />
       ))}
+      <SettledDebtNotices debts={debts} failures={failures} />
     </ul>
   );
 }

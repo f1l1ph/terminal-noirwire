@@ -122,6 +122,7 @@ const POSITION_FUNDING: Record<string, MarketFundingState> = {
 
 const POSITIONS_ADAPTER: MarginAdapter = {
   debts: () => [{ market: "NHYPE-PERP", owed: "52.000000" }],
+  repayDebt: async () => OK,
   marketMargin: () => null,
   position: (id) => POSITION_STATES[id] ?? null,
   funding: (id) => POSITION_FUNDING[id] ?? null,

@@ -48,6 +48,7 @@ const state = (over: Partial<TraderState> = {}): TraderState => ({
 const NO_CALLS = {
   setMarginMode: async () => ({ ok: true as const }),
   moveIsolatedMargin: async () => ({ ok: true as const }),
+  repayIsolatedDebt: async () => ({ ok: true as const }),
 };
 
 describe("the older closed check under the exchange's own session", () => {
@@ -215,6 +216,7 @@ describe("the margin adapter over the account and the exchange's markets", () =>
         sent.push([market, amount]);
         return { ok: false, reason: "No." };
       },
+      repayIsolatedDebt: NO_CALLS.repayIsolatedDebt,
     });
     expect(await adapter.setMarginMode("NSOL-PERP", "cross")).toEqual({ ok: true });
     expect(await adapter.addMargin("NSOL-PERP", "5")).toEqual({ ok: false, reason: "No." });

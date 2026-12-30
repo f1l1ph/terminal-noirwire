@@ -512,6 +512,7 @@ const OK: AdapterResult = { ok: true };
 export function marginAdapterOf(data: ScenarioData): MarginAdapter {
   return {
     debts: () => [],
+    repayDebt: async () => OK,
     marketMargin: (id) => data.marginStates[id] ?? FREE_CROSS,
     position: (id) => data.isolated[id] ?? null,
     funding: (id) => FUNDING[id] ?? null,

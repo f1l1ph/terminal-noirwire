@@ -75,6 +75,7 @@ import {
   NEXT_RESULT_KIND,
   type ListedExitFacts,
   type NextExit,
+  type NextViewRead,
 } from "../rollup/sdkNext";
 import { splitExitRows, type SplitExits } from "./exitList";
 import {
@@ -272,6 +273,8 @@ const MARGIN_REFUSED_REASON = "The exchange refused this. Nothing was changed.";
 const MARGIN_AMOUNT_REASON = "Enter an amount above zero. Nothing was changed.";
 const MARGIN_UNCERTAIN_REASON =
   "Checking with the exchange whether this went through. Do not send it again yet.";
+const DEBT_CHANGED_REASON = "The debt changed since it was shown, so nothing was sent.";
+const DEBT_UNREAD_REASON = "The debt could not be checked, so nothing was sent. Try again.";
 const EXITS_UNREAD_REASON =
   "Your take profit and stop loss could not be read from the exchange just now. Nothing was changed. Try again.";
 /** An edit set its new exit, but another of its kind is still held: the exchange keeps both until one is removed. */
@@ -2538,21 +2541,75 @@ export class RollupTradingClient implements TradingClient {
   }
 
   /**
+   * Moves `owed` into the market's isolated margin, only while the chain still
+   * shows the market flat and owing exactly that.
+   */
+  async repayIsolatedDebt(
+    wallet: WalletIdentity,
+    market: string,
+    owed: string,
+  ): Promise<MarginCallResult> {
+    const atoms = amountToQuoteAtoms(owed);
+    return this.marginCall(
+      wallet,
+      market,
+      false,
+      (client, marketId) => client.moveIsolated?.(marketId, atoms),
+      (session, binding) => this.checkStillOwes(session, binding, atoms),
+    );
+  }
+
+  /** Reads the market's bucket again and says why a repayment of `atoms` must not be sent; null while it still owes exactly that with no position. */
+  private async checkStillOwes(
+    session: RollupSession,
+    binding: MarketBinding,
+    atoms: bigint,
+  ): Promise<{ reason: string; refusal: number | null } | null> {
+    const unread = (refusal: number | null) => ({ reason: DEBT_UNREAD_REASON, refusal });
+    let read: NextViewRead;
+    try {
+      // The view carries one market's bucket cash: the one it last synced.
+      const synced = await session.client.syncView(binding.numericId, DEFAULT_EXPIRY_SECONDS);
+      session.saveKeyCheckpoint();
+      const refusal = resultRefusalNumber(synced);
+      if (refusal !== null || !session.next?.readView) return unread(refusal);
+      read = await session.next.readView();
+    } catch (error) {
+      if (looksUnauthorized(error)) throw error;
+      return unread(refusalNumberOf(error));
+    }
+    const { snapshot } = read.view;
+    if (snapshot.marketId !== binding.numericId) return unread(null);
+    this.keepNextRead(session, read);
+    const flat = positionOn(snapshot.seat, binding.numericId).base === 0n;
+    if (flat && read.bucketCash?.cash === -atoms) return null;
+    this.emitState(session, read.view);
+    return { reason: DEBT_CHANGED_REASON, refusal: null };
+  }
+
+  /**
    * One margin call of the next layout, sent through the client's own call for
    * it, and what it came to; one that ran has its market read again. Only a call
    * that `isolates` (a switch into isolated margin) needs margin modes switched
    * on here. Money moved either way goes to the program, which alone knows
-   * whether money in only repays a bucket's debt.
+   * whether money in only repays a bucket's debt. A `blocked` answer stops the
+   * call right before it is sent.
    */
   private marginCall(
     wallet: WalletIdentity,
     market: string,
     isolates: boolean,
     call: (client: TraderClientLike, marketId: number) => Promise<OrderResult & Timing> | undefined,
+    blocked?: (
+      session: RollupSession,
+      binding: MarketBinding,
+    ) => Promise<{ reason: string; refusal: number | null } | null>,
   ): Promise<MarginCallResult> {
     return this.keyedPath(wallet, marginRefused, async (_session, send) => {
       const attempt = await send(async (live) => {
         const binding = this.boundMarket(live, market);
+        const block = await blocked?.(live, binding);
+        if (block) return { value: marginRefused(block.reason), refusal: block.refusal };
         const { next } = live;
         const allowed = next && (!isolates || gateOpen(next.gates, NEXT_GATE.isolatedMargin));
         const sending = allowed ? (call(live.client, binding.numericId) ?? null) : null;
@@ -2777,18 +2834,21 @@ export class RollupTradingClient implements TradingClient {
   private async readNextView(session: RollupSession): Promise<void> {
     if (!session.next?.readView) return;
     try {
-      const read = await session.next.readView();
-      const address = session.owner.publicKey.toBase58();
-      const bucketCash = new Map(this.nextReads.get(address)?.bucketCash);
-      if (read.bucketCash) bucketCash.set(read.bucketCash.marketId, read.bucketCash.cash);
-      this.nextReads.set(address, {
-        isolatedMask: read.isolatedMask,
-        pooledPositions: read.pooledPositions,
-        bucketCash,
-      });
+      this.keepNextRead(session, await session.next.readView());
     } catch {
       // The account's own figures still show; only the margin modes may be a read behind.
     }
+  }
+
+  private keepNextRead(session: RollupSession, read: NextViewRead): void {
+    const address = session.owner.publicKey.toBase58();
+    const bucketCash = new Map(this.nextReads.get(address)?.bucketCash);
+    if (read.bucketCash) bucketCash.set(read.bucketCash.marketId, read.bucketCash.cash);
+    this.nextReads.set(address, {
+      isolatedMask: read.isolatedMask,
+      pooledPositions: read.pooledPositions,
+      bucketCash,
+    });
   }
 
   /**

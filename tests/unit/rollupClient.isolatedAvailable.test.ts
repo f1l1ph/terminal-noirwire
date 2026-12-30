@@ -10,6 +10,7 @@ import { deploymentMarket, PERP_MARKET, USDC } from "./support/rollupFixtures";
 const NO_CALLS = {
   setMarginMode: async () => ({ ok: true as const }),
   moveIsolatedMargin: async () => ({ ok: true as const }),
+  repayIsolatedDebt: async () => ({ ok: true as const }),
 };
 
 const ETH_MARKET: MarketInfo = { ...PERP_MARKET, id: "NETH-PERP", base: "ETH" };

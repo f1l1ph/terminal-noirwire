@@ -794,8 +794,16 @@ export function useTrading(
 
   const marginCalls = useMemo<MarginCalls>(() => {
     const unavailable = async () => NOT_AVAILABLE;
-    if (!wallet) return { setMarginMode: unavailable, moveIsolatedMargin: unavailable };
+    if (!wallet) {
+      return {
+        setMarginMode: unavailable,
+        moveIsolatedMargin: unavailable,
+        repayIsolatedDebt: unavailable,
+      };
+    }
     return {
+      repayIsolatedDebt: (market, owed) =>
+        client.repayIsolatedDebt?.(wallet, market, owed) ?? unavailable(),
       setMarginMode: (market, mode) =>
         client.setMarginMode?.(wallet, market, mode) ?? unavailable(),
       moveIsolatedMargin: (market, amount) =>

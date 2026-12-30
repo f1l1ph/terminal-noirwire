@@ -525,6 +525,12 @@ export interface TradingClient {
     market: string,
     amount: string,
   ): Promise<MarginCallResult>;
+  /** Pays a flat isolated position's debt, only while it is still exactly `owed`. Optional: only where the exchange has margin modes. */
+  repayIsolatedDebt?(
+    wallet: WalletIdentity,
+    market: string,
+    owed: string,
+  ): Promise<MarginCallResult>;
   /** Whether this exchange takes take profit and stop loss now (its active layout is live). Optional: dev mode has none. */
   triggersAvailable?(wallet: WalletIdentity): Promise<boolean>;
   /** Sets or replaces a take profit or stop loss on an open perpetual position. Optional: dev mode has none. */

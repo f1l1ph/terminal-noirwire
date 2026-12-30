@@ -23,7 +23,7 @@ function adapterOf(
   options: {
     positions?: Record<string, Position>;
     mode?: "cross" | "isolated";
-    moveIsolatedMargin?: (market: string, amount: string) => Promise<{ ok: true }>;
+    repayIsolatedDebt?: (market: string, owed: string) => Promise<{ ok: true }>;
   } = {},
 ): MarginAdapter {
   const state: Pick<
@@ -37,7 +37,8 @@ function adapterOf(
   };
   return chainMarginAdapter(null, state, {
     setMarginMode: async () => ({ ok: true }),
-    moveIsolatedMargin: options.moveIsolatedMargin ?? (async () => ({ ok: true })),
+    moveIsolatedMargin: async () => ({ ok: true }),
+    repayIsolatedDebt: options.repayIsolatedDebt ?? (async () => ({ ok: true })),
   });
 }
 
@@ -105,9 +106,9 @@ describe("an isolated market left owing money with no position", () => {
     expect(margin.debts()).toEqual([]);
   });
 
-  it("sends exactly the debt into the market when repay is pressed", () => {
-    const moveIsolatedMargin = vi.fn(async () => ({ ok: true as const }));
-    const adapter = adapterOf("-52.000001", { moveIsolatedMargin });
+  it("asks to repay exactly the debt on the market when repay is pressed", () => {
+    const repayIsolatedDebt = vi.fn(async () => ({ ok: true as const }));
+    const adapter = adapterOf("-52.000001", { repayIsolatedDebt });
     const onSent = vi.fn();
     const row = BucketDebtRow({
       debt: adapter.debts()[0],
@@ -119,7 +120,7 @@ describe("an isolated market left owing money with no position", () => {
       onSent,
     });
     buttonIn(row)?.props.onClick();
-    expect(moveIsolatedMargin.mock.calls).toEqual([[SOL.id, "52.000001"]]);
+    expect(repayIsolatedDebt.mock.calls).toEqual([[SOL.id, "52.000001"]]);
     expect(onSent).toHaveBeenCalledOnce();
   });
 });

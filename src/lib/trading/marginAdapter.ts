@@ -60,6 +60,8 @@ export interface IsolatedDebt {
 export interface MarginAdapter {
   /** The isolated markets left in debt, among those whose own margin has been read. */
   debts(): IsolatedDebt[];
+  /** Pays a market's debt, and sends nothing once it is no longer exactly `owed`. */
+  repayDebt(market: string, owed: string): Promise<AdapterResult>;
   /** Null where margin modes are not available for this market. */
   marketMargin(market: string): MarketMarginState | null;
   /** Null where the account holds no margin figures for this position. */
@@ -76,6 +78,7 @@ export const NOT_AVAILABLE: AdapterResult = { ok: false, reason: "Not available.
 /** The adapter until the program's margin modes and funding are connected: nothing new shows. */
 export const MARGIN_NOT_AVAILABLE: MarginAdapter = {
   debts: () => [],
+  repayDebt: async () => NOT_AVAILABLE,
   marketMargin: () => null,
   position: () => null,
   funding: () => null,
