@@ -43,7 +43,12 @@ import {
   thrownToResult,
   transferErrorToResult,
 } from "../rollup/outcome";
-import { describeProgramError, describeTransferRefusal, PROGRAM_ERROR } from "../rollup/refusals";
+import {
+  describeMarginRefusal,
+  describeProgramError,
+  describeTransferRefusal,
+  PROGRAM_ERROR,
+} from "../rollup/refusals";
 import {
   LAYOUT_CHANGED_REASON,
   layoutOfSession,
@@ -2557,7 +2562,7 @@ export class RollupTradingClient implements TradingClient {
           live.saveKeyCheckpoint();
           const refused = resultRefusalNumber(result);
           if (refused !== null) {
-            const reason = describeProgramError(refused) ?? MARGIN_REFUSED_REASON;
+            const reason = describeMarginRefusal(refused) ?? MARGIN_REFUSED_REASON;
             return { value: marginRefused(reason), refusal: refused };
           }
           await this.refreshTriggers(live, binding);
@@ -2565,8 +2570,11 @@ export class RollupTradingClient implements TradingClient {
         } catch (error) {
           const mapped = triggerErrorToResult(error, this.now());
           if (!mapped) throw error;
-          const reason = mapped.kind === "refused" ? mapped.reason : MARGIN_UNCERTAIN_REASON;
-          return { value: marginRefused(reason), refusal: refusalNumberOf(error) };
+          const number = refusalNumberOf(error);
+          const worded = number === null ? null : describeMarginRefusal(number);
+          const reason =
+            mapped.kind === "refused" ? (worded ?? mapped.reason) : MARGIN_UNCERTAIN_REASON;
+          return { value: marginRefused(reason), refusal: number };
         }
       });
       return attempt.value;

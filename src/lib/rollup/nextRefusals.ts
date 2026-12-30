@@ -80,7 +80,7 @@ const SENTENCES: Readonly<Record<number, string>> = {
   [E.isolatedBucketShort]:
     "That is more than this position's isolated margin can give up, since it must keep its initial margin. Nothing moved.",
   [E.isolatedDebtOutstanding]:
-    "This position's isolated margin is in debt. Add margin to repay it before going back to cross margin. Nothing was changed.",
+    "This market's isolated margin is in debt. Repay it under Positions before going back to cross margin. Nothing was changed.",
   [E.notIsolated]:
     "This market is held in cross margin, so it has no isolated margin to add to or take from. Nothing moved.",
   [E.isolatedInflowClosed]:

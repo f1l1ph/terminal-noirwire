@@ -4,6 +4,7 @@ import { NEXT_GATE } from "@/lib/rollup/sdkNext";
 import {
   OutcomeUnknown,
   RESULT_STATUS_CODE,
+  TransactionFailed,
   type OrderResult,
   type Timing,
 } from "@/lib/rollup/sdk";
@@ -128,5 +129,102 @@ describe("margin moved into or out of an isolated position", () => {
     const result = await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "five");
     expect(result.ok).toBe(false);
     expect(sent).toEqual([]);
+  });
+});
+
+const refusedWith = (code: number) => async () =>
+  nextResult({ status: RESULT_STATUS_CODE.refused, code });
+
+describe("a refused margin call says what was refused, not an order", () => {
+  const moveRefusals: [string, number, string][] = [
+    [
+      "margin the rest of the account needs",
+      24,
+      "Your other positions and orders need that money as margin, so it cannot move. Add funds or close a position, then try again. Nothing moved.",
+    ],
+    [
+      "more than is free",
+      23,
+      "You do not have that much free in your account. Add funds, then try again. Nothing moved.",
+    ],
+    [
+      "a stale price",
+      38,
+      "A price needed to check this is too old. Wait for a fresh price and try again. Nothing moved.",
+    ],
+    [
+      "a market with no price",
+      39,
+      "A market has no price yet, so this cannot be checked. Try again in a minute. Nothing moved.",
+    ],
+    [
+      "missing price data",
+      44,
+      "The exchange is missing price data for a market where you hold a position, so it cannot check your margin. Try again in a minute. Nothing moved.",
+    ],
+    [
+      "a dislocated price",
+      77,
+      "The on-chain price is too far from the market, so margin cannot be checked until it catches up. Try again shortly. Nothing moved.",
+    ],
+    [
+      "an unpaid loss on record",
+      64,
+      "A market has an unpaid loss on record, so adding isolated margin is paused for everyone until it is covered. Repaying a debt still works. Your funds are safe and nothing moved.",
+    ],
+    [
+      "an open price problem",
+      78,
+      "A price problem is open on a perpetual market, so adding isolated margin is paused until it clears. Repaying a debt still works. Your funds are safe and nothing moved.",
+    ],
+    [
+      "a request that arrived too late",
+      133,
+      "The request reached the venue after its time limit and was not run. Try again. Nothing was changed.",
+    ],
+    [
+      "an account that is not open",
+      11,
+      "Your account is not open on the exchange yet. Open your account first. Nothing was changed.",
+    ],
+    [
+      "a market that is not a perpetual",
+      60,
+      "Margin modes work on perpetual markets only. Nothing was changed.",
+    ],
+  ];
+
+  it.each(moveRefusals)("for %s", async (_case, code, reason) => {
+    const { rollup } = sending(refusedWith(code));
+    expect(await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "5")).toEqual({
+      ok: false,
+      reason,
+    });
+  });
+
+  it("when the transaction itself fails", async () => {
+    const { rollup } = sending(async () => {
+      throw new TransactionFailed("sig", { InstructionError: [0, { Custom: 6000 + 24 }] });
+    });
+    const result = await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "5");
+    expect(result.ok ? "" : result.reason).toBe(moveRefusals[0][2]);
+  });
+
+  it("for a mode change on a paused venue", async () => {
+    const { rollup } = sending(refusedWith(30));
+    expect(await rollup.setMarginMode(NEXT_WALLET, "NSOL-PERP", "isolated")).toEqual({
+      ok: false,
+      reason:
+        "The venue is paused, so the margin mode cannot change right now. Nothing was changed.",
+    });
+  });
+
+  it("for a return to cross while the market owes money", async () => {
+    const { rollup } = sending(refusedWith(NEXT_PROGRAM_ERROR.isolatedDebtOutstanding));
+    expect(await rollup.setMarginMode(NEXT_WALLET, "NSOL-PERP", "cross")).toEqual({
+      ok: false,
+      reason:
+        "This market's isolated margin is in debt. Repay it under Positions before going back to cross margin. Nothing was changed.",
+    });
   });
 });

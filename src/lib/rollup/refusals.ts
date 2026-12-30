@@ -318,6 +318,39 @@ export function describeTransferRefusal(number: number, toSpot: boolean): string
   return describeProgramError(number);
 }
 
+/** What a margin move or mode change can be refused with, where the shared sentence speaks of an order, a withdrawal or an exit. */
+const MARGIN_SENTENCES: Readonly<Record<number, string>> = {
+  [PROGRAM_ERROR.seatNotOpen]:
+    "Your account is not open on the exchange yet. Open your account first. Nothing was changed.",
+  [PROGRAM_ERROR.insufficientCollateral]:
+    "You do not have that much free in your account. Add funds, then try again. Nothing moved.",
+  [PROGRAM_ERROR.insufficientMargin]:
+    "Your other positions and orders need that money as margin, so it cannot move. Add funds or close a position, then try again. Nothing moved.",
+  [PROGRAM_ERROR.exchangePaused]:
+    "The venue is paused, so the margin mode cannot change right now. Nothing was changed.",
+  [PROGRAM_ERROR.stalePrice]:
+    "A price needed to check this is too old. Wait for a fresh price and try again. Nothing moved.",
+  [PROGRAM_ERROR.priceUnavailable]:
+    "A market has no price yet, so this cannot be checked. Try again in a minute. Nothing moved.",
+  [PROGRAM_ERROR.marketDataMissing]:
+    "The exchange is missing price data for a market where you hold a position, so it cannot check your margin. Try again in a minute. Nothing moved.",
+  [PROGRAM_ERROR.notPerpMarket]:
+    "Margin modes work on perpetual markets only. Nothing was changed.",
+  [PROGRAM_ERROR.shortfallOutstanding]:
+    "A market has an unpaid loss on record, so adding isolated margin is paused for everyone until it is covered. Repaying a debt still works. Your funds are safe and nothing moved.",
+  [PROGRAM_ERROR.oracleDislocated]:
+    "The on-chain price is too far from the market, so margin cannot be checked until it catches up. Try again shortly. Nothing moved.",
+  [PROGRAM_ERROR.oracleIncident]:
+    "A price problem is open on a perpetual market, so adding isolated margin is paused until it clears. Repaying a debt still works. Your funds are safe and nothing moved.",
+  [PROGRAM_ERROR.expired]:
+    "The request reached the venue after its time limit and was not run. Try again. Nothing was changed.",
+};
+
+/** A refused margin move or mode change in words, or null for a number this terminal has no sentence for. */
+export function describeMarginRefusal(number: number): string | null {
+  return MARGIN_SENTENCES[number] ?? describeProgramError(number);
+}
+
 /** The program's own number in a failed transaction's code, which names this program's error only from 6000 up; null for a code from elsewhere. */
 export function programNumberOf(code: number | null): number | null {
   return code !== null && code >= WIRE_ERROR_OFFSET ? code - WIRE_ERROR_OFFSET : null;
