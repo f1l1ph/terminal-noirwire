@@ -1,4 +1,10 @@
-import { Keypair, type PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, type AccountInfo } from "@solana/web3.js";
+import {
+  DELEGATION_PROGRAM_ID,
+  delegationRecordPdaFromDelegatedAccount,
+  deriveEphemeralAta,
+} from "@magicblock-labs/ephemeral-rollups-sdk";
+import { MAINNET_PINS } from "@/lib/rollup/pins";
 import { deriveOrderKey, transactionFailure } from "@noirwire/orderbook";
 import type { MarketInfo } from "@/lib/market-data/types";
 import type { PublicDeployment } from "@/lib/rollup/deployment";
@@ -84,5 +90,19 @@ export function deploymentMarket(
     quoteDecimals: 6,
     lotSize: lot,
     tick: "100",
+  };
+}
+
+/** A Solana node as far as `owner`'s USDC balance account goes: not delegated, or delegated to `validator`. */
+export function walletBalanceNode(owner: PublicKey, validator?: PublicKey) {
+  const balance = deriveEphemeralAta(owner, new PublicKey(MAINNET_PINS.usdcMint))[0];
+  const record = delegationRecordPdaFromDelegatedAccount(balance);
+  return {
+    getAccountInfo: async (address: PublicKey): Promise<AccountInfo<Buffer> | null> => {
+      if (!validator || !address.equals(record)) return null;
+      const data = Buffer.alloc(80);
+      validator.toBuffer().copy(data, 8);
+      return { data, executable: false, lamports: 1, owner: DELEGATION_PROGRAM_ID, rentEpoch: 0 };
+    },
   };
 }

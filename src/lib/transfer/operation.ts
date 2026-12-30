@@ -236,6 +236,7 @@ export type Refusal =
   | "nothing-in-account"
   | "sealed-balance-missing"
   | "delegated-elsewhere"
+  | "wallet-balance-elsewhere"
   | "simulation-failed"
   | "simulation-unavailable"
   | "stale-price"

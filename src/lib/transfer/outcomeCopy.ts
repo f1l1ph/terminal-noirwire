@@ -1,4 +1,5 @@
 import { UPGRADE_UNDER_WAY } from "../rollup/refusals";
+import { WALLET_BALANCE_ELSEWHERE } from "../rollup/walletBalance";
 import { userMessageLine } from "../userMessage";
 import { atomsText } from "./amount";
 import type { DepositOutcome } from "./deposit";
@@ -42,6 +43,7 @@ const REFUSALS: Record<Refusal, string> = {
   "sealed-balance-missing":
     "This account needs a private balance that cannot be made here. Nothing moved.",
   "delegated-elsewhere": "Your token balance sits with a different rollup. Nothing moved.",
+  "wallet-balance-elsewhere": WALLET_BALANCE_ELSEWHERE,
   "simulation-failed":
     "The network would refuse this transaction, so it was not sent. Nothing moved.",
   "simulation-unavailable":
@@ -133,7 +135,8 @@ function refusedText(outcome: Refused): string {
     outcome.reason === "key-needs-sol" ||
     outcome.reason === "key-balance-private" ||
     outcome.reason === "key-return-stopped" ||
-    outcome.reason === "upgrade-under-way"
+    outcome.reason === "upgrade-under-way" ||
+    outcome.reason === "wallet-balance-elsewhere"
   ) {
     return outcome.message;
   }

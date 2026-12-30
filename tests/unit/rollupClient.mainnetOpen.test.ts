@@ -10,8 +10,10 @@ import { InstructionsV4 } from "@noirwire/orderbook";
 import { RollupTradingClient } from "@/lib/trading/rollupClient";
 import { MOVING_REASON, watchLayout } from "@/lib/rollup/layout";
 import { LAYOUT_WORD } from "@/lib/rollup/sdkNext";
-import { json, memoryStore } from "./support/rollupFixtures";
+import { json, memoryStore, walletBalanceNode } from "./support/rollupFixtures";
 import { keypairOwnerSigner, type OwnerSigner } from "@/lib/wallet/ownerSigner";
+import { describeOpenOutcome } from "@/lib/trading/openCopy";
+import { WALLET_BALANCE_ELSEWHERE } from "@/lib/rollup/walletBalance";
 import { MAINNET_PINS } from "@/lib/rollup/pins";
 import type { PublicDeployment } from "@/lib/rollup/deployment";
 import type { RollupSession, TraderClientLike } from "@/lib/rollup/session";
@@ -101,6 +103,8 @@ function harness(options: {
   signer?: (real: OwnerSigner) => OwnerSigner;
   /** The exchange account's layout word, read fresh by the session. */
   layoutWord?: number;
+  /** The validator the wallet's own USDC balance is delegated to; none when it is not delegated. */
+  balanceHeldBy?: PublicKey;
 }): Harness {
   const events: string[] = [];
   let open = options.open ?? false;
@@ -161,6 +165,7 @@ function harness(options: {
   const client = new RollupTradingClient({
     simUrl: SIM,
     overrides: { pins: MAINNET_PINS, programId: MAINNET_PINS.programId },
+    solana: walletBalanceNode(OWNER.publicKey, options.balanceHeldBy),
     marketSettingsLookup: () => undefined,
     storage: memoryStore(),
     fetchFn: fetchFn as unknown as typeof fetch,
@@ -389,5 +394,30 @@ describe("the account status", () => {
   it("is open when the view reads", async () => {
     const h = harness({ open: true });
     expect(await h.client.accountStatus(h.wallet)).toBe("open");
+  });
+});
+
+describe("opening an account and the wallet's own USDC balance", () => {
+  it("asks nothing of the service or the wallet when another validator holds the balance", async () => {
+    const h = harness({ balanceHeldBy: Keypair.generate().publicKey });
+    const outcome = await h.client.openAccount(h.wallet, "invite-code");
+    expect(outcome).toEqual({ kind: "notSent", reason: WALLET_BALANCE_ELSEWHERE });
+    expect(h.fetchFn).not.toHaveBeenCalled();
+    expect(h.signer.signTransaction).not.toHaveBeenCalled();
+    expect(h.signer.signMessage).not.toHaveBeenCalled();
+    expect(describeOpenOutcome(outcome, "absent")).toMatchObject({
+      text: WALLET_BALANCE_ELSEWHERE,
+      canRetry: false,
+    });
+  });
+
+  it("opens when the balance is delegated to this rollup", async () => {
+    const h = harness({ balanceHeldBy: new PublicKey(MAINNET_PINS.validator) });
+    expect((await h.client.openAccount(h.wallet)).kind).toBe("opened");
+  });
+
+  it("opens when the wallet has no delegated balance", async () => {
+    const h = harness({});
+    expect((await h.client.openAccount(h.wallet)).kind).toBe("opened");
   });
 });

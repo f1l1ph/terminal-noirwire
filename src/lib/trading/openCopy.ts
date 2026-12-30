@@ -1,4 +1,5 @@
 import { SETUP_STEPS, type SetupStepId } from "../analytics";
+import { WALLET_BALANCE_ELSEWHERE } from "../rollup/walletBalance";
 import type { AccountStatus, OpenAccountOutcome, OrderKeyState } from "./types";
 
 export interface OpenNotice {
@@ -49,6 +50,9 @@ export function describeOpenOutcome(
     case "notAvailable":
       return notice("error", "Accounts cannot be opened from here.", { canRetry: false });
     case "notSent":
+      if (outcome.reason === WALLET_BALANCE_ELSEWHERE) {
+        return notice("error", outcome.reason, { canRetry: false, nothingSent: true });
+      }
       return notice(
         "error",
         `Nothing was sent: ${notSentClause(outcome.reason)}. You can try again.`,

@@ -27,6 +27,7 @@ import {
   type PublicDeployment,
 } from "../rollup/deployment";
 import { openAndFund } from "../rollup/fundingClient";
+import { WALLET_BALANCE_ELSEWHERE, walletBalanceElsewhere } from "../rollup/walletBalance";
 import {
   cancelErrorToResult,
   cancelToResult,
@@ -288,6 +289,8 @@ export interface RollupTradingClientOptions {
   quests?: QuestQueue;
   fetchFn?: typeof fetch;
   now?: () => number;
+  /** Reads Solana from this build's own endpoint, never the service's. A mainnet client opens no account without it. */
+  solana?: Pick<Connection, "getAccountInfo">;
   /** Testability seam: a fake session (and so a fake of the package's client) for unit tests. Builds a real one by default. */
   buildSession?: (wallet: WalletIdentity, deps: RollupSessionDeps) => Promise<RollupSession>;
 }
@@ -1396,6 +1399,9 @@ export class RollupTradingClient implements TradingClient {
     if (before === "unknown") {
       throw new Error("Your account could not be read, so it was not opened. Nothing was sent.");
     }
+    if (await this.walletBalanceElsewhere(session.owner.publicKey)) {
+      return { kind: "notSent", reason: WALLET_BALANCE_ELSEWHERE };
+    }
     if (usesOwnerMessages(session.deployment)) {
       return this.openByMessage(wallet, session, invite, refreshed);
     }
@@ -1440,6 +1446,19 @@ export class RollupTradingClient implements TradingClient {
     markAccountOpened(this.storage, wallet.address);
     await this.settledStatus(wallet);
     return { kind: "opened", reference: submitted.reference };
+  }
+
+  private async walletBalanceElsewhere(owner: PublicKey): Promise<boolean> {
+    const pins = this.options.overrides?.pins;
+    if (!pins || !this.options.solana) {
+      throw new Error("Your wallet could not be checked, so the account was not opened.");
+    }
+    return walletBalanceElsewhere(
+      this.options.solana,
+      owner,
+      new PublicKey(pins.usdcMint),
+      new PublicKey(pins.validator),
+    );
   }
 
   /**

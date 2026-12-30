@@ -56,7 +56,11 @@ describe("a withdrawal that stops having sent nothing leaves no record", () => {
     const world = makeWorld();
     world.delegate(0n, world.env.owner);
     expect(await ask(world, { kind: "new" })).toMatchObject({ reason: "delegated-elsewhere" });
-    await expectNothingBlocks(world);
+    expect(world.rows.size).toBe(0);
+    world.stagedLanding(ATOMS);
+    expect(await deposit(world.env, { amount: "2.5", intent: { kind: "new" } })).toMatchObject({
+      reason: "wallet-balance-elsewhere",
+    });
   });
 
   it("after a sealed custody with no balance to pay into", async () => {

@@ -3,7 +3,7 @@ import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { MAINNET_PINS } from "@/lib/rollup/pins";
 import { keypairOwnerSigner } from "@/lib/wallet/ownerSigner";
 import { ownerDataKeys } from "@/lib/wallet/index";
-import { json, memoryStore } from "./support/rollupFixtures";
+import { json, memoryStore, walletBalanceNode } from "./support/rollupFixtures";
 import {
   MARKET_KIND_CODE,
   programInstructions,
@@ -202,6 +202,7 @@ async function click(modes: { cached: Mode; served: Mode; answers: Mode; submit?
   const client = new RollupTradingClient({
     simUrl: SIM,
     overrides: { pins: MAINNET_PINS, programId: MAINNET_PINS.programId },
+    solana: walletBalanceNode(OWNER.publicKey),
     marketSettingsLookup: () => undefined,
     fetchFn,
   });

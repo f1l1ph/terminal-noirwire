@@ -28,6 +28,7 @@ export interface LazyRollupOptions {
   simUrl: string;
   overrides?: DeploymentOverrides;
   marketSettingsLookup: MarketSettingsLookup;
+  solanaRpcUrl?: string;
 }
 
 /**
@@ -52,15 +53,19 @@ export class LazyRollupTradingClient implements TradingClient {
 
   private load(): Promise<TradingClient> {
     if (!this.loaded) {
-      this.loaded = import("./rollupClient").then(({ RollupTradingClient }) => {
-        const client = new RollupTradingClient({
-          simUrl: this.options.simUrl,
-          overrides: this.options.overrides,
-          marketSettingsLookup: this.options.marketSettingsLookup,
-        });
-        this.ready = client;
-        return client;
-      });
+      this.loaded = Promise.all([import("./rollupClient"), import("@solana/web3.js")]).then(
+        ([{ RollupTradingClient }, { Connection }]) => {
+          const { solanaRpcUrl } = this.options;
+          const client = new RollupTradingClient({
+            simUrl: this.options.simUrl,
+            overrides: this.options.overrides,
+            marketSettingsLookup: this.options.marketSettingsLookup,
+            solana: solanaRpcUrl ? new Connection(solanaRpcUrl, "confirmed") : undefined,
+          });
+          this.ready = client;
+          return client;
+        },
+      );
     }
     return this.loaded;
   }

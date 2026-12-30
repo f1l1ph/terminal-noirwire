@@ -19,6 +19,7 @@ export function createTradingClient(marketSettingsLookup: MarketSettingsLookup):
       simUrl: env.simUrl,
       overrides: deploymentOverrides,
       marketSettingsLookup,
+      solanaRpcUrl: env.solanaRpcUrl,
     });
   }
   return new DevTradingClient({ baseUrl: env.simUrl });

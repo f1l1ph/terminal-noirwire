@@ -36,6 +36,11 @@ import {
 import { depositKeyAccount, depositKeyBalance, moveKeyInstructions } from "./depositKey";
 import { privateKeyRefusal } from "./keyPrivacy";
 import {
+  WALLET_BALANCE_ELSEWHERE,
+  WALLET_BALANCE_ELSEWHERE_IN_KEY,
+  walletBalanceElsewhere,
+} from "../rollup/walletBalance";
+import {
   beginSponsoredDeposit,
   keyAccountMissing,
   loadDepositTerms,
@@ -147,6 +152,8 @@ async function depositRefusal(
       "This wallet has no open account on the exchange. Nothing was sent.",
     );
   }
+  const elsewhere = await walletBalanceRefusal(env);
+  if (elsewhere) return elsewhere;
   const exchange = await env.exchange.read();
   if (exchange.paused) {
     return refuse(
@@ -175,6 +182,13 @@ async function depositRefusal(
     "insufficient-usdc",
     `The wallet holds ${tokenText(wallet, env.decimals)} USDC, fewer than the ${tokenText(atoms, env.decimals)} to deposit plus the ${tokenText(cost.sponsorFee, env.decimals)} USDC deposit fee${setup} and the ${tokenText(cost.relayFee, env.decimals)} USDC network relay fee. Nothing was sent.`,
   );
+}
+
+/** Refuses to put money into the account of a wallet the exchange could never pay back. */
+async function walletBalanceRefusal(env: TransferEnv): Promise<Refused | null> {
+  return (await walletBalanceElsewhere(env.solana, env.owner, env.mint, env.validator))
+    ? refuse("wallet-balance-elsewhere", WALLET_BALANCE_ELSEWHERE)
+    : null;
 }
 
 /** What decides the accounts the key's move creates, read now: whether the key has no balance account yet and whether the mint has no escrow. */
@@ -434,6 +448,8 @@ async function creditFromKeyRollup(
 
   const privateKey = await privateKeyRefusal(env);
   if (privateKey) return { ...privateKey, inKey: true };
+  const elsewhere = await walletBalanceRefusal(env);
+  if (elsewhere) return { ...elsewhere, message: WALLET_BALANCE_ELSEWHERE_IN_KEY, inKey: true };
   const held = await readTokenBalance(
     keyRollup,
     depositKeyAccount(env.depositKey.publicKey, env.mint),
@@ -771,6 +787,8 @@ export function recoverDepositKey(env: TransferEnv): Promise<DepositOutcome> {
     }
     const privateKey = await privateKeyRefusal(env);
     if (privateKey) return privateKey;
+    const elsewhere = await walletBalanceRefusal(env);
+    if (elsewhere) return elsewhere;
     const keyRollup = await env.depositRollup();
     const held = await readTokenBalance(
       keyRollup,

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, type Transaction } from "@solana/web3.js";
 import nacl from "tweetnacl";
 import { RollupTradingClient } from "@/lib/trading/rollupClient";
-import { json, memoryStore } from "./support/rollupFixtures";
+import { json, memoryStore, walletBalanceNode } from "./support/rollupFixtures";
 import { keypairOwnerSigner, type OwnerSigner } from "@/lib/wallet/ownerSigner";
 import { MAINNET_PINS } from "@/lib/rollup/pins";
 import {
@@ -83,6 +83,7 @@ function harness(
   const client = new RollupTradingClient({
     simUrl: SIM,
     overrides: { pins: MAINNET_PINS, programId: MAINNET_PINS.programId },
+    solana: walletBalanceNode(OWNER.publicKey),
     marketSettingsLookup: () => undefined,
     storage: memoryStore(),
     fetchFn: fetchFn as unknown as typeof fetch,
