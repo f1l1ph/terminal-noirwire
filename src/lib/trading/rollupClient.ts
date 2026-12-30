@@ -2527,7 +2527,7 @@ export class RollupTradingClient implements TradingClient {
       return marginRefused(MARGIN_AMOUNT_REASON);
     }
     if (atoms === 0n) return marginRefused(MARGIN_AMOUNT_REASON);
-    return this.marginCall(wallet, market, atoms > 0n, (client, marketId) =>
+    return this.marginCall(wallet, market, false, (client, marketId) =>
       client.moveIsolated?.(marketId, atoms),
     );
   }
@@ -2535,17 +2535,15 @@ export class RollupTradingClient implements TradingClient {
   /**
    * One margin call of the next layout, sent through the client's own call for
    * it, and what it came to; one that ran has its market read again. Only a call
-   * that `isolates` (into isolated margin, or money into a bucket) needs margin
-   * modes switched on, so a trader can always unwind.
+   * that `isolates` (a switch into isolated margin) needs margin modes switched
+   * on here. Money moved either way goes to the program, which alone knows
+   * whether money in only repays a bucket's debt.
    */
   private marginCall(
     wallet: WalletIdentity,
     market: string,
     isolates: boolean,
-    call: (
-      client: TraderClientLike,
-      marketId: number,
-    ) => Promise<OrderResult & Timing> | undefined,
+    call: (client: TraderClientLike, marketId: number) => Promise<OrderResult & Timing> | undefined,
   ): Promise<MarginCallResult> {
     return this.keyedPath(wallet, marginRefused, async (_session, send) => {
       const attempt = await send(async (live) => {

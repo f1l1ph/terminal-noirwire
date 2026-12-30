@@ -75,8 +75,35 @@ describe("a margin mode change on the next layout", () => {
     );
     expect(await rollup.setMarginMode(NEXT_WALLET, "NSOL-PERP", "cross")).toEqual({ ok: true });
     expect(await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "-5")).toEqual({ ok: true });
-    expect((await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "5")).ok).toBe(false);
     expect(sent.map((each) => each.call)).toEqual(["marginMode", "moveIsolated"]);
+  });
+
+  it("sends a repayment of a bucket's debt while margin modes are switched off", async () => {
+    const { rollup, sent } = sending(
+      async () => nextResult(),
+      ALL_GATES & ~NEXT_GATE.isolatedMargin,
+    );
+    expect(await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "0.000100")).toEqual({
+      ok: true,
+    });
+    expect(sent).toEqual([{ call: "moveIsolated", marketId: 0, amount: 100n }]);
+  });
+
+  it("says why money beyond the debt is refused while margin modes are switched off", async () => {
+    const { rollup, sent } = sending(
+      async () =>
+        nextResult({
+          status: RESULT_STATUS_CODE.refused,
+          code: NEXT_PROGRAM_ERROR.isolatedInflowClosed,
+        }),
+      ALL_GATES & ~NEXT_GATE.isolatedMargin,
+    );
+    expect(await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "0.000101")).toEqual({
+      ok: false,
+      reason:
+        "Isolated margin is switched off right now, so money goes in only to repay a debt. Nothing moved.",
+    });
+    expect(sent).toEqual([{ call: "moveIsolated", marketId: 0, amount: 101n }]);
   });
 
   it("does not call a change done while its outcome is not known", async () => {
