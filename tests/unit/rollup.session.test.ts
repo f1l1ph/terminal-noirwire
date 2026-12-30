@@ -100,7 +100,7 @@ interface Stage {
 const QUIET_ROOT: NextRoot = {
   gates: 0,
   profitWaitSeconds: 0,
-  pages: { riskPages: [0], perps: [0], poolPages: undefined, withExt: [], principal: false },
+  pages: { riskPages: [0], poolPages: undefined, withExt: [], principal: false },
 };
 
 const memorySeeds = () => {
@@ -425,7 +425,6 @@ describe("buildRealSession: the next layout's settings", () => {
       profitWaitSeconds: 3_600,
       pages: {
         riskPages: [0],
-        perps: [0],
         poolPages: Array.from({ length: 8 }, (_, page) => page),
         withExt: [0],
         principal: true,

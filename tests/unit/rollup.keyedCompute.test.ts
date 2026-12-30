@@ -196,6 +196,40 @@ describe("every call signed with an order key on the next layout", () => {
   });
 });
 
+describe("the risk pages a call on the next layout names", () => {
+  const pagesNamedOn = async (marketId: number) => {
+    const { client, sent } = recordingClient(rootRecord());
+    const secret = randomSecret();
+    const order = { side: 0, orderType: 0, price: 1n, size: 10n, reduceOnly: false, secret };
+    const exit: NextExit = { kind: "stopLoss", trigger: 1n, worst: 1n, size: 0n, secret };
+    await client.placeOrder(marketId, order);
+    await client.listExits(marketId).catch(() => null);
+    await client.replaceExit(marketId, 21n, exitSpecOf(exit));
+    await client.cancelExits(marketId);
+    const addresses = new AddressesV4(PACKAGE_PROGRAM_ID);
+    return sent.map((transaction) =>
+      [0, 1, 2, 3, 4, 5, 6].filter((page) =>
+        transaction.some((instruction) =>
+          instruction.keys.some((meta) => meta.pubkey.equals(addresses.riskPage(page))),
+        ),
+      ),
+    );
+  };
+
+  it("is a spot market's own page alone, for an order and the exit calls", async () => {
+    expect(await pagesNamedOn(17)).toEqual([[2], [2], [2], [2]]);
+  });
+
+  it("is every perp market's page on a perp market", async () => {
+    expect(await pagesNamedOn(0)).toEqual([
+      [0, 1],
+      [0, 1],
+      [0, 1],
+      [0, 1],
+    ]);
+  });
+});
+
 /** Where the root record holds each market's published exit heap, in growth steps, a byte a market. */
 const ROOT_HEAP_STEPS_AT = 192;
 

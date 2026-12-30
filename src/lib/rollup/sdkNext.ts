@@ -151,8 +151,6 @@ function riskPagesOf(perpIds: readonly number[]): number[] {
 export interface NextPages {
   /** The pages that hold every perp market's row: what an order on a perp market is valued against. */
   riskPages: number[];
-  /** The perp markets, by id. An order on any other market names only its own market's page. */
-  perps: readonly number[];
   /** Every pool page once the pool is on; none before. */
   poolPages: number[] | undefined;
   /** The markets with an extension, which a call on them names writable. */
@@ -165,11 +163,9 @@ export function nextPagesOf(
   root: Pick<Root4, "perpMask" | "homePages">,
   withExt: readonly number[],
 ): NextPages {
-  const perps = perpIdsOf(root.perpMask);
   const poolOn = root.homePages !== 0;
   return {
-    riskPages: riskPagesOf(perps),
-    perps,
+    riskPages: riskPagesOf(perpIdsOf(root.perpMask)),
     poolPages: poolOn ? [...POOL_PAGE_NUMBERS] : undefined,
     withExt,
     principal: poolOn,
@@ -419,19 +415,16 @@ export class NextLayoutCalls extends Instructions {
   /**
    * The accounts a call on the market signed with an order key names,
    * whatever it does, as the package's client valued it from the root record:
-   * the market's extension and heap when it has them, the pool, and the pages
-   * of the market and of every perp market. An order, a cancel, a sync and an
-   * exit call on one market so name the same public accounts. On a market that
-   * is not a perp the exchange asks for the page of the market's own row
-   * alone, so that page takes the place of the client's.
+   * the market's extension and heap when it has them, the pool, and the risk
+   * pages. An order, a cancel, a sync and an exit call on one market so name
+   * the same public accounts.
    */
   private onMarket(call: ValuedKeyCall): PlaceOrderV4Call {
     if (!call.riskPages) throw new Error("the exchange's root record is not readable here");
-    const perp = this.pages.perps.includes(call.marketId);
     return {
       ...keyFields(call),
       marketId: call.marketId,
-      riskPages: perp ? call.riskPages : riskPagesOf([call.marketId]),
+      riskPages: call.riskPages,
       withExt: call.withExt,
       withHeap: call.withHeap,
       poolPages: call.poolPages,

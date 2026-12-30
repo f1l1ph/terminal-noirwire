@@ -109,7 +109,7 @@ describe("what a transfer names on the next layout", () => {
   it("takes the pages and the profit wait from the root record and each market's last unsettled time from its risk row", () => {
     const root = {
       gates: 0,
-      pages: { riskPages: [0], perps: [0], poolPages: [0, 1], withExt: [3], principal: true },
+      pages: { riskPages: [0], poolPages: [0, 1], withExt: [3], principal: true },
       profitWaitSeconds: 600,
     };
     const rows = new Map([

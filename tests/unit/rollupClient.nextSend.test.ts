@@ -8,7 +8,6 @@ import {
   LAYOUT_WORD,
   NEXT_GATE,
   NEXT_RESULT_KIND,
-  NextLayoutCalls,
   type ListedExitFacts,
 } from "@/lib/rollup/sdkNext";
 import { InstructionsV4 } from "@noirwire/orderbook";
@@ -739,28 +738,6 @@ describe("a session built on one layout while the exchange runs another", () => 
     const result = await rollup.cancelAllInMarket(NEXT_WALLET, "NSOL-PERP");
     expect(sent).toEqual([]);
     expect(JSON.stringify(result)).toContain(LAYOUT_CHANGED_REASON);
-  });
-});
-
-describe("an order on a spot market on the next layout", () => {
-  it("names only the page that holds the market's own row, as the exchange asks, where the package's client values it against every perp market's page", () => {
-    const perps = [0, 1, 2, 3, 4, 5, 6, 7, 8];
-    const calls = new NextLayoutCalls(PACKAGE_PROGRAM_ID, {
-      ...NEXT_PAGES,
-      riskPages: [0, 1],
-      perps,
-    });
-    const order = nextOrderInput();
-    const valued = { riskPages: [0, 1], withExt: false, withHeap: false, poolPages: undefined };
-    const spot = { ...keyCall(), ...valued, marketId: 9 };
-    const expected = new InstructionsV4(PACKAGE_PROGRAM_ID).placeOrder(
-      { ...spot, riskPages: [1] },
-      order,
-    );
-    expect(calls.placeOrder(spot, order).keys).toEqual(expected.keys);
-    const perp = { ...keyCall(), ...valued, marketId: 8 };
-    const perpExpected = new InstructionsV4(PACKAGE_PROGRAM_ID).placeOrder(perp, order);
-    expect(calls.placeOrder(perp, order).keys).toEqual(perpExpected.keys);
   });
 });
 
