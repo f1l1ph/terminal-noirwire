@@ -108,10 +108,10 @@ export function describeNextLayoutError(number: number): string | null {
 /** The refusal of a withdrawal that would take out profit while it waits, with when it frees up where that is known and still ahead. */
 export function profitWaitingText(freesAtMs: number | null, now: number): string {
   const lead =
-    "Profit above what you paid in waits until every market has settled, so only up to what you paid in can be withdrawn now.";
+    "Profit above what you paid in is held for a while after a sharp price jump or an unpaid loss, and stays held while a market is paused or has no fresh price. You can withdraw up to what you paid in now.";
   const when =
     freesAtMs !== null && freesAtMs > now
       ? ` The rest can be withdrawn from about ${opensAtText(freesAtMs, now)}.`
-      : " The rest can be withdrawn once every market has settled.";
+      : " Try again later.";
   return `${lead}${when} Nothing moved.`;
 }

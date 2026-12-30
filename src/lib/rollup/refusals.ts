@@ -310,7 +310,7 @@ export function describeProgramError(number: number, market: RefusalContext = {}
 }
 
 const TO_SPOT_WHILE_PROFIT_WAITS =
-  "While profit waits for every market to settle, nothing moves from collateral to spot, whatever the amount. Try again once every market has settled. Nothing moved.";
+  "While profit is held after a sharp price jump or an unpaid loss, nothing moves from collateral to spot, whatever the amount. Try again later. Nothing moved.";
 
 /** A refused move between collateral and spot in words. While profit waits, no move to spot goes through at any amount, so the withdrawal sentence would mislead. */
 export function describeTransferRefusal(number: number, toSpot: boolean): string | null {

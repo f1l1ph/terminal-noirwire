@@ -190,9 +190,18 @@ describe("profit that waits", () => {
       new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }),
     );
     const untimed = profitWaitingText(null, NOW);
-    expect(untimed).toMatch(/once every market has settled/);
+    expect(untimed).toMatch(/Try again later/);
     for (const text of [timed, untimed])
       for (const dash of DASHES) expect(text).not.toContain(dash);
+  });
+
+  it("names every reason it waits, where a withdrawal or a move to spot is refused", () => {
+    expect(describeProgramError(NEXT_PROGRAM_ERROR.profitWaiting)).toBe(
+      "Profit above what you paid in is held for a while after a sharp price jump or an unpaid loss, and stays held while a market is paused or has no fresh price. You can withdraw up to what you paid in now. Try again later. Nothing moved.",
+    );
+    expect(describeTransferRefusal(NEXT_PROGRAM_ERROR.profitWaiting, true)).toBe(
+      "While profit is held after a sharp price jump or an unpaid loss, nothing moves from collateral to spot, whatever the amount. Try again later. Nothing moved.",
+    );
   });
 
   it("does not name a time already past", () => {
