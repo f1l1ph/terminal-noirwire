@@ -20,7 +20,7 @@ import {
   type SafeCut,
 } from "@/lib/trading/positionRisk";
 import type { LiquidationRoom } from "@/lib/trading/liquidationRoom";
-import { FUNDING_NOTE } from "@/lib/trading/liquidationCopy";
+import { FUNDING_NOTE, UNPRICED_NOTE } from "@/lib/trading/liquidationCopy";
 import {
   IsolatedLiquidationHelp,
   PositionLiquidationHelp,
@@ -60,7 +60,7 @@ import { btnGhost, sectionLabel } from "@/components/ui/styles";
 import type { PositionTriggerControls } from "@/components/hooks/usePositionTriggers";
 import { TriggerEditor, TriggerNotice, TriggerRow } from "@/components/PositionTriggers";
 import { TransferControl, type TransferFn } from "@/components/TransferControl";
-import { UpgradePausedLine, useUpgradePaused } from "@/components/UpgradePause";
+import { UpgradePausedLine, useNextLayout, useUpgradePaused } from "@/components/UpgradePause";
 import { isMainnetBuild } from "@/lib/network";
 import { walletlessDockText } from "@/lib/trading/uiRules";
 import { ACCOUNT_NOT_SHOWN_AWAY } from "@/lib/trading/openCopy";
@@ -975,6 +975,7 @@ function MarginTable({
   exposureUnreadable: boolean;
   margin: MarginAdapter;
 }) {
+  const unpricedNote = useNextLayout() ? ` ${UNPRICED_NOTE}` : "";
   const markOf = freshMarkLookup(marksByMarket, now);
   const marginOf = marginLookup(margin, marketSettings);
   const risks = exposureUnreadable
@@ -1073,7 +1074,7 @@ function MarginTable({
       <p className={`${sectionLabel} mt-2`}>Estimate, not a guarantee</p>
       <p className="text-faint mt-1 text-[11px] leading-relaxed">
         {risks
-          ? `Liquidation prices use your collateral, every position that is not isolated and each market's own maintenance margin; an isolated position's uses its own margin alone. They are worked out on this device. ${FUNDING_NOTE} Margin at max leverage assumes a ${noteFee} trading fee. The exchange decides the real threshold.`
+          ? `Liquidation prices use your collateral, every position that is not isolated and each market's own maintenance margin; an isolated position's uses its own margin alone. They are worked out on this device. ${FUNDING_NOTE}${unpricedNote} Margin at max leverage assumes a ${noteFee} trading fee. The exchange decides the real threshold.`
           : `These figures are worked out on this device from your entry price. They assume a ${noteMaintenance} maintenance margin as the liquidation threshold and a ${noteFee} trading fee. The exchange decides the real threshold.`}
       </p>
     </>

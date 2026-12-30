@@ -307,9 +307,9 @@ function fillCheckReason(filledAny: boolean): string {
   return `${nothingFilledLead(filledAny)}The rest was cancelled because the next fill failed a check: your margin may be too low, this market's open-interest limit may be reached, or the USDC price guard may be on. Lower the size, add collateral or try again later. Nothing was charged for the part that did not fill.`;
 }
 
-const WALK_LIMIT_WHY = `while only closing orders are allowed, an order fills only against orders that also close a position, and this one passed ${MAX_SKIPS} resting orders that do not, the most one order may pass`;
+const WALK_LIMIT_WHY = `while only closing orders are allowed or the price is old, an order fills only against orders that also close a position, and this one passed ${MAX_SKIPS} resting orders that do not, the most one order may pass`;
 
-/** Matching passed the most resting orders one order may pass without filling them, which happens only while only closing orders are allowed. */
+/** Matching passed the most resting orders one order may pass without filling them, which happens only while only closing orders are allowed or the market's price is old. */
 export function walkLimitReason(filledAny: boolean): string {
   return filledAny
     ? `The rest was cancelled because, ${WALK_LIMIT_WHY}.`

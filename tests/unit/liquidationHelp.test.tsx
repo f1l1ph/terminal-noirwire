@@ -3,12 +3,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AccountDock, type Tab } from "@/components/AccountDock";
 import { SafeCutAction } from "@/components/LiquidationHelp";
 import { reduceOnlyPrefill } from "@/components/OrderEntry";
+import { ExchangeLayoutProvider } from "@/components/UpgradePause";
 import { createPersistedStore } from "@/lib/layout/persistedStore";
 import { DEFAULT_SAFE_MOVE, loadSafeMove, saveSafeMove } from "@/lib/layout/safeMove";
+import type { ExchangeLayout } from "@/lib/rollup/layout";
 import {
   CLOSE_TO_LIQUIDATION,
   FUNDING_NOTE,
   ISOLATED_LEFT_OUT,
+  ROOM_BASIS,
+  UNPRICED_NOTE,
 } from "@/lib/trading/liquidationCopy";
 import { MARGIN_NOT_AVAILABLE, type MarginAdapter } from "@/lib/trading/marginAdapter";
 import { positionSafeCut } from "@/lib/trading/positionRisk";
@@ -45,18 +49,19 @@ function collateralOf(total: string): Balance {
   return { asset: "nUSD", available: total, reserved: "0", total };
 }
 
-function dock({
-  collateral,
-  position = LONG,
-  tab = "positions",
-  limits = LIMITS,
-}: {
+interface DockProps {
   collateral: string;
   position?: Position;
   tab?: Tab;
   limits?: MarketLimits;
-}): string {
-  return renderToStaticMarkup(
+}
+
+function dock(props: DockProps): string {
+  return renderToStaticMarkup(dockElement(props));
+}
+
+function dockElement({ collateral, position = LONG, tab = "positions", limits = LIMITS }: DockProps) {
+  return (
     <AccountDock
       tab={tab}
       onTabChange={() => {}}
@@ -76,7 +81,7 @@ function dock({
       onCancelOrder={null}
       cancellingOrderIds={new Set()}
       limits={new Map([[SOL.id, limits]])}
-    />,
+    />
   );
 }
 
@@ -136,6 +141,21 @@ describe("room before liquidation", () => {
     expect(html).not.toContain("before liquidation");
     expect(html).not.toContain("against you liquidates");
     expect(html).not.toContain("Reduce to survive");
+  });
+
+  it("says on the next layout that a position without a live price counts against the account at a worse price, its profit left out", () => {
+    const onLayout = (layout: ExchangeLayout) =>
+      renderToStaticMarkup(
+        <ExchangeLayoutProvider layout={layout}>
+          {dockElement({ collateral: "500", tab: "margin" })}
+        </ExchangeLayoutProvider>,
+      );
+    const next = onLayout("next");
+    expect(next).toContain(UNPRICED_NOTE);
+    expect(next).toContain(`title="${ROOM_BASIS} ${UNPRICED_NOTE}"`);
+    const current = onLayout("current");
+    expect(current).not.toContain(UNPRICED_NOTE);
+    expect(current).toContain(`title="${ROOM_BASIS}"`);
   });
 });
 

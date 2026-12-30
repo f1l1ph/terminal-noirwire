@@ -2,6 +2,7 @@
 
 import { useSafeMove } from "@/components/hooks/useSafeMove";
 import { btnGhost } from "@/components/ui/styles";
+import { useNextLayout } from "@/components/UpgradePause";
 import { UNAVAILABLE } from "@/lib/format";
 import { SAFE_MOVE_PRESETS, type SafeMovePercent } from "@/lib/layout/safeMove";
 import {
@@ -11,6 +12,7 @@ import {
   MOVE_BASIS,
   ROOM_BASIS,
   ROOM_UNAVAILABLE,
+  UNPRICED_NOTE,
   cannotSurviveSentence,
   isolatedAdvice,
   isolatedMoveSentence,
@@ -55,6 +57,7 @@ export function RoomLine({
   /** The account also holds isolated positions, which the line leaves out. */
   isolatedLeftOut?: boolean;
 }) {
+  const basis = useNextLayout() ? `${ROOM_BASIS} ${UNPRICED_NOTE}` : ROOM_BASIS;
   const isolatedNote = isolatedLeftOut && (
     <p className="text-faint text-[11px]">{ISOLATED_LEFT_OUT}</p>
   );
@@ -73,7 +76,7 @@ export function RoomLine({
   const penalty = penaltySentence(room, quoteSymbol);
   return (
     <div className="flex flex-col gap-0.5">
-      <p className={`${LEVEL_TONE[room.level]} tnum text-[13px]`} title={ROOM_BASIS}>
+      <p className={`${LEVEL_TONE[room.level]} tnum text-[13px]`} title={basis}>
         <span className="underline decoration-dotted">{roomSentence(room, quoteSymbol)}</span>
       </p>
       {penalty && <p className="text-dim tnum text-[12px]">{penalty}</p>}

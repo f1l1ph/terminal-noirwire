@@ -10,6 +10,10 @@ const ADD_FUNDS_OR_REDUCE = "Add funds or reduce a position.";
 
 export const ROOM_BASIS = `Your equity at the mark, less the maintenance margin of every position and the taker fee to close each one, worked out on this device. ${FUNDING_NOTE}`;
 
+/** How the next layout's liquidation counts a position whose market has no price it may act on, or that is being closed, which these estimates leave out. */
+export const UNPRICED_NOTE =
+  "A position in a market without a live price counts against you at a worse price, and its profit does not count.";
+
 /** Under the account's room line while it holds isolated positions, which that line leaves out. */
 export const ISOLATED_LEFT_OUT =
   "Not counting your isolated positions, which each risk only their own margin.";

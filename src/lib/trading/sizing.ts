@@ -279,10 +279,15 @@ export function keptSettingsBlock(params: {
 }
 
 /**
- * The warning shown while a reduce-only order goes ahead on an old mark. The
- * venue still checks the price against its own current one, so the order can
- * be refused if the market has moved.
+ * The warning shown while a reduce-only order goes ahead on an old mark. On
+ * the next layout each of its fills may only shrink the resting order's owner,
+ * so it passes orders that would grow a position and may fill in part or not
+ * at all; on the current layout the venue checks the price against its own
+ * current one, so the order can be refused if the market has moved.
  */
-export function staleReduceOnlyNotice(ageText: string | null): string {
-  return `The price is ${ageText ?? "too"} old. A close can still go through, but it may be refused if the market has moved. Wait for a fresh price to be safe.`;
+export function staleReduceOnlyNotice(ageText: string | null, nextLayout: boolean): string {
+  const risk = nextLayout
+    ? "A close only fills against orders that also close a position, so part or all of it may not fill."
+    : "A close can still go through, but it may be refused if the market has moved.";
+  return `The price is ${ageText ?? "too"} old. ${risk} Wait for a fresh price to be safe.`;
 }

@@ -85,7 +85,7 @@ describe("an order that passed the most resting orders it may pass without filli
       restCancelled: true,
     });
     expect(result.reason).toBe(
-      `The rest was cancelled because, while only closing orders are allowed, an order fills only against orders that also close a position, and this one passed ${MAX_SKIPS} resting orders that do not, the most one order may pass.`,
+      `The rest was cancelled because, while only closing orders are allowed or the price is old, an order fills only against orders that also close a position, and this one passed ${MAX_SKIPS} resting orders that do not, the most one order may pass.`,
     );
     expect(result.endedAtFillLimit).toBeUndefined();
   });
@@ -95,7 +95,7 @@ describe("an order that passed the most resting orders it may pass without filli
       const result = walked(0n, market);
       expect(result.status).toBe("cancelled");
       expect(result.reason).toBe(
-        `Nothing filled. The order was cancelled because, while only closing orders are allowed, an order fills only against orders that also close a position, and this one passed ${MAX_SKIPS} resting orders that do not, the most one order may pass.`,
+        `Nothing filled. The order was cancelled because, while only closing orders are allowed or the price is old, an order fills only against orders that also close a position, and this one passed ${MAX_SKIPS} resting orders that do not, the most one order may pass.`,
       );
     }
   });

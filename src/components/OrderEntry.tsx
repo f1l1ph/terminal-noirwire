@@ -1207,7 +1207,10 @@ export function OrderEntry({
     }
     if (staleMarkAllowed) {
       return {
-        text: staleReduceOnlyNotice(markAge !== null ? formatRelativeAge(markAge) : null),
+        text: staleReduceOnlyNotice(
+          markAge !== null ? formatRelativeAge(markAge) : null,
+          nextLayout,
+        ),
         tone: "warning",
         code: "stale_price",
       };
