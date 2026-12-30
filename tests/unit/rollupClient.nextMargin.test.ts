@@ -1,46 +1,49 @@
 import { describe, expect, it } from "vitest";
 import { NEXT_PROGRAM_ERROR } from "@/lib/rollup/nextRefusals";
-import { NEXT_GATE, NEXT_RESULT_KIND } from "@/lib/rollup/sdkNext";
+import { NEXT_GATE } from "@/lib/rollup/sdkNext";
 import {
   OutcomeUnknown,
   RESULT_STATUS_CODE,
   type OrderResult,
   type Timing,
 } from "@/lib/rollup/sdk";
-import type { NextLayoutSession } from "@/lib/rollup/session";
 import {
   ALL_GATES,
   NEXT_WALLET,
-  nextKeyCall,
   nextResult,
   nextSetup,
   nextView,
 } from "./support/nextLayoutFixtures";
 
-type Keyed = NonNullable<NextLayoutSession["keyedCall"]>;
+type MarginSent =
+  | { call: "marginMode"; marketId: number; isolated: boolean }
+  | { call: "moveIsolated"; marketId: number; amount: bigint };
 
 function sending(answer: () => Promise<OrderResult & Timing>, gates = ALL_GATES) {
-  const sent: { kind: number; marketId: number; dataLength: number }[] = [];
-  const keyedCall: Keyed = (kind, marketId, build) => {
-    const instruction = build(nextKeyCall({ marketId }, setup.session.owner.publicKey));
-    sent.push({ kind, marketId, dataLength: instruction.data.length });
-    return answer();
-  };
+  const sent: MarginSent[] = [];
   const setup = nextSetup({
     gates,
     view: () => nextView(2_000n),
-    next: { keyedCall },
-    client: { syncView: async () => nextResult() },
+    client: {
+      syncView: async () => nextResult(),
+      setMarginMode: async (marketId, isolated) => {
+        sent.push({ call: "marginMode", marketId, isolated });
+        return answer();
+      },
+      moveIsolated: async (marketId, amount) => {
+        sent.push({ call: "moveIsolated", marketId, amount });
+        return answer();
+      },
+    },
   });
   return { ...setup, sent };
 }
 
 describe("a margin mode change on the next layout", () => {
-  it("sends the program's own call for the market and says it is done", async () => {
+  it("sends the package's own margin mode call for the market and says it is done", async () => {
     const { rollup, sent } = sending(async () => nextResult());
     expect(await rollup.setMarginMode(NEXT_WALLET, "NSOL-PERP", "isolated")).toEqual({ ok: true });
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ kind: NEXT_RESULT_KIND.marginMode, marketId: 0 });
+    expect(sent).toEqual([{ call: "marginMode", marketId: 0, isolated: true }]);
   });
 
   it("gives the program's reason when it refuses, in plain words", async () => {
@@ -73,10 +76,7 @@ describe("a margin mode change on the next layout", () => {
     expect(await rollup.setMarginMode(NEXT_WALLET, "NSOL-PERP", "cross")).toEqual({ ok: true });
     expect(await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "-5")).toEqual({ ok: true });
     expect((await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "5")).ok).toBe(false);
-    expect(sent.map((call) => call.kind)).toEqual([
-      NEXT_RESULT_KIND.marginMode,
-      NEXT_RESULT_KIND.moveIsolated,
-    ]);
+    expect(sent.map((each) => each.call)).toEqual(["marginMode", "moveIsolated"]);
   });
 
   it("does not call a change done while its outcome is not known", async () => {
@@ -93,7 +93,7 @@ describe("margin moved into or out of an isolated position", () => {
   it("sends the signed amount in the quote token's smallest unit", async () => {
     const { rollup, sent } = sending(async () => nextResult());
     expect(await rollup.moveIsolatedMargin(NEXT_WALLET, "NSOL-PERP", "-5.5")).toEqual({ ok: true });
-    expect(sent[0]).toMatchObject({ kind: NEXT_RESULT_KIND.moveIsolated, marketId: 0 });
+    expect(sent).toEqual([{ call: "moveIsolated", marketId: 0, amount: -5_500_000n }]);
   });
 
   it("sends nothing for an amount that is not a number of the quote token", async () => {

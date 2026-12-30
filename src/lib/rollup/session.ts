@@ -1,4 +1,4 @@
-import type { Connection, TransactionInstruction } from "@solana/web3.js";
+import type { Connection } from "@solana/web3.js";
 import { PublicKey } from "@solana/web3.js";
 import { isMainnetBuild } from "../network";
 import type { FundingTerms, WalletIdentity } from "../trading/types";
@@ -73,7 +73,6 @@ import {
   isViewNotReadable,
   viewKeysDeriveFrom,
   type CustodyToken,
-  type OrderKeyCall,
   type OrderKeyManager,
   type OrderResult,
   type Placed,
@@ -141,6 +140,18 @@ export interface TraderClientLike {
   ): Promise<OrderResult & Timing>;
   /** Optional, the next layout's only: takes back every exit of the position on `marketId` in one call. */
   cancelExits?(marketId: number, expirySeconds?: number): Promise<OrderResult & Timing>;
+  /** Optional, the next layout's only: puts market `marketId` in isolated margin, or back in cross. */
+  setMarginMode?(
+    marketId: number,
+    isolated: boolean,
+    expirySeconds?: number,
+  ): Promise<OrderResult & Timing>;
+  /** Optional, the next layout's only: moves `amount` quote atoms into the isolated margin of market `marketId`, or out of it when negative. */
+  moveIsolated?(
+    marketId: number,
+    amount: bigint,
+    expirySeconds?: number,
+  ): Promise<OrderResult & Timing>;
   syncView(marketId: number, expirySeconds?: number): Promise<OrderResult & Timing>;
   /** Whether the view holds a seat right now: a `sync_view` read back. Optional: only the real SDK client has it; a unit-test fake may omit it. */
   confirmSeat?(expirySeconds?: number): Promise<{ seated: boolean; view: View }>;
@@ -198,12 +209,6 @@ export interface NextLayoutSession {
    * fails keeps what was read before. A test fake may omit it.
    */
   refresh?(): Promise<void>;
-  /** One order-key call the client has no method of its own for; null when it cannot be sent. A test fake may omit it. */
-  keyedCall?(
-    kind: number,
-    marketId: number,
-    build: (call: OrderKeyCall) => TransactionInstruction,
-  ): Promise<OrderResult & Timing> | null;
 }
 
 export interface RollupSession {
@@ -775,7 +780,6 @@ async function buildSession(
             if (!account) throw new Error("the account's view is not readable here");
             return decodeNextView(account.data);
           },
-          keyedCall: (kind, marketId, build) => client.keyedCall(kind, marketId, build),
         }
       : undefined;
 

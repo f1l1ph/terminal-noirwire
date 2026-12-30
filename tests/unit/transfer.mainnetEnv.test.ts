@@ -112,7 +112,7 @@ describe("the mainnet transfer env", () => {
   it("carries what a transfer names on the next layout, read once when the env is made", async () => {
     const { guarded } = setup();
     const layout = {
-      pages: { riskPages: [0], poolPages: undefined, principal: true, woundDown: [] },
+      pages: { riskPages: [0], poolPages: undefined, principal: true },
       profitWaitSeconds: 3_600,
       settledAt: [0n],
     };

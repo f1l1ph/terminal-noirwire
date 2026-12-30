@@ -11,7 +11,7 @@
  * collateral deposit, so positions are read with `positionOn`.
  */
 import "../bufferBigInt";
-import { Connection, PublicKey, type Keypair, type TransactionInstruction } from "@solana/web3.js";
+import { Connection, PublicKey, type Keypair } from "@solana/web3.js";
 import { getAuthToken } from "@magicblock-labs/ephemeral-rollups-sdk";
 import type { OwnerSigner } from "../wallet/ownerSigner";
 import { sendOwnerSigned } from "./ownerSend";
@@ -352,14 +352,6 @@ export function orderKeyPublicKeys(keys: OrderKeyManager): string[] {
   return keys.publicKeys.map((key) => key.toBase58());
 }
 
-type KeyedPath = (
-  kind: number,
-  marketId: number,
-  build: (call: OrderKeyCall) => TransactionInstruction,
-  extend: boolean,
-  expirySeconds?: number,
-) => Promise<OrderResult & Timing>;
-
 export class TraderClient {
   private readonly inner: SdkTraderClient;
   private readonly keys: OrderKeyManager;
@@ -379,25 +371,6 @@ export class TraderClient {
   ) {
     this.keys = keys;
     this.inner = new SdkTraderClient(connection, reader, owner, keys, programId, options);
-  }
-
-  /**
-   * One order-key call the package's client has no method for (the next
-   * layout's margin calls), sent and confirmed through the client's own keyed
-   * path, which waits for a result of `kind`. Null when this package release
-   * does not have that path, so nothing is sent.
-   */
-  keyedCall(
-    kind: number,
-    marketId: number,
-    build: (call: OrderKeyCall) => TransactionInstruction,
-    expirySeconds?: number,
-  ): Promise<OrderResult & Timing> | null {
-    const keyed = (this.inner as unknown as { keyed?: KeyedPath }).keyed;
-    if (typeof keyed !== "function") return null;
-    return this.afterRecovery(() =>
-      keyed.call(this.inner, kind, marketId, build, false, expirySeconds),
-    );
   }
 
   /**
@@ -524,6 +497,24 @@ export class TraderClient {
   /** Takes back every exit of the next layout's position on `marketId` in one call. May throw `OutcomeUnknown`; see `cancelOrder`. */
   cancelExits(marketId: number, expirySeconds?: number): Promise<OrderResult & Timing> {
     return this.afterRecovery(() => this.inner.cancelExits(marketId, expirySeconds));
+  }
+
+  /** Puts the next layout's market `marketId` in isolated margin, or back in cross. A refusal is a result whose `code` says why. May throw `OutcomeUnknown`; see `cancelOrder`. */
+  setMarginMode(
+    marketId: number,
+    isolated: boolean,
+    expirySeconds?: number,
+  ): Promise<OrderResult & Timing> {
+    return this.afterRecovery(() => this.inner.setMarginMode(marketId, isolated, expirySeconds));
+  }
+
+  /** Moves `amount` quote atoms into the isolated margin of the next layout's market `marketId`, or out of it when negative. May throw `OutcomeUnknown`; see `cancelOrder`. */
+  moveIsolated(
+    marketId: number,
+    amount: bigint,
+    expirySeconds?: number,
+  ): Promise<OrderResult & Timing> {
+    return this.afterRecovery(() => this.inner.moveIsolated(marketId, amount, expirySeconds));
   }
 
   /** May throw `OutcomeUnknown`; see `cancelOrder`. */

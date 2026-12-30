@@ -11,11 +11,11 @@ import {
   NextLayoutCalls,
   type NextPages,
   type NextViewRead,
+  type ValuedKeyCall,
 } from "@/lib/rollup/sdkNext";
 import {
   PACKAGE_PROGRAM_ID,
   RESULT_STATUS_CODE,
-  type OrderKeyCall,
   type OrderResult,
   type Timing,
   type View,
@@ -90,17 +90,21 @@ export const nextRead = (view: View, over: Partial<NextViewRead> = {}): NextView
   ...over,
 });
 
-/** An order-key call on market 0, with `key` standing in for every key it names. */
+/** An order-key call on market 0 as the package's client values it against `NEXT_PAGES`, with `key` standing in for every key it names. */
 export const nextKeyCall = (
-  over: Partial<OrderKeyCall> = {},
+  over: Partial<ValuedKeyCall> = {},
   key: PublicKey = Keypair.generate().publicKey,
-): OrderKeyCall => ({
+): ValuedKeyCall => ({
   orderKey: key,
   owner: key,
   expiresAt: 0n,
   replacement: key,
   clientOrderId: 1n,
   marketId: 0,
+  riskPages: NEXT_PAGES.riskPages,
+  withExt: true,
+  withHeap: false,
+  poolPages: NEXT_PAGES.poolPages,
   ...over,
 });
 

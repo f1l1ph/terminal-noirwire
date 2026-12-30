@@ -1,4 +1,4 @@
-import { PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, type Connection } from "@solana/web3.js";
 import { browserLocalStorage, bytesToHex, type KeyValueStore } from "../wallet/index";
 import { signChecked, SignedTransactionRefused } from "../rollup/ownerSend";
 import {
@@ -69,7 +69,6 @@ import {
   NEXT_RESULT_KIND,
   type ListedExitFacts,
   type NextExit,
-  type NextLayoutCalls,
 } from "../rollup/sdkNext";
 import { splitExitRows, type SplitExits } from "./exitList";
 import {
@@ -77,7 +76,6 @@ import {
   heldIsolated,
   listedExitOf,
   nextAccountFigures,
-  windingDownHeld,
   type NextAccountRead,
 } from "./nextLayoutState";
 import {
@@ -129,9 +127,9 @@ import {
   isViewNotReadable,
   VIEW_NOT_READABLE_MESSAGE,
   WithdrawalUnknown,
-  type OrderKeyCall,
   type OrderResult,
   type Placed,
+  type Timing,
   type TriggerStatus,
   type View,
 } from "../rollup/sdk";
@@ -1211,7 +1209,6 @@ export class RollupTradingClient implements TradingClient {
         if (!session.client.withdrawByKey) {
           throw new Error("This session cannot withdraw by order key");
         }
-        if (session.next) session.next.calls.nameWoundDown(await windingDownHeld(session.next));
         await session.client.withdrawByKey(session.collateralToken, atoms);
       } catch (error) {
         if (error instanceof TransactionFailed) return { kind: "refused", code: error.code };
@@ -2493,8 +2490,8 @@ export class RollupTradingClient implements TradingClient {
     mode: "cross" | "isolated",
   ): Promise<MarginCallResult> {
     const isolating = mode === "isolated";
-    return this.marginCall(wallet, market, NEXT_RESULT_KIND.marginMode, isolating, (calls, call) =>
-      calls.setMarginMode(call, isolating),
+    return this.marginCall(wallet, market, isolating, (client, marketId) =>
+      client.setMarginMode?.(marketId, isolating),
     );
   }
 
@@ -2511,35 +2508,32 @@ export class RollupTradingClient implements TradingClient {
       return marginRefused(MARGIN_AMOUNT_REASON);
     }
     if (atoms === 0n) return marginRefused(MARGIN_AMOUNT_REASON);
-    return this.marginCall(
-      wallet,
-      market,
-      NEXT_RESULT_KIND.moveIsolated,
-      atoms > 0n,
-      (calls, call) => calls.moveIsolated(call, atoms),
+    return this.marginCall(wallet, market, atoms > 0n, (client, marketId) =>
+      client.moveIsolated?.(marketId, atoms),
     );
   }
 
   /**
-   * One margin call of the next layout and what it came to; one that ran has its
-   * market read again. Only a call that `isolates` (into isolated margin, or money
-   * into a bucket) needs margin modes switched on, so a trader can always unwind.
+   * One margin call of the next layout, sent through the client's own call for
+   * it, and what it came to; one that ran has its market read again. Only a call
+   * that `isolates` (into isolated margin, or money into a bucket) needs margin
+   * modes switched on, so a trader can always unwind.
    */
   private marginCall(
     wallet: WalletIdentity,
     market: string,
-    kind: number,
     isolates: boolean,
-    build: (calls: NextLayoutCalls, call: OrderKeyCall) => TransactionInstruction,
+    call: (
+      client: TraderClientLike,
+      marketId: number,
+    ) => Promise<OrderResult & Timing> | undefined,
   ): Promise<MarginCallResult> {
     return this.keyedPath(wallet, marginRefused, async (_session, send) => {
       const attempt = await send(async (live) => {
         const binding = this.boundMarket(live, market);
         const { next } = live;
         const allowed = next && (!isolates || gateOpen(next.gates, NEXT_GATE.isolatedMargin));
-        const sending = allowed
-          ? (next.keyedCall?.(kind, binding.numericId, (call) => build(next.calls, call)) ?? null)
-          : null;
+        const sending = allowed ? (call(live.client, binding.numericId) ?? null) : null;
         if (!sending) return { value: marginRefused(MARGIN_NOT_HERE_REASON), refusal: null };
         try {
           const result = await sending;

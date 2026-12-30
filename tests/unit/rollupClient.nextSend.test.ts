@@ -743,7 +743,7 @@ describe("a session built on one layout while the exchange runs another", () => 
 });
 
 describe("an order on a spot market on the next layout", () => {
-  it("names only the page that holds the market's own row, as the exchange asks", () => {
+  it("names only the page that holds the market's own row, as the exchange asks, where the package's client values it against every perp market's page", () => {
     const perps = [0, 1, 2, 3, 4, 5, 6, 7, 8];
     const calls = new NextLayoutCalls(PACKAGE_PROGRAM_ID, {
       ...NEXT_PAGES,
@@ -751,17 +751,15 @@ describe("an order on a spot market on the next layout", () => {
       perps,
     });
     const order = nextOrderInput();
-    const spot = { ...keyCall(), marketId: 9 };
+    const valued = { riskPages: [0, 1], withExt: false, withHeap: false, poolPages: undefined };
+    const spot = { ...keyCall(), ...valued, marketId: 9 };
     const expected = new InstructionsV4(PACKAGE_PROGRAM_ID).placeOrder(
-      { ...spot, riskPages: [1], withExt: false },
+      { ...spot, riskPages: [1] },
       order,
     );
     expect(calls.placeOrder(spot, order).keys).toEqual(expected.keys);
-    const perp = { ...keyCall(), marketId: 8 };
-    const perpExpected = new InstructionsV4(PACKAGE_PROGRAM_ID).placeOrder(
-      { ...perp, riskPages: [0, 1], withExt: false },
-      order,
-    );
+    const perp = { ...keyCall(), ...valued, marketId: 8 };
+    const perpExpected = new InstructionsV4(PACKAGE_PROGRAM_ID).placeOrder(perp, order);
     expect(calls.placeOrder(perp, order).keys).toEqual(perpExpected.keys);
   });
 });
@@ -769,10 +767,23 @@ describe("an order on a spot market on the next layout", () => {
 describe("a withdrawal by order key on the next layout", () => {
   const key = Keypair.generate().publicKey;
   const token = { mint: key, custodyNonce: 0n };
-  const withdrawalOf = (calls: NextLayoutCalls) =>
-    calls.withdrawByKey(key, key, key, 0n, key, token, { collateral: true }, 1n);
-  const expected = (woundDown: number[]) =>
-    new InstructionsV4(PACKAGE_PROGRAM_ID).withdrawByKey(
+
+  it("names the root record's risk pages, pool and principal, and no market being closed, which the exchange values from its risk row", async () => {
+    let sent: TransactionInstruction | null = null;
+    const setup = nextSetup({
+      view: () => nextView(3n),
+      next: {
+        readMarkets: async () => new Map([[0, nextMarket({ windDownPrice: 14_000n })]]),
+      },
+      client: {
+        withdrawByKey: async () => {
+          sent = setup.calls.withdrawByKey(key, key, key, 0n, key, token, { collateral: true }, 1n);
+          return {} as never;
+        },
+      },
+    });
+    expect(await setup.rollup.withdrawByKey(NEXT_WALLET, 1n)).toEqual({ kind: "withdrawn" });
+    const expected = new InstructionsV4(PACKAGE_PROGRAM_ID).withdrawByKey(
       key,
       key,
       key,
@@ -784,48 +795,8 @@ describe("a withdrawal by order key on the next layout", () => {
       NEXT_PAGES.riskPages,
       NEXT_PAGES.poolPages,
       NEXT_PAGES.principal,
-      woundDown,
     );
-
-  /** Withdraws by key over a seat holding `base` lots of market 0, whose settlement price is `windDownPrice`; gives the instruction the client built. */
-  async function withdrawn(options: { base: bigint; windDownPrice: bigint; gates?: number }) {
-    let sent: TransactionInstruction | null = null;
-    const setup = nextSetup({
-      view: () => nextView(options.base),
-      gates: options.gates,
-      next: {
-        readMarkets: async () =>
-          new Map([[0, nextMarket({ windDownPrice: options.windDownPrice })]]),
-      },
-      client: {
-        withdrawByKey: async () => {
-          sent = withdrawalOf(setup.calls);
-          return {} as never;
-        },
-      },
-    });
-    expect(await setup.rollup.withdrawByKey(NEXT_WALLET, 1n)).toEqual({ kind: "withdrawn" });
-    if (!sent) throw new Error("nothing was built");
-    return sent as TransactionInstruction;
-  }
-
-  it("names the market being closed that the seat holds, so it is valued at its settlement price", async () => {
-    const sent = await withdrawn({ base: 3n, windDownPrice: 14_000n });
-    expect(sent.keys).toEqual(expected([0]).keys);
-  });
-
-  it("names no market the seat holds nothing on, and none that is not being closed", async () => {
-    expect((await withdrawn({ base: 0n, windDownPrice: 14_000n })).keys).toEqual(expected([]).keys);
-    expect((await withdrawn({ base: 3n, windDownPrice: 0n })).keys).toEqual(expected([]).keys);
-  });
-
-  it("names none while the exchange states no sessions, which would refuse it", async () => {
-    const sent = await withdrawn({
-      base: 3n,
-      windDownPrice: 14_000n,
-      gates: ALL_GATES & ~NEXT_GATE.sessions,
-    });
-    expect(sent.keys).toEqual(expected([]).keys);
+    expect((sent as TransactionInstruction | null)?.keys).toEqual(expected.keys);
   });
 });
 

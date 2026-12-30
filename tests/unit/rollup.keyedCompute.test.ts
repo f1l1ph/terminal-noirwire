@@ -196,6 +196,30 @@ describe("every call signed with an order key on the next layout", () => {
   });
 });
 
+/** Where the root record holds each market's published exit heap, in growth steps, a byte a market. */
+const ROOT_HEAP_STEPS_AT = 192;
+
+describe("an order on the next layout and its market's exit heap", () => {
+  const heapOf = (marketId: number) => ({
+    pubkey: new AddressesV4(PACKAGE_PROGRAM_ID).heap(marketId),
+    isSigner: false,
+    isWritable: true,
+  });
+  const plainOrder = { side: 0, orderType: 0, price: 1n, size: 10n, reduceOnly: false };
+  const lastAccountOfOrder = async (root: Uint8Array) => {
+    const { client, sent } = recordingClient(root);
+    await client.placeOrder(0, plainOrder);
+    return sent[0][sent[0].length - 1].keys.at(-1);
+  };
+
+  it("names the heap, writable and last, exactly where the root record publishes one, though it carries no exits", async () => {
+    const published = rootRecord();
+    published[ROOT_HEAP_STEPS_AT] = 1;
+    expect(await lastAccountOfOrder(published)).toEqual(heapOf(0));
+    expect(await lastAccountOfOrder(rootRecord())).not.toEqual(heapOf(0));
+  });
+});
+
 describe("an exit as the order that carries it names it", () => {
   const exit = (size: bigint): NextExit => ({
     kind: "takeProfit",

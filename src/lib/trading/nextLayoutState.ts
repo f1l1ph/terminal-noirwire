@@ -1,4 +1,4 @@
-import { seatHoldingOf, windingDownToName, type NextMarket } from "../rollup/nextMarkets";
+import type { NextMarket } from "../rollup/nextMarkets";
 import { positionOn, type View } from "../rollup/sdk";
 import {
   gateOpen,
@@ -105,23 +105,6 @@ export function nextAccountFigures(
     freeDirectSlots: Math.max(0, NEXT_INLINE_SLOTS - seat.positions.length),
     exitsHeld,
   };
-}
-
-/**
- * The markets being closed that the seat holds, read now, for a withdrawal by
- * order key to name. A market read that fails keeps the markets the session
- * was built with; a view that cannot be read names every one being closed.
- */
-export async function windingDownHeld(
-  next: Pick<NextLayoutSession, "gates" | "markets" | "readMarkets" | "readView">,
-): Promise<number[]> {
-  const markets = next.readMarkets
-    ? await next.readMarkets().catch(() => next.markets)
-    : next.markets;
-  const closing = [...markets.values()].filter((market) => market.windDownPrice !== 0n);
-  if (closing.length === 0) return [];
-  const seat = next.readView ? await next.readView().then(seatHoldingOf, () => null) : null;
-  return windingDownToName(closing, seat, gateOpen(next.gates, NEXT_GATE.sessions));
 }
 
 /** The traded markets as the next layout's accounts state them, in listed units and on this device's clock, which runs `aheadMs` behind the rollup's. */

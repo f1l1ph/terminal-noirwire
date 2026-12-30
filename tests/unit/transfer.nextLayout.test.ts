@@ -25,7 +25,7 @@ const AMOUNT = "2.5";
 const MARKETS = [0, 1];
 
 const LAYOUT: NextTransferLayout = {
-  pages: { riskPages: [0, 1], poolPages: undefined, principal: true, woundDown: [] },
+  pages: { riskPages: [0, 1], poolPages: undefined, principal: true },
   profitWaitSeconds: 3_600,
   settledAt: [0n, 1_700_000_000n],
 };
@@ -116,40 +116,11 @@ describe("what a transfer names on the next layout", () => {
       [0, { settledAt: 0n }],
       [9, { settledAt: 1_700_000_100n }],
     ]);
-    expect(nextTransferLayoutOf(root, { rows, exts: new Map() }, null)).toEqual({
-      pages: { riskPages: [0], poolPages: [0, 1], principal: true, woundDown: [] },
+    expect(nextTransferLayoutOf(root, { rows })).toEqual({
+      pages: { riskPages: [0], poolPages: [0, 1], principal: true },
       profitWaitSeconds: 600,
       settledAt: [0n, 1_700_000_100n],
     });
-  });
-
-  it("names the markets being closed that the seat holds, while the exchange states sessions", () => {
-    const closing = (price: bigint) => ({ windDown: { price, shortLots: 0n } });
-    const exts = new Map([
-      [3, closing(7_000n)],
-      [4, closing(0n)],
-      [5, closing(9_000n)],
-    ]);
-    const root = (gates: number) => ({
-      gates,
-      pages: {
-        riskPages: [0],
-        perps: [0],
-        poolPages: undefined,
-        withExt: [3, 4, 5],
-        principal: false,
-      },
-      profitWaitSeconds: 0,
-    });
-    const state = { rows: new Map(), exts };
-    const seat = { held: [3, 4], unlisted: false };
-    expect(nextTransferLayoutOf(root(NEXT_GATE.sessions), state, seat).pages.woundDown).toEqual([
-      3,
-    ]);
-    expect(nextTransferLayoutOf(root(NEXT_GATE.sessions), state, null).pages.woundDown).toEqual([
-      3, 5,
-    ]);
-    expect(nextTransferLayoutOf(root(0), state, seat).pages.woundDown).toEqual([]);
   });
 });
 
@@ -168,27 +139,19 @@ describe("the collateral transfers on the next layout", () => {
     ).toBe(true);
   });
 
-  it("names the markets being closed that the seat holds, read only and last, so each is valued at its settlement price", () => {
-    const closing: NextTransferLayout = {
-      ...LAYOUT,
-      pages: { ...LAYOUT.pages, woundDown: [2, 5] },
-    };
-    const world = makeWorld({ next: closing });
-    const built = withdrawInstruction(world.env, ATOMS, MARKETS);
+  it("withdraws as the package builds the next layout's withdrawal, naming no market being closed, which the exchange values from its risk row", () => {
+    const world = makeWorld({ next: LAYOUT });
     const expected = new InstructionsV4(world.pins.programId).withdraw(
       world.keypair.publicKey,
       walletAccount(world.env),
       world.token,
       { collateral: true },
       ATOMS,
-      closing.pages.riskPages,
-      closing.pages.poolPages,
-      closing.pages.principal,
-      [2, 5],
+      LAYOUT.pages.riskPages,
+      LAYOUT.pages.poolPages,
+      LAYOUT.pages.principal,
     );
-    expect(sameInstruction(built, expected)).toBe(true);
-    expect(built.keys.length).toBe(nextSeatWithdraw(world).keys.length + 2);
-    expect(built.keys.slice(-2).every((key) => !key.isWritable && !key.isSigner)).toBe(true);
+    expect(sameInstruction(withdrawInstruction(world.env, ATOMS, MARKETS), expected)).toBe(true);
   });
 
   it("keeps the current layout's calls while the exchange runs it", () => {

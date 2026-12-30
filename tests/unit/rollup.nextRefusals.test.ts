@@ -138,9 +138,13 @@ function numberByName(name: string): number | null {
 
 /** Refusals the package names that only the exchange's operators, keepers or own bots meet, never a trader's own call. */
 const OPERATORS_ONLY = new Set([
+  "DebtMarkUnnamed",
   "FireNotAlone",
+  "GroupWaitUnsettled",
   "HeapAuditRange",
   "HeapCorrupt",
+  "LossSettingsInvalid",
+  "SessionTransitionInvalid",
   "VaultModeRefused",
   "VaultOutOfBounds",
   "WindDownEarly",

@@ -406,7 +406,7 @@ describe("buildRealSession: order keys", () => {
 });
 
 describe("buildRealSession: the next layout's settings", () => {
-  it("reads the root record again as it ages, so the next order names pages opened since", async () => {
+  it("reads the root record again as it ages, so the next withdrawal names the pool opened since", async () => {
     const owner = Keypair.generate();
     let clock = Date.now();
     let root = QUIET_ROOT;
@@ -443,27 +443,13 @@ describe("buildRealSession: the next layout's settings", () => {
     expect(built.triggersLive).toBe(true);
 
     const key = Keypair.generate().publicKey;
-    const call = {
-      orderKey: key,
-      owner: key,
-      expiresAt: 0n,
-      replacement: key,
-      clientOrderId: 1n,
-      marketId: 0,
-    };
-    const order = {
-      side: 0,
-      orderType: 0,
-      price: 1n,
-      size: 1n,
-      reduceOnly: false,
-      secret: new Uint8Array(16),
-      expiry: 0n,
-    };
-    const named = (instruction: { keys: { pubkey: PublicKey }[] }) =>
-      instruction.keys.map((meta) => meta.pubkey.toBase58());
-    expect(named(next.calls.placeOrder(call, order))).toEqual(
-      named(new NextLayoutCalls(next.calls.programId, opened.pages).placeOrder(call, order)),
+    const token = { mint: key, custodyNonce: 0n };
+    const withdrawal = (calls: NextLayoutCalls) =>
+      calls
+        .withdrawByKey(key, key, key, 0n, key, token, { collateral: true }, 1n)
+        .keys.map((meta) => `${meta.pubkey.toBase58()}:${meta.isWritable}`);
+    expect(withdrawal(next.calls)).toEqual(
+      withdrawal(new NextLayoutCalls(next.calls.programId, opened.pages)),
     );
   });
 });

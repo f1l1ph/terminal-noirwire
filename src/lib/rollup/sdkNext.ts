@@ -23,11 +23,8 @@ import {
   LAYOUT_FROZEN,
   MAX_COMPUTE_UNITS,
   MAX_ROLLUP_TRANSACTION_BYTES,
-  MarginInstructionsV4,
   POOL_PAGE_NUMBERS,
   PROFIT_WAIT,
-  RESULT_MARGIN_MODE,
-  RESULT_MOVE_ISOLATED,
   RISK_ROWS_PER_PAGE,
   SESSION,
   SESSIONS,
@@ -56,13 +53,15 @@ import {
   type OrderInput,
   type OrderKeyCall,
   type OrderResult,
+  type PlaceOrderV4Call,
   type RiskRow,
   type Root4,
   type TriggerParams,
+  type ValuedKeyCall,
   type View,
 } from "@noirwire/orderbook";
 
-export type { ExitLine, ExitSpec, MarketExt, RiskRow };
+export type { ExitLine, ExitSpec, MarketExt, RiskRow, ValuedKeyCall };
 
 /** The exchange account's layout words: the layout trading runs on now, the one it moves to, and the frozen word it holds while it moves. */
 export const LAYOUT_WORD = {
@@ -89,8 +88,6 @@ export const NEXT_EXIT_LIMIT = EXIT_LIMIT;
 export const NEXT_SESSION = SESSION;
 export const NEXT_RESULT_KIND = {
   setTrigger: TRIGGER_RESULT_KIND.setTrigger,
-  marginMode: RESULT_MARGIN_MODE,
-  moveIsolated: RESULT_MOVE_ISOLATED,
 } as const;
 
 /** What the root record states for a trader's calls. */
@@ -380,33 +377,27 @@ export function exitsThatFit(
 /**
  * The instruction builder a trader's client uses on the next layout: the
  * package's client keeps building, signing and confirming every call, and
- * this makes the `_v4` form of each one, with the pages the root record
- * names. Exits an order carries, and the handles of exits already set, are
- * handed in before the call is sent, keyed by what the call carries.
+ * this makes the `_v4` form of each one. A call on a market names what the
+ * package's client valued it at from the root record; a withdrawal and a
+ * move between balances, which name no market, name the pages the root
+ * record states. Exits an order carries, and the handles of exits already
+ * set, are handed in before the call is sent, keyed by what the call carries.
  */
 export class NextLayoutCalls extends Instructions {
   private readonly next: InstructionsV4;
-  private readonly margin: MarginInstructionsV4;
   private pages: NextPages;
-  private woundDown: number[] = [];
   private readonly carried = new Map<string, ExitSpec[]>();
   private readonly aimed = new Map<string, bigint>();
 
   constructor(programId: PublicKey, pages: NextPages) {
     super(programId);
     this.next = new InstructionsV4(programId);
-    this.margin = new MarginInstructionsV4(programId);
     this.pages = pages;
   }
 
   /** The pages the root record states now, which every call built from here on names. */
   setPages(pages: NextPages): void {
     this.pages = pages;
-  }
-
-  /** The markets being closed that the seat holds, which a withdrawal built from here on names so each is valued at its settlement price. */
-  nameWoundDown(marketIds: readonly number[]): void {
-    this.woundDown = [...marketIds];
   }
 
   /** The exits the order of `orderLots` lots with receipt secret `secret` carries, until `release`. */
@@ -426,39 +417,41 @@ export class NextLayoutCalls extends Instructions {
   }
 
   /**
-   * The accounts every call on the market signed with an order key names,
-   * whatever it does, as the package's client values its exit calls: the
-   * pages of the market and of every perp market, the market's extension
-   * when it has one, and the pool. An order, a cancel, a sync and an exit
-   * call on one market so name the same public accounts.
+   * The accounts a call on the market signed with an order key names,
+   * whatever it does, as the package's client valued it from the root record:
+   * the market's extension and heap when it has them, the pool, and the pages
+   * of the market and of every perp market. An order, a cancel, a sync and an
+   * exit call on one market so name the same public accounts. On a market that
+   * is not a perp the exchange asks for the page of the market's own row
+   * alone, so that page takes the place of the client's.
    */
-  private onMarket(call: OrderKeyCall) {
+  private onMarket(call: ValuedKeyCall): PlaceOrderV4Call {
+    if (!call.riskPages) throw new Error("the exchange's root record is not readable here");
     const perp = this.pages.perps.includes(call.marketId);
     return {
-      ...this.pooled(call),
-      riskPages: perp ? this.pages.riskPages : riskPagesOf([call.marketId]),
-      withExt: this.pages.withExt.includes(call.marketId),
+      ...keyFields(call),
+      marketId: call.marketId,
+      riskPages: perp ? call.riskPages : riskPagesOf([call.marketId]),
+      withExt: call.withExt,
+      withHeap: call.withHeap,
+      poolPages: call.poolPages,
     };
   }
 
-  private pooled(call: OrderKeyCall) {
-    return { ...keyFields(call), marketId: call.marketId, poolPages: this.pages.poolPages };
-  }
-
-  override placeOrder(call: OrderKeyCall, order: OrderInput): TransactionInstruction {
+  override placeOrder(call: ValuedKeyCall, order: OrderInput): TransactionInstruction {
     const exits = this.carried.get(hex(order.secret)) ?? [];
     return this.next.placeOrder(this.onMarket(call), order, exits.length > 0 ? exits : undefined);
   }
 
-  override cancelOrder(call: OrderKeyCall, orderSeq: bigint): TransactionInstruction {
+  override cancelOrder(call: ValuedKeyCall, orderSeq: bigint): TransactionInstruction {
     return this.next.cancelOrder(this.onMarket(call), orderSeq);
   }
 
-  override cancelAll(call: OrderKeyCall, maxCancels: number): TransactionInstruction {
+  override cancelAll(call: ValuedKeyCall, maxCancels: number): TransactionInstruction {
     return this.next.cancelAll(this.onMarket(call), maxCancels);
   }
 
-  override syncView(call: OrderKeyCall): TransactionInstruction {
+  override syncView(call: ValuedKeyCall): TransactionInstruction {
     return this.next.syncView(this.onMarket(call));
   }
 
@@ -498,11 +491,10 @@ export class NextLayoutCalls extends Instructions {
       this.pages.riskPages,
       this.pages.poolPages,
       this.pages.principal,
-      this.woundDown,
     );
   }
 
-  override setTrigger(call: OrderKeyCall, trigger: TriggerParams): TransactionInstruction {
+  override setTrigger(call: ValuedKeyCall, trigger: TriggerParams): TransactionInstruction {
     const spec = exitSpecOf({
       kind: TRIGGER_KIND_NAME[trigger.kind] ?? "stopLoss",
       trigger: trigger.triggerPrice,
@@ -514,32 +506,12 @@ export class NextLayoutCalls extends Instructions {
   }
 
   /** Cancels the exit `aimCancel` named: on the next layout an exit is cancelled by its handle, never by its kind. */
-  override cancelTrigger(call: OrderKeyCall, kind: number): TransactionInstruction {
+  override cancelTrigger(call: ValuedKeyCall, kind: number): TransactionInstruction {
     const key = handleKey(call.marketId, TRIGGER_KIND_NAME[kind] ?? "stopLoss");
     const handle = this.aimed.get(key);
     this.aimed.delete(key);
     if (handle === undefined) throw new Error("no exit was named to cancel on this market");
     return this.next.cancelTrigger(this.onMarket(call), handle);
-  }
-
-  /** `set_margin_mode_v4` for the call's market. */
-  setMarginMode(call: OrderKeyCall, isolated: boolean): TransactionInstruction {
-    return this.margin.setMarginMode(
-      { ...this.pooled(call), poolPages: this.pages.poolPages ?? [] },
-      isolated,
-    );
-  }
-
-  /** `move_isolated_v4`: into the market's bucket when `amount` is positive, out of it when negative. */
-  moveIsolated(call: OrderKeyCall, amount: bigint): TransactionInstruction {
-    return this.margin.moveIsolated(
-      {
-        ...this.pooled(call),
-        poolPages: this.pages.poolPages ?? [],
-        riskPages: this.pages.riskPages,
-      },
-      amount,
-    );
   }
 }
 
@@ -623,20 +595,14 @@ export function nextDepositInstruction(
   );
 }
 
-/**
- * The next layout's collateral withdrawal, signed by the owner, into `to`.
- * `woundDown` names the markets being closed that the seat holds, so each
- * position on one is valued at its settlement price.
- */
+/** The next layout's collateral withdrawal, signed by the owner, into `to`. */
 export function nextWithdrawInstruction(
   programId: PublicKey,
   owner: PublicKey,
   to: PublicKey,
   token: CustodyToken,
   atoms: bigint,
-  pages: Pick<NextPages, "riskPages" | "poolPages" | "principal"> & {
-    woundDown?: readonly number[];
-  },
+  pages: Pick<NextPages, "riskPages" | "poolPages" | "principal">,
 ): TransactionInstruction {
   return new InstructionsV4(programId).withdraw(
     owner,
@@ -647,7 +613,6 @@ export function nextWithdrawInstruction(
     pages.riskPages,
     pages.poolPages,
     pages.principal,
-    [...(pages.woundDown ?? [])],
   );
 }
 
