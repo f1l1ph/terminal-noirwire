@@ -4,8 +4,12 @@ import { levelsFor, priceForSize, type PriceForSize, type PriceForSizeInput } fr
 import type { TicketSizePrice } from "./ticketSizePrice";
 import type { NewOrderInput, OrderType, PlaceOrderResult, Side } from "./types";
 
-/** The most resting orders one order fills against on the next layout; the rest of the order is cancelled. */
-export const MAKERS_PER_ORDER = 8;
+/**
+ * The most resting orders one order fills against on the next layout; the rest
+ * of the order is cancelled. A call takes at most 15 steps, every order gives up
+ * two of them and one more on a market with an extension, and a fill takes two.
+ */
+export const MAKERS_PER_ORDER = 6;
 
 /** The most resting orders one order fills against on the layout the exchange runs, or null where there is no such limit. */
 export function makersPerOrder(nextLayout: boolean): number | null {

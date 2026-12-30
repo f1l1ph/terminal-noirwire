@@ -49,8 +49,8 @@ function sizePrice(quantity: string, over: Partial<Parameters<typeof ticketSizeP
 }
 
 describe("the most resting orders one order fills against", () => {
-  it("is eight", () => {
-    expect(MAKERS_PER_ORDER).toBe(8);
+  it("is six, as the package states for the next layout's step bound", () => {
+    expect(MAKERS_PER_ORDER).toBe(6);
   });
 });
 
@@ -85,11 +85,11 @@ describe("the ticket's price for its size on the next layout", () => {
   it("shows the size one order can fill and says the rest is past the limit", () => {
     const result = sizePrice("9.5");
     expect(result).toMatchObject({ fill: "partial", cutByFillLimit: true, cutByPrice: false });
-    expect(result?.estimate?.filledBase).toBe(fp("8"));
+    expect(result?.estimate?.filledBase).toBe(fp("6"));
   });
 
-  it("says nothing of the limit for a size eight orders cover", () => {
-    expect(sizePrice("7.5")).toMatchObject({ fill: "full", cutByFillLimit: false });
+  it("says nothing of the limit for a size six orders cover", () => {
+    expect(sizePrice("5.5")).toMatchObject({ fill: "full", cutByFillLimit: false });
   });
 
   it("puts the order's own price first when it stops the walk before the limit does", () => {
@@ -107,9 +107,9 @@ describe("the ticket's price for its size on the next layout", () => {
 
   it("offers the fillable size in whole lots, only when the limit cut the size", () => {
     const cut = sizePrice("9.5") as TicketSizePrice;
-    expect(fillableSize(cut, fp("0.001"))).toBe(fp("8"));
-    expect(fillableSize(cut, fp("3"))).toBe(fp("6"));
-    expect(fillableSize(sizePrice("7.5") as TicketSizePrice, fp("0.001"))).toBeNull();
+    expect(fillableSize(cut, fp("0.001"))).toBe(fp("6"));
+    expect(fillableSize(cut, fp("4"))).toBe(fp("4"));
+    expect(fillableSize(sizePrice("5.5") as TicketSizePrice, fp("0.001"))).toBeNull();
   });
 });
 
@@ -133,18 +133,18 @@ describe("the line under the ticket's price for its size", () => {
 
   it("names the size one order fills, the rest in one short line, and the size as a tap", () => {
     const html = line(sizePrice("9.5") as TicketSizePrice, () => {});
-    expect(html).toContain("Only 8.000 of 9.500 SOL can fill in one order at the shown prices.");
+    expect(html).toContain("Only 6.000 of 9.500 SOL can fill in one order at the shown prices.");
     expect(html).toContain(FILL_LIMIT_LINE);
     expect(FILL_LIMIT_LINE).toBe(
-      "The rest will not fill in this order: one order fills against at most 8 resting orders.",
+      "The rest will not fill in this order: one order fills against at most 6 resting orders.",
     );
-    expect(html).toMatch(/<button[^>]*>Use 8.000 SOL<\/button>/);
+    expect(html).toMatch(/<button[^>]*>Use 6.000 SOL<\/button>/);
   });
 
   it("says nothing of the limit when the size fits", () => {
-    const html = line(sizePrice("7.5") as TicketSizePrice, () => {});
+    const html = line(sizePrice("5.5") as TicketSizePrice, () => {});
     expect(html).not.toContain(FILL_LIMIT_LINE);
-    expect(html).not.toContain("Use 8.000 SOL");
+    expect(html).not.toContain("Use 6.000 SOL");
   });
 });
 
@@ -157,10 +157,10 @@ function stopped(over: Partial<OrderResult> = {}): Placed {
     result: {
       clientOrderId: 1n,
       orderSeq: 0n,
-      filled: 8_000n,
+      filled: 6_000n,
       filledNotional: 0n,
       rested: 0n,
-      cancelled: 1_500n,
+      cancelled: 3_500n,
       fee: 0n,
       kind: 1,
       status: RESULT_STATUS_CODE.remainderCancelledStepLimit,
@@ -179,10 +179,10 @@ describe("an order that ended at the limit", () => {
     const result = placedToResult(stopped(), UNITS, 3, undefined, { makerLimit: true });
     expect(result).toMatchObject({
       status: "partiallyFilled",
-      filledSize: "8.000",
-      remainingSize: "1.500",
+      filledSize: "6.000",
+      remainingSize: "3.500",
       endedAtFillLimit: true,
-      reason: "The rest was cancelled because one order fills against at most 8 resting orders.",
+      reason: "The rest was cancelled because one order fills against at most 6 resting orders.",
     });
   });
 
@@ -192,7 +192,7 @@ describe("an order that ended at the limit", () => {
     });
     expect(result.status).toBe("cancelled");
     expect(result.reason).toBe(
-      "Nothing filled. The order was cancelled because one order fills against at most 8 resting orders.",
+      "Nothing filled. The order was cancelled because one order fills against at most 6 resting orders.",
     );
   });
 
@@ -216,18 +216,18 @@ const ENDED: PlaceOrderResult = {
   orderId: "",
   tag: "",
   status: "partiallyFilled",
-  filledSize: "8.000",
-  remainingSize: "1.500",
-  reason: "The rest was cancelled because one order fills against at most 8 resting orders.",
+  filledSize: "6.000",
+  remainingSize: "3.500",
+  reason: "The rest was cancelled because one order fills against at most 6 resting orders.",
   endedAtFillLimit: true,
 };
 
 describe("the ticket's notice for an order that ended at the limit", () => {
   it("says how much filled and why the rest was cancelled", () => {
     const rest = fillLimitRest(ENDED);
-    expect(rest).toEqual({ filled: "8.000", rest: "1.500" });
+    expect(rest).toEqual({ filled: "6.000", rest: "3.500" });
     expect(fillLimitNotice(rest!, "SOL", 3)).toBe(
-      "8.000 SOL filled. The rest was cancelled because one order fills against at most 8 resting orders.",
+      "6.000 SOL filled. The rest was cancelled because one order fills against at most 6 resting orders.",
     );
   });
 
@@ -247,9 +247,9 @@ describe("the ticket's notice for an order that ended at the limit", () => {
       }),
     );
     expect(html).toContain(
-      "8.000 SOL filled. The rest was cancelled because one order fills against at most 8 resting orders.",
+      "6.000 SOL filled. The rest was cancelled because one order fills against at most 6 resting orders.",
     );
-    expect(html).toMatch(/<button[^>]*>Send the rest \(1.500 SOL\)<\/button>/);
+    expect(html).toMatch(/<button[^>]*>Send the rest \(3.500 SOL\)<\/button>/);
   });
 
   it("pre-fills the rest as the same order, without sending it", () => {

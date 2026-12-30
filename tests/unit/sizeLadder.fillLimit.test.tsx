@@ -52,8 +52,8 @@ describe("the size ladder under that limit", () => {
   const row = (value: string) => capped.find((each) => each.value === fp(value) && !each.yours);
 
   it("prices a size no further than one order fills, as the ticket's estimate does", () => {
-    // 500 reaches all ten prices; one order fills against eight: 0.8 SOL for 120.036.
-    expect(row("500")?.buy).toMatchObject({ filledBase: fp("0.8"), filledQuote: fp("120.036") });
+    // 500 reaches all ten prices; one order fills against six: 0.6 SOL for 90.021.
+    expect(row("500")?.buy).toMatchObject({ filledBase: fp("0.6"), filledQuote: fp("90.021") });
     expect(row("500")?.cutByFillLimit).toEqual({ buy: true, sell: true });
     const yours = capped.find((each) => each.yours);
     const ticket = ticketSizePrice({
@@ -71,9 +71,10 @@ describe("the size ladder under that limit", () => {
   });
 
   it("leaves a size inside the limit as it was", () => {
-    // 100 needs seven prices.
-    expect(row("100")?.cutByFillLimit).toEqual({ buy: false, sell: false });
-    expect(row("100")?.buy).toEqual(sizeLadder(DEEP, null, 2, 2)[1].buy);
+    // 10 needs one price; 100 needs seven, one past the limit.
+    expect(row("10")?.cutByFillLimit).toEqual({ buy: false, sell: false });
+    expect(row("10")?.buy).toEqual(sizeLadder(DEEP, null, 2, 2)[0].buy);
+    expect(row("100")?.cutByFillLimit).toEqual({ buy: true, sell: true });
   });
 
   it("walks every shown price without the limit", () => {
@@ -100,7 +101,7 @@ describe("the price for your size panel under that limit", () => {
 
   it("caps the sizes and says why in the ticket's own words on the next layout", () => {
     const html = panel("next");
-    expect(html).toContain("120 only");
+    expect(html).toContain("90 only");
     expect(html).not.toContain("150 only");
     expect(html).toContain(FILL_LIMIT_LINE);
     expect(html).toContain(`title="${FILL_LIMIT_LINE}"`);
