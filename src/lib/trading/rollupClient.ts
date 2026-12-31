@@ -2559,7 +2559,10 @@ export class RollupTradingClient implements TradingClient {
     );
   }
 
-  /** Reads the market's bucket again and says why a repayment of `atoms` must not be sent; null while it still owes exactly that with no position. */
+  /**
+   * Reads the market's bucket again and says why a repayment of `atoms` must not be sent; null while it still owes exactly that with no position.
+   * An isolated market read back without its own cash sample has its old sample forgotten, and the debt counts as unread.
+   */
   private async checkStillOwes(
     session: RollupSession,
     binding: MarketBinding,
@@ -2581,10 +2584,17 @@ export class RollupTradingClient implements TradingClient {
     const { snapshot } = read.view;
     if (snapshot.marketId !== binding.numericId) return unread(null);
     this.keepNextRead(session, read);
+    const cash = read.bucketCash?.marketId === binding.numericId ? read.bucketCash.cash : null;
     const flat = positionOn(snapshot.seat, binding.numericId).base === 0n;
-    if (flat && read.bucketCash?.cash === -atoms) return null;
+    if (flat && cash === -atoms) return null;
+    const unsampled = cash === null && heldIsolated(read, snapshot.seat, binding.numericId);
+    if (unsampled) this.forgetBucketCash(session, binding.numericId);
     this.emitState(session, read.view);
-    return { reason: DEBT_CHANGED_REASON, refusal: null };
+    return unsampled ? unread(null) : { reason: DEBT_CHANGED_REASON, refusal: null };
+  }
+
+  private forgetBucketCash(session: RollupSession, marketId: number): void {
+    this.nextReads.get(session.owner.publicKey.toBase58())?.bucketCash.delete(marketId);
   }
 
   /**

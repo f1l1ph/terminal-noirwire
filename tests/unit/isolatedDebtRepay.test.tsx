@@ -17,7 +17,12 @@ const MARKET = "NSOL-PERP";
 
 /** A flat isolated bucket whose cash the test moves, as another session would. */
 function chain(start: { cash: bigint; base?: bigint }) {
-  const bucket = { cash: start.cash, base: start.base ?? 0n, syncedMarket: 0 };
+  const bucket = {
+    cash: start.cash,
+    base: start.base ?? 0n,
+    syncedMarket: 0,
+    sampledMarket: 0 as number | null,
+  };
   const view = () => {
     const read = nextView(bucket.base);
     read.snapshot.marketId = bucket.syncedMarket;
@@ -31,7 +36,10 @@ function chain(start: { cash: bigint; base?: bigint }) {
       readView: async () =>
         nextRead(view(), {
           isolatedMask: 1,
-          bucketCash: { marketId: bucket.syncedMarket, cash: bucket.cash },
+          bucketCash:
+            bucket.sampledMarket === null
+              ? null
+              : { marketId: bucket.sampledMarket, cash: bucket.cash },
         }),
     },
   });
@@ -78,6 +86,11 @@ const CHANGED = {
   reason: "The debt changed since it was shown, so nothing was sent.",
 };
 
+const UNREAD = {
+  ok: false,
+  reason: "The debt could not be checked, so nothing was sent. Try again.",
+};
+
 describe("repaying an isolated debt", () => {
   it("sends exactly the debt while it still stands as shown", async () => {
     const setup = chain({ cash: -100n });
@@ -121,10 +134,24 @@ describe("repaying an isolated debt", () => {
     const result = await pressRepay(setup, () => {
       setup.bucket.syncedMarket = 1;
     });
-    expect(result).toEqual({
-      ok: false,
-      reason: "The debt could not be checked, so nothing was sent. Try again.",
-    });
+    expect(result).toEqual(UNREAD);
     expect(setup.moveIsolated).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["has no cash sample", null],
+    ["samples another market's cash", 1],
+  ])(
+    "sends nothing and stops showing the old debt when the isolated bucket %s",
+    async (_case, sampledMarket) => {
+      const setup = chain({ cash: -100n });
+      const result = await pressRepay(setup, () => {
+        setup.bucket.sampledMarket = sampledMarket;
+      });
+      expect(result).toEqual(UNREAD);
+      expect(setup.moveIsolated).not.toHaveBeenCalled();
+      const state = await setup.rollup.fetchState(NEXT_WALLET);
+      expect(state.marginModes?.[MARKET]).toEqual({ mode: "isolated", bucketMargin: null });
+    },
+  );
 });
